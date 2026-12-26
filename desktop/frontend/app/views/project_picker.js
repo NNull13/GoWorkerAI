@@ -63,8 +63,9 @@ function projectPicker(prefix, { existing = () => ({}), changed = () => {} } = {
   const choose = async () => {
     refuse("");
     try {
-      const { paths } = await request("./project/choose", post());
-      for (const path of paths) await add(path);
+      const known = chosen.at(-1)?.info.root ?? Object.values(existing())[0]?.root ?? "";
+      const from = input.value.trim() || known.replace(/[^/]*$/, "");
+      for (const path of await chooseFolders({ from })) await add(path);
     } catch (error) {
       refuse(errorText(error));
     }

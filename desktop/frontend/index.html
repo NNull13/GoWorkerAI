@@ -47,6 +47,7 @@
     <script defer src="./app/views/trigger_form.js"></script>
     <script defer src="./app/views/trigger_trial.js"></script>
     <script defer src="./app/views/webhooks.js"></script>
+    <script defer src="./app/views/folder_browser.js"></script>
     <script defer src="./app/views/project_picker.js"></script>
     <script defer src="./app/views/project_commands.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
@@ -1217,6 +1218,22 @@
               <button type="button" id="setup-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
             </div>
           </form>
+        </dialog>
+
+        <dialog id="folders-dialog" class="form-dialog folders-dialog" aria-labelledby="folders-title">
+          <div class="dialog-heading"><h2 id="folders-title"></h2><button type="button" id="folders-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <p id="folders-hint" class="tool-hint"></p>
+          <div class="folders-place">
+            <button type="button" id="folders-up" class="action-button" data-i18n="folders.up">Up one level</button>
+            <code id="folders-path" tabindex="-1" aria-live="polite"></code>
+          </div>
+          <ul id="folders-list" class="folders-list" aria-labelledby="folders-path"></ul>
+          <p id="folders-empty" class="tool-hint" data-i18n="folders.empty" hidden>There are no folders in here.</p>
+          <p id="folders-error" class="field-error" role="alert"></p>
+          <div class="submit-actions">
+            <button type="button" id="folders-choose" class="action-button action-primary"></button>
+            <button type="button" id="folders-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+          </div>
         </dialog>
 
         <dialog id="shortcuts-dialog" class="usage-dialog" aria-labelledby="shortcuts-title">

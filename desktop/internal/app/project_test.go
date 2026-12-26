@@ -102,6 +102,79 @@ func TestInspectProject(t *testing.T) {
 	}
 }
 
+func TestListFolders(t *testing.T) {
+	root := newRepository(t, "api", "go.mod")
+	base := filepath.Dir(root)
+	for _, dir := range []string{"notes", ".cache"} {
+		if err := os.Mkdir(filepath.Join(base, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "file.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"linked": root, "broken": filepath.Join(base, "gone")} {
+		if err := os.Symlink(target, filepath.Join(base, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inBase := folderList{Path: base, Parent: filepath.Dir(base), Folders: []folder{
+		{Name: "api", Path: root, Repository: true},
+		{Name: "linked", Path: filepath.Join(base, "linked"), Repository: true},
+		{Name: "notes", Path: filepath.Join(base, "notes")},
+	}}
+	tests := []struct {
+		name     string
+		path     string
+		home     string
+		want     folderList
+		wantCode string
+	}{
+		{name: "folders, links and repositories", path: base + "/", want: inBase},
+		{name: "a repository", path: root, want: folderList{Path: root, Parent: base, Repository: true, Folders: []folder{{Name: "pkg", Path: filepath.Join(root, "pkg")}}}},
+		{name: "an empty folder", path: filepath.Join(base, "notes"), want: folderList{Path: filepath.Join(base, "notes"), Parent: base, Folders: []folder{}}},
+		{name: "starts at home", home: base, want: inBase},
+		{name: "missing", path: filepath.Join(base, "gone"), wantCode: "PROJECT_NOT_FOUND"},
+		{name: "a file", path: filepath.Join(base, "file.txt"), wantCode: "PROJECT_NOT_DIRECTORY"},
+		{name: "relative", path: "api", wantCode: "PROJECT_PATH_RELATIVE"},
+	}
+	h := NewAssetHandler(http.NotFoundHandler(), nil, Native{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", tt.home)
+			body, err := json.Marshal(map[string]string{"path": tt.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, got := postProject(t, h, "/project/folders", string(body))
+			if tt.wantCode != "" {
+				if status != http.StatusBadRequest || !strings.Contains(got, `"code":"`+tt.wantCode+`"`) {
+					t.Fatalf("folders = %d %s, want %s", status, got, tt.wantCode)
+				}
+				return
+			}
+			var list folderList
+			if err := json.Unmarshal([]byte(got), &list); status != http.StatusOK || err != nil {
+				t.Fatalf("folders = %d %s: %v", status, got, err)
+			}
+			if !reflect.DeepEqual(list, tt.want) {
+				t.Fatalf("folders = %+v, want %+v", list, tt.want)
+			}
+		})
+	}
+}
+
+// Without a home folder, as a service of the system may run, the list starts at the top.
+func TestListFoldersWithoutHome(t *testing.T) {
+	for _, home := range []string{"", filepath.Join(t.TempDir(), "gone")} {
+		t.Setenv("HOME", home)
+		list, err := listFolders("")
+		if err != nil || list.Path != "/" || list.Parent != "" {
+			t.Fatalf("HOME=%q: list = %q in %q, %v", home, list.Path, list.Parent, err)
+		}
+	}
+}
+
 func TestChooseProjectFolder(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
