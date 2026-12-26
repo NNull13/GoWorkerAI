@@ -322,14 +322,24 @@ func (r *parallelRig) git(t *testing.T, args ...string) string {
 	return hubtest.RecoveryGit(t, r.root, args...)
 }
 
-// noSnapshots waits until the project keeps no snapshot: the end of a task is
-// stored before its files go.
+// noSnapshots waits until the project keeps no snapshot.
 func (r *parallelRig) noSnapshots(t *testing.T) {
 	t.Helper()
+	r.waitRefs(t, "refs/goworker/parallel", "")
+}
+
+// waitRefs waits until the project has only the refs want under prefix: the end
+// of a task is stored before its files go.
+func (r *parallelRig) waitRefs(t *testing.T, prefix, want string) {
+	t.Helper()
 	deadline := time.Now().Add(hubtest.Wait)
-	for r.git(t, "for-each-ref", "refs/goworker/parallel") != "" {
+	for {
+		got := r.git(t, "for-each-ref", "--format=%(refname:short)", prefix)
+		if got == want {
+			return
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("snapshots that stay: %s", r.git(t, "for-each-ref", "refs/goworker/parallel"))
+			t.Fatalf("refs under %s = %q, want %q", prefix, got, want)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -418,6 +428,7 @@ func TestParallelJoinBringsEveryKindOfChange(t *testing.T) {
 	if got := r.git(t, "ls-tree", ended.Delivery.Branch, "run.sh"); !strings.HasPrefix(got, "100755") {
 		t.Errorf("run.sh = %q, want it executable", got)
 	}
+	r.waitRefs(t, "refs/heads/goworker", ended.Delivery.Branch) // the joined ones go
 }
 
 func TestParallelConflictKeepsEachWork(t *testing.T) {
@@ -440,12 +451,12 @@ func TestParallelConflictKeepsEachWork(t *testing.T) {
 		if !strings.Contains(failed.Reason, name+" in "+child.Delivery.Branch) {
 			t.Errorf("reason = %q, want it to name %s", failed.Reason, child.Delivery.Branch)
 		}
+		r.noSnapshots(t) // the workspace is gone, so nothing else is removed
 		r.git(t, "rev-parse", "--verify", "refs/heads/"+child.Delivery.Branch)
 	}
 	if ws.spoiled.Load() {
 		t.Error("the join that failed changed the workspace")
 	}
-	r.noSnapshots(t)
 }
 
 func TestParallelBranchThatDoesNotSucceed(t *testing.T) {
@@ -489,9 +500,28 @@ func TestParallelBranchThatDoesNotSucceed(t *testing.T) {
 	}
 }
 
+// slowCancelStore cancels a task only when its children have ended and the hub
+// had time to wake it.
+type slowCancelStore struct {
+	storage.Store
+	t *testing.T
+}
+
+func (s slowCancelStore) Cancel(ctx context.Context, id string) error {
+	children, err := s.Children(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, child := range children {
+		hubtest.WaitForStatus(s.t, s.Store, child, tasks.Cancelled)
+	}
+	hubtest.AwaitMaintenance()
+	return s.Store.Cancel(ctx, id)
+}
+
 func TestCancelStopsTheBranchesFirst(t *testing.T) {
 	t.Parallel()
-	db := hubtest.OpenStore(t)
+	db := slowCancelStore{hubtest.OpenStore(t), t}
 	r := startParallelRig(t, db, gitws.New(), "",
 		fmt.Sprintf(`{"id":"review","type":"parallel","branches":[%s,%s]}`,
 			branch("left", scripted("left-edit", "sleep 60")), branch("right", scripted("right-edit", "sleep 60"))),
@@ -504,6 +534,7 @@ func TestCancelStopsTheBranchesFirst(t *testing.T) {
 	if err := r.Cancel(t.Context(), r.parent.ID); err != nil {
 		t.Fatal(err)
 	}
+	hubtest.WaitForStatus(t, db, r.parent.ID, tasks.Cancelled) // and never fails because of them
 	parentEnd := hubtest.WaitForEvents(t, db, r.parent.ID, tasks.EventKind(tasks.Cancelled), 1)[0]
 	for _, id := range children {
 		if asked := hubtest.WaitForEvents(t, db, id, tasks.EventKind(tasks.Cancelling), 1)[0]; asked.Seq > parentEnd.Seq {

@@ -139,7 +139,8 @@ func sendRequest(parent tasks.Task, batch tasks.SendBatch, inputs json.RawMessag
 	}
 	req := storage.Request{Workflow: batch.Workflow, Project: batch.Project, Inputs: canonical, Source: tasks.SourceWorkflow,
 		ParentTaskID: parent.ID, ParentAttempt: parent.AttemptID, WaitForChild: batch.Wait, HoldStart: true}
-	return req, identify(&req)
+	err = identify(&req)
+	return req, err
 }
 
 // admitChild admits a task of a workflow step, or finds the one that an earlier

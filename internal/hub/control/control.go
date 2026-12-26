@@ -56,8 +56,14 @@ type cancelRequest struct {
 // finishes what a failure left open below it.
 func (h *Control) Cancel(ctx context.Context, taskID string) error {
 	return h.cancel(ctx, taskID, cancelRequest{}, func(ctx context.Context, task tasks.Task) error {
-		if task.Status.Terminal() && task.Status != tasks.Cancelled {
-			return h.cancelOne(ctx, taskID) // says why there is nothing to cancel
+		if task.Status.Terminal() {
+			children, err := h.waitedChildren(ctx, taskID)
+			if err != nil {
+				return err
+			}
+			if task.Status != tasks.Cancelled || len(children) == 0 {
+				return h.cancelOne(ctx, taskID) // says why there is nothing to cancel
+			}
 		}
 		return h.cancelSends(ctx, task)
 	})
@@ -340,8 +346,7 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	flow, _ := pinned.FindWorkflow(task.Workflow)
-	taken, err := h.History.Taken(ctx, id, flow)
+	taken, err := h.History.Taken(ctx, id, pinned.TaskWorkflow(task.Project, task.Workflow))
 	if err != nil {
 		return tasks.Task{}, err
 	}
@@ -357,6 +362,11 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 
 // continues reports why next cannot continue task where pinned left it.
 func continues(pinned, next workflows.Catalog, task tasks.Task, taken workflows.Taken) error {
+	if name, _ := task.Branch(); name != "" {
+		if _, ok := next.FindWorkflow(task.Workflow); !ok {
+			return fmt.Errorf("it no longer has branch %s; publish one that does, or cancel task %s and submit it again", name, task.ParentID)
+		}
+	}
 	if _, ok := authority.Of(next, task.Project, task.Workflow); !ok {
 		return fmt.Errorf("workflow %s does not run on project %s", task.Workflow, task.Project)
 	}
