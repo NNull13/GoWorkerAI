@@ -60,15 +60,24 @@ function projectPicker(prefix, { existing = () => ({}), changed = () => {} } = {
     return ok;
   };
 
+  // beside is the folder that holds the other projects, "" without any.
+  const beside = () => (chosen.at(-1)?.info.root ?? Object.values(existing())[0]?.root ?? "").replace(/(?<=.)\/[^/]*$|[^/]*$/, "");
+
   const choose = async () => {
     refuse("");
     try {
-      const known = chosen.at(-1)?.info.root ?? Object.values(existing())[0]?.root ?? "";
-      const from = input.value.trim() || known.replace(/[^/]*$/, "");
+      const from = input.value.trim() || beside();
       for (const path of await chooseFolders({ from })) await add(path);
     } catch (error) {
       refuse(errorText(error));
     }
+    render();
+  };
+
+  const clone = async () => {
+    refuse("");
+    const path = await cloneRepository(beside());
+    if (path) await add(path);
     render();
   };
 
@@ -92,6 +101,7 @@ function projectPicker(prefix, { existing = () => ({}), changed = () => {} } = {
     void settle();
   });
   $(`${prefix}-choose`).addEventListener("click", () => void choose());
+  $(`${prefix}-clone`).addEventListener("click", () => void clone());
   render();
 
   return {

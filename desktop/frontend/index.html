@@ -48,6 +48,7 @@
     <script defer src="./app/views/trigger_trial.js"></script>
     <script defer src="./app/views/webhooks.js"></script>
     <script defer src="./app/views/folder_browser.js"></script>
+    <script defer src="./app/views/clone_dialog.js"></script>
     <script defer src="./app/views/project_picker.js"></script>
     <script defer src="./app/views/project_commands.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
@@ -114,9 +115,10 @@
                 <label for="onboarding-folder"><span data-i18n="projects.folder">Project folders</span></label>
                 <div class="onboarding-folder">
                   <button type="button" id="onboarding-choose" class="action-button" data-i18n="projects.choose">Choose folders…</button>
+                  <button type="button" id="onboarding-clone" class="action-button" data-i18n="clone.open">Clone from a URL…</button>
                   <input id="onboarding-folder" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
                 </div>
-                <small data-i18n="projects.folder_hint">Local Git repositories with at least one commit. Choose one or more, or type a full path and press Enter.</small>
+                <small data-i18n="projects.folder_hint">Git repositories with at least one commit. Choose folders, clone one from its URL, or type a full path and press Enter.</small>
                 <p id="onboarding-folder-error" class="field-error" role="alert" hidden></p>
               </div>
               <ul id="onboarding-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
@@ -1113,9 +1115,10 @@
                     <label for="projects-folder"><span data-i18n="projects.folder">Project folders</span></label>
                     <div class="onboarding-folder">
                       <button type="button" id="projects-choose" class="action-button" data-i18n="projects.choose">Choose folders…</button>
+                      <button type="button" id="projects-clone" class="action-button" data-i18n="clone.open">Clone from a URL…</button>
                       <input id="projects-folder" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
                     </div>
-                    <small data-i18n="projects.folder_hint">Local Git repositories with at least one commit. Choose one or more, or type a full path and press Enter.</small>
+                    <small data-i18n="projects.folder_hint">Git repositories with at least one commit. Choose folders, clone one from its URL, or type a full path and press Enter.</small>
                     <p id="projects-folder-error" class="field-error" role="alert" hidden></p>
                   </div>
                   <ul id="projects-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
@@ -1216,6 +1219,29 @@
             <div class="submit-actions">
               <button type="submit" id="setup-save" class="action-button action-primary"></button>
               <button type="button" id="setup-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog id="clone-dialog" class="form-dialog" aria-labelledby="clone-title">
+          <form id="clone-form" class="settings-form" novalidate>
+            <div class="dialog-heading"><h2 id="clone-title" data-i18n="clone.title">Clone a repository</h2><button type="button" id="clone-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+            <label class="form-field"><span data-i18n="clone.url">Address of the repository</span>
+              <input id="clone-url" class="mono" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="clone.url_placeholder">
+              <small data-i18n="clone.url_hint">HTTPS or SSH. A private one works if Git on the computer where GoWorkerAI runs already has access to it.</small></label>
+            <div class="form-field">
+              <label for="clone-folder"><span data-i18n="clone.folder">Keep it inside</span></label>
+              <div class="onboarding-folder">
+                <button type="button" id="clone-choose" class="action-button" data-i18n="setup.choose">Choose…</button>
+                <input id="clone-folder" class="mono" type="text" autocomplete="off" spellcheck="false">
+              </div>
+              <small data-i18n="clone.folder_hint">A new folder with the name of the repository is made there.</small>
+            </div>
+            <p id="clone-error" class="field-error" role="alert"></p>
+            <details id="clone-detail" hidden><summary data-i18n="clone.detail">What Git said</summary><pre id="clone-output"></pre></details>
+            <div class="submit-actions">
+              <button type="submit" id="clone-save" class="action-button action-primary"></button>
+              <button type="button" id="clone-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
             </div>
           </form>
         </dialog>

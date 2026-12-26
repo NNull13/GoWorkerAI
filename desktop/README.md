@@ -37,6 +37,12 @@ With no configuration published, choose one or more folders inside Git repositor
 
 **Choose folders…** opens the dialog of the system. Where there is none, as when the page is open in a browser, the page lists the folders of the computer where GoWorkerAI runs, starting at the home folder of its user. Tick the Git repositories to use. Hidden folders are not listed; type their path.
 
+**Clone from a URL…** is for a repository that is not on that computer yet. Give its HTTPS or SSH address and the folder to keep it inside, and it joins the list when it is there. **Cancel** stops it and leaves nothing behind.
+
+- A private repository needs Git to have access to it already, on the computer where GoWorkerAI runs and without questions: a credential helper for HTTPS, or a key without a passphrase or in an agent for SSH. GoWorkerAI creates no keys and asks for none. It refuses an address with a password in it, because Git would save it where agents can read it.
+- The first SSH connection to a server accepts its identity and keeps it in `known_hosts`. If it changes later, nothing is cloned. A `core.sshCommand` or `GIT_SSH_COMMAND` of yours is used as it is.
+- Submodules are not cloned. A clone stops after 30 minutes.
+
 If you started without a project, use **Connect a project** in Team, Workflows, Cockpit, or New task. The first project is attached to every workflow in the same publication and the window uses the setup and test commands you selected.
 
 ## The five tabs

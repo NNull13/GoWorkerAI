@@ -14,6 +14,7 @@ const row = (path, repository) => ({ name: path.split("/").at(-1), path, reposit
 const places = {
   "": { path: "/home/me", parent: "/home", repository: false, folders: [] },
   "/work": { path: "/work", parent: "/", repository: false, folders: [row("/work/api", true), row("/work/notes", false), row("/work/web", true)] },
+  "/work/notes": { path: "/work/notes", parent: "/work", repository: false, folders: [] },
   "/work/api": { path: "/work/api", parent: "/work", repository: true, folders: [row("/work/api/cmd", false)] },
 };
 let dialogError = "DIALOG_UNAVAILABLE";
@@ -74,6 +75,13 @@ const same = (got, want, why) => assert.equal(JSON.stringify(got), JSON.stringif
   assert.equal(box("web").checked, false, "only one");
   $("folders-choose").onclick();
   same(await run.answer, ["/work/api"]);
+
+  run = await start({ from: "/work", place: true });
+  assert.equal(list.querySelectorAll("input").length, 0, "nothing to tick: the folder in view is the choice");
+  await enter("notes");
+  assert.equal($("folders-choose").disabled, false);
+  $("folders-choose").onclick();
+  same(await run.answer, ["/work/notes"]);
 
   run = await start({ from: "/typed/wrong" });
   assert.equal($("folders-path").textContent, "/home/me", "a wrong start goes home");

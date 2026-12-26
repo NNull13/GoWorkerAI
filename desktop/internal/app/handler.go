@@ -192,6 +192,7 @@ type Native struct {
 func NewAssetHandler(assets http.Handler, data backend, native Native) http.Handler {
 	mux := http.NewServeMux()
 	handleProjects(mux, native.ChooseFolders)
+	handleClone(mux)
 	handleFiles(mux, native.ChooseFile)
 	handleConfig(mux, data)
 	handleTaskViews(mux, data, native.CopyText)

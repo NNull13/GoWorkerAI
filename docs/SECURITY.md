@@ -55,6 +55,13 @@ It moves another branch only to [deliver work](CONFIGURATION.md#delivery-into-a-
 
 A delivery runs the project check on the merged work with your user's permissions, as every check step does. The Git commands of the daemon run no hooks.
 
+## Cloning a repository
+
+**Clone from a URL…** in the window runs `git clone` as the user of the window, with the access that Git already has there.
+
+- It takes only `https://` and SSH addresses. The other forms can read local files or run programs.
+- It refuses an address with a password, drops the user name of an HTTPS one, creates no keys and asks for none. A key that you add for it is a file of yours, which agents may be able to read; see [Residual risk](#residual-risk). A deploy key that can only read one repository is enough, because GoWorkerAI pushes nothing.
+
 ## Task workspaces
 
 Each task works in its own Git repository inside `STATE_DIR/workspaces/TASK`, and so does the check of a delivery in `STATE_DIR/deliveries/TASK`.
