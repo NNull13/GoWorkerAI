@@ -192,3 +192,41 @@ assert.equal(published.tools, undefined);
 assert.deepEqual(published.profiles.lead.tools, ["mail"]);
 `, "logic.js")
 }
+
+// What a task sent is counted by step, and a cancel says every task that stops with it.
+func TestSentTasks(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const workflows = {plan: {steps: [{id: "split", type: "agent"}, {id: "send", type: "workflow", workflow: "build"}]}, build: {steps: [{id: "again", type: "workflow", workflow: "leaf"}]}, leaf: {steps: [{id: "do", type: "agent"}]}};
+const sent = (seq, step, tasks, wait) => ({seq, kind: "tasks_sent", step: step === "send" ? 1 : 0, data: {step, tasks, ...(wait && {wait})}});
+const task = (id, workflow, status, more) => ({id, workflow, status, source: "workflow", ...more});
+const plan = task("p", "plan", "waiting", {source: "operator", step: 1, reason: "waiting for workflow tasks a, b, c"});
+const tasks = [plan, task("a", "build", "waiting", {parent_id: "p", step: 0}), task("b", "build", "succeeded", {parent_id: "p"}), task("a1", "leaf", "running", {parent_id: "a", step: 0}), task("a2", "leaf", "running", {parent_id: "a", step: 0})];
+const events = new Map([["p", [sent(9, "send", ["a", "b", "c"], true), sent(3, "send", ["old"], true)]], ["a", [sent(2, "again", ["a1"], true)]]]);
+const batches = (of) => logic.sentBatches({task: of, tasks, events: events.get(of.id), workflows});
+const [batch] = batches(plan);
+assert.deepEqual({...batch, tasks: batch.tasks.map(({id, status}) => [id, status])}, {step: "send", target: "build", waits: true, tasks: [["a", "waiting"], ["b", "succeeded"], ["c", undefined]], total: 3, left: 2, succeeded: 1}, "the last batch counts");
+assert.deepEqual(batches(tasks[3]), []);
+const open = new Set(["running", "waiting"]);
+assert.deepEqual(logic.stoppedWith(plan, batches, open).map(({id}) => id), ["a", "a1"], "a2 goes on: nobody waits for it");
+events.set("p", [sent(9, "send", ["a", "b"], false)]);
+assert.deepEqual(logic.stoppedWith(plan, batches, open), [], "nobody waits, so nothing stops");
+assert.deepEqual(tasks.slice(0, 2).concat({parent_id: "p", source: "agent"}, {parent_id: "p", source: "recovery"}).map(logic.parentLink), ["launched", "part", "launched", "retry"]);
+for (const [reason, code, params] of [
+  ["waiting for workflow tasks a, b", "send_waiting", {}], ["waiting to resume sending work", "send_paused", {}],
+  ["sent_task_failed: 2 of 5 tasks failed (a, b)", "send_failed", {failed: "2", total: "5"}],
+]) {
+  const found = logic.failureReason(reason);
+  assert.equal(found.code, code);
+  for (const [name, value] of Object.entries(params)) assert.equal(found.params[name], value);
+}
+
+// Work that a task sent is under that task, and nobody works on a task that only waits for it.
+const nowMs = Date.parse("2026-12-26T02:00:00Z");
+const queued = (at) => [{seq: 1, kind: "queued", at}];
+const started = logic.intake({tasks: tasks.slice(1, 3), eventsByTask: new Map([["a", queued("2026-12-26T01:59:00Z")], ["b", queued("2026-12-26T01:58:00Z")]]), nowMs, windowMs: 3600000});
+assert.deepEqual(started.groups.map(({kind, name, count}) => [kind, name, count]), [["workflow", "p", 2]]);
+`, "logic.js")
+}

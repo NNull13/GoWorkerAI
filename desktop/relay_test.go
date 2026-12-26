@@ -58,6 +58,17 @@ assert.equal(short(use("stop", "succeeded", 1, ["step_completed", 0, {output: '{
 assert.equal(use("stop", "failed", 0, ["running", 0], ["failed", 0, {reason: "tool_failed: no key"}])[0].reason, "tool_failed: no key");
 assert.equal(short(use("stop", "running", 0, ["running", 0])), "chat:live:1:0 you:todo:1:0");
 
+// A step that sends work has its turn while it waits for the tasks, with what came back from them.
+const sendTo = (status, step, ...events) => logic.taskRuns({task: {id: "t", workflow: "x", status, step}, events: story(...events), workflows: {x: {steps: [{id: "send", type: "workflow", workflow: "implement"}, {id: "ok", type: "approval"}]}}, members, nowMs: base + 60000});
+const sends = [["workflow_sending", 0], ["tasks_sent", 0, {step: "send", tasks: ["t_1"], wait: true}], ["waiting", 0, {reason: "waiting for workflow tasks t_1"}]];
+assert.deepEqual(sendTo("queued", 0).map(({who, kind, state}) => [who, kind, state])[0], ["implement", "workflow", "todo"]);
+assert.deepEqual(sendTo("waiting", 0, ...sends).map(({who, state}) => [who, state]), [["implement", "live"], ["you", "todo"]]);
+const sent = sendTo("awaiting_approval", 1, ...sends, ["ready", 0], ["step_completed", 0, {output: '{"ok":true,"total":1}'}], ["awaiting_approval", 1]);
+assert.deepEqual([sent.map(({who, state}) => who + ":" + state).join(" "), sent[0].text], ["implement:done you:need", '{"ok":true,"total":1}']);
+assert.equal(sendTo("awaiting_approval", 1, ...sends, ["step_completed", 0, {output: '{"ok":false}'}], ["awaiting_approval", 1])[0].state, "failed", "it goes on after a failure");
+const lost = sendTo("failed", 0, ...sends, ["failed", 0, {reason: "sent_task_failed: 1 of 1 tasks failed (t_1)"}]);
+assert.deepEqual([lost.length, lost[0].state, lost[0].reason], [1, "failed", "sent_task_failed: 1 of 1 tasks failed (t_1)"]);
+
 const folded = logic.foldRuns([1, 1, 2, 3, 3].map((round) => ({round})));
 assert.deepEqual([folded.hidden, folded.runs.length], [1, 3]);
 

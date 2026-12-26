@@ -501,6 +501,9 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .queue-heading h2, .section-heading h3 { font-size: var(--t-l); font-weight: 680; letter-spacing: -.01em; }
 .queue-heading p, .section-heading > span { color: var(--muted); font-size: var(--t-xs); }
 .task-children { margin-top: 14px; }
+.task-child-who { color: var(--muted); font-size: var(--t-xs); }
+.sent-results { display: grid; gap: var(--s-3); padding: 0; list-style: none; }
+.answer-items { display: grid; gap: var(--s-2); margin: 0; padding-left: 18px; font-weight: 400; }
 .task-children h3 { font-size: var(--t-s); }
 .task-children-progress { margin-top: 3px; color: var(--muted); font-size: var(--t-xs); }
 .task-children-list { display: grid; gap: 6px; margin-top: 8px; padding: 0; list-style: none; }
@@ -1032,6 +1035,7 @@ button.card-trigger:hover { border-color: var(--line-strong); color: var(--text)
 .step-kind-agent { border-left-color: var(--green-line); }
 .step-kind-check { border-left-color: var(--line-strong); }
 .step-kind-tool { border-left-color: var(--blue-line); }
+.step-kind-workflow { border-left-color: var(--blue-line); }
 .step-kind-approval { border-left-color: var(--amber-line); }
 .step-kind-decision { border-left-color: var(--violet-line); }
 .step-card-header {
@@ -1417,6 +1421,7 @@ kbd {
 .flow-check { --kind: var(--blue); --kind-bg: var(--blue-bg); --kind-line: var(--blue-line); }
 .flow-decision { --kind: var(--violet); --kind-bg: var(--violet-bg); --kind-line: var(--violet-line); }
 .flow-tool { --kind: var(--blue); --kind-bg: var(--blue-bg); --kind-line: var(--blue-line); }
+.flow-workflow { --kind: var(--blue); --kind-bg: var(--blue-bg); --kind-line: var(--blue-line); }
 .flow-approval { --kind: var(--amber); --kind-bg: var(--amber-bg); --kind-line: var(--amber-line); }
 .flow-name, .flow-who { overflow: hidden; max-width: 100px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .flow-name { margin-top: 3px; font-weight: 600; }
@@ -1506,6 +1511,10 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .input-row-controls .icon-button[hidden] { display: block; visibility: hidden; }
 .input-row-controls .input-remove-btn:hover { background: var(--red-bg); color: var(--red); }
 .input-row-card > .form-field { padding-left: var(--s-3); border-left: 2px solid var(--line); }
+.list-items-wrap { display: grid; gap: var(--s-2); padding-left: var(--s-3); border-left: 2px solid var(--line); }
+.list-items-wrap[hidden] { display: none; }
+.list-items-wrap > .form-field { max-width: 160px; }
+.list-items-wrap .list-add-field { justify-self: start; }
 .step-advanced { padding: var(--s-3) 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
 .step-advanced .toggle-row { padding: 0; border: 0; background: none; }
 

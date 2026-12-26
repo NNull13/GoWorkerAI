@@ -72,3 +72,94 @@ for (const later of [[], [{kind: "delivered", at: at(400)}]]) {
 }
 `, "app/views/task.js")
 }
+
+// sentPage is a task that waits for the tasks that its workflow sent.
+const sentPage = fakeWindow + `
+function sentPage(lang) {
+  const window = makeWindow();
+  const { context, $ } = window;
+  context.localStorage = { getItem: () => lang, setItem() {} };
+  context.document.addEventListener = () => {};
+  context.document.getElementById = $;
+  load(context, process.argv[1], process.argv[2], process.argv[3]);
+  const requests = [];
+  Object.assign(context, {
+    currentSnapshot: { workflows: { plan: { steps: [{ id: "send", type: "workflow", workflow: "implement" }] }, implement: { steps: [{ id: "work", type: "agent", role: "Implementer" }] } }, tasks: [] },
+    currentMembers: [{ name: "ada", role: "Implementer" }], cancellableStatuses: new Set(["queued", "running", "waiting"]),
+    taskTitle: ({ title, id }) => title ?? id, badge: (status) => context.element("i", "", status), requests,
+    patchChildren: (node, rows) => node.replaceChildren(...rows),
+  });
+  load(context, ...process.argv.slice(4));
+  Object.assign(context, { openTask: (id) => requests.push("open " + id), sendAction: async (url) => { requests.push(url); } });
+  const task = (id, status, more) => ({ id, title: "Task " + id, workflow: "implement", project: "app", status, step: 0, source: "workflow", parent_id: "p", inputs: {}, ...more });
+  const plan = task("p", "waiting", { workflow: "plan", source: "operator", parent_id: undefined });
+  const show = (children, wait = true) => {
+    context.currentSnapshot.tasks = [plan, ...children];
+    context.taskEvents.set("p", [{ seq: 1, kind: "tasks_sent", step: 0, at: "2026-12-26T01:00:00Z", data: { step: "send", tasks: children.filter(({ source }) => source === "workflow").map(({ id }) => id), ...(wait && { wait }) } }]);
+    context.plan = plan;
+    vm.runInContext("renderTaskChildren(plan); renderCancel(plan);", context);
+  };
+  const words = (node) => [node.textContent, ...node.children.map((child) => typeof child === "string" ? child : words(child))].filter(Boolean).join(" ");
+  return Object.assign(window, { task, plan, show, words, requests });
+}
+`
+
+func TestSentTasksOnTheTask(t *testing.T) {
+	t.Parallel()
+	runNode(t, sentPage+`
+const { context, $, show, task, words, requests } = sentPage("en");
+context.taskEvents.set("a", [{ seq: 1, kind: "member_assigned", step: 0, at: "2026-12-26T01:00:00Z", data: { member: "ada" } }]);
+const sent = [task("a", "running"), task("b", "succeeded"), task("c", "queued", { project: "docs" })];
+show([...sent, task("r", "running", { source: "agent" })]);
+const [group] = $("task-sent").children;
+assert.equal(words(group), "Sent to Implement Waiting for 2 of 3 tasks running Task a a ada works succeeded Task b b queued Task c c docs");
+assert.equal($("task-children-list").children.length, 1, "what it launched otherwise is apart");
+group.children[2].children[0].children[1].onclick();
+assert.deepEqual(requests, ["open a"]);
+show(sent.map((one) => ({ ...one, status: "succeeded" })));
+assert.match(words($("task-sent")), /3 of 3 tasks ended well/);
+assert.equal($("task-children").hidden, true);
+show(sent, false);
+assert.match(words($("task-sent")), /3 tasks sent. This one goes on without waiting for them./);
+show([]);
+assert.match(words($("task-sent")), /The list was empty/);
+
+const es = sentPage("es");
+es.show(sent);
+assert.match(es.words(es.$("task-sent")), /Enviado a Implement Espera 2 de 3 tareas/);
+`, "logic.js", "i18n.js", "app/ui.js", "app/views/task.js")
+}
+
+// A cancel that stops more tasks says which ones first. The question stays while the task is drawn again.
+func TestCancelStopsTheTasksItWaitsFor(t *testing.T) {
+	t.Parallel()
+	runNode(t, sentPage+`
+const { $, show, task, words, requests } = sentPage("en");
+const children = [task("a", "running"), task("b", "succeeded")];
+show(children);
+$("cancel-task-button").onclick();
+assert.deepEqual(requests, []);
+assert.equal($("mission-confirm").hidden, false);
+assert.match($("mission-confirm-title").textContent, /Cancelling it also stops them/);
+assert.equal($("mission-confirm-list").children.length, 1);
+assert.match(words($("mission-confirm-list")), /Task a/);
+show(children);
+assert.equal($("mission-confirm").hidden, false);
+$("mission-confirm-no").onclick();
+assert.equal($("mission-confirm").hidden, true);
+$("cancel-mission-button").onclick();
+assert.equal($("mission-confirm-list").children.length, 2);
+$("mission-confirm-yes").onclick();
+assert.deepEqual(requests.splice(0), ["./tasks/p/cancel?tree=true"]);
+$("cancel-task-button").onclick();
+$("mission-confirm-yes").onclick();
+assert.deepEqual(requests.splice(0), ["./tasks/p/cancel"]);
+
+// A task that waits for nobody stops at once.
+$("cancel-task-button").onclick();
+show(children, false);
+assert.equal($("mission-confirm").hidden, true, "there is nothing left to ask");
+$("cancel-task-button").onclick();
+assert.deepEqual(requests, ["./tasks/p/cancel"]);
+`, "logic.js", "i18n.js", "app/ui.js", "app/views/task.js")
+}

@@ -330,6 +330,7 @@ function renderIntake(intake) {
       trigger: () => t("cockpit.intake.trigger", { name: group.name }),
       token: () => t("cockpit.intake.token", { name: group.name }),
       coordinator: () => t("cockpit.intake.coordinator", { id: group.name }),
+      workflow: () => t("cockpit.intake.workflow", { id: group.name }),
     }[group.kind]();
     const head = element("div", "cockpit-intake-head");
     head.append(element("strong", "", name), element("span", "numeric", tn("queue.count", { count: group.count })));

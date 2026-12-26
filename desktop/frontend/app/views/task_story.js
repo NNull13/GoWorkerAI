@@ -78,6 +78,10 @@ function storyActivity(task, run) {
     box.append(element("p", "", t("story.handed")), element("pre", "", JSON.stringify(JSON.parse(run.text), null, 2)));
     return box;
   }
+  if (run.kind === "workflow") {
+    box.append(element("p", "", t("story.sent")), sentResults(run.text));
+    return box;
+  }
   const inside = (taskEvents.get(task.id) ?? []).filter((event) => {
     const at = Date.parse(event.at);
     return transcriptKinds.has(event.kind) && event.kind !== "agent_usage" && at >= run.start && (!run.end || at <= run.end);
@@ -97,6 +101,20 @@ function storyActivity(task, run) {
   }
   if (!inside.length) box.append(element("p", "empty", t("story.quiet")));
   return box;
+}
+
+// sentResults shows what came back from the tasks that a workflow step sent: how each one ended, and what it says.
+function sentResults(output) {
+  const list = element("ol", "sent-results");
+  for (const { id, title, status, reason, result } of JSON.parse(output).tasks ?? []) {
+    const row = element("li");
+    const known = currentSnapshot.tasks.find((task) => task.id === id);
+    const head = element("div", "task-child");
+    head.append(...(status ? [badge(status)] : []), known ? taskLinkButton(known) : element("strong", "", title || id), element("code", "", id));
+    row.append(head, ...(reason && status !== "succeeded" ? [proseNode(reasonText(reason))] : []), ...(result ? answerNodes(result) : []));
+    list.append(row);
+  }
+  return list;
 }
 
 // Three tiles say what the person needs to know before a decision. A click opens the evidence of one.

@@ -381,6 +381,7 @@
       return { kind: "token", token: source.slice("token/".length) };
     }
     if (source === "agent" || (typeof source === "string" && source.startsWith("agent/"))) return { kind: "agent" };
+    if (source === "workflow") return { kind: "workflow" };
     if (source === "recovery") return { kind: "recovery" };
     return { kind: "operator" };
   }
@@ -540,6 +541,12 @@
 
   // isRetry says that a person sent an interrupted task again. Its parent is that task, which did
   // not launch it.
+  // parentLink says what a task is of the one that it comes from: a "retry", a "part" that a step of
+  // its workflow sent, or work that an agent "launched".
+  function parentLink(task) {
+    return isRetry(task) ? "retry" : taskOrigin(task.source).kind === "workflow" ? "part" : "launched";
+  }
+
   function isRetry(task) {
     return task.source === "recovery";
   }
@@ -585,6 +592,28 @@
       }
     }
     return found;
+  }
+
+  // sentBatches lists what the workflow steps of a task sent, the last batch of each step, with the
+  // tasks that the window knows. waits says that the step goes on only when they end.
+  function sentBatches({ task, tasks, events, workflows }) {
+    const steps = expandSteps(workflows?.[task.workflow]?.steps);
+    const batches = new Map();
+    for (const { kind, step, data } of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
+      if (kind === "tasks_sent" && data?.step) batches.set(data.step, { step: data.step, target: steps[step]?.workflow ?? "", waits: data.wait === true, ids: data.tasks ?? [] });
+    }
+    return [...batches.values()].map(({ ids, ...batch }) => {
+      const sent = ids.map((id) => (tasks ?? []).find((item) => item.id === id) ?? { id });
+      const ended = sent.filter(({ status }) => FINISHED.includes(status));
+      return { ...batch, tasks: sent, total: sent.length, left: sent.length - ended.length, succeeded: ended.filter(({ status }) => status === "succeeded").length };
+    });
+  }
+
+  // stoppedWith lists the tasks that end when a person cancels one: those that it waits for, and those
+  // that they wait for in turn. batchesOf gives the batches of a task.
+  function stoppedWith(task, batchesOf, cancellable) {
+    return batchesOf(task).filter(({ waits }) => waits).flatMap((batch) => batch.tasks)
+      .flatMap((sent) => [...(cancellable.has(sent.status) ? [sent] : []), ...(sent.workflow ? stoppedWith(sent, batchesOf, cancellable) : [])]);
   }
 
   // childProgress counts launched tasks that finished successfully.
@@ -1218,7 +1247,7 @@
   }
 
   function nextStepId(kind, existingSteps = []) {
-    const base = { agent: "agent", check: "check", approval: "review", decision: "decision", tool: "tool" }[kind] ?? "step";
+    const base = { agent: "agent", check: "check", approval: "review", decision: "decision", tool: "tool", workflow: "send" }[kind] ?? "step";
     const used = new Set();
     if (existingSteps instanceof Set) {
       for (const item of existingSteps) used.add(String(item));
@@ -1550,6 +1579,7 @@
     if (type === "boolean") return "yes-no";
     if (type === "integer") return hasEnum ? "choice" : "number";
     if (type === "decimal") return "decimal";
+    if (type === "list") return "list";
     if (hasEnum) return "choice";
     return "text";
   }
@@ -1564,7 +1594,7 @@
 
   const inputKnownKeys = new Set([
     "name", "originalName", "kind", "type", "required",
-    "max_bytes", "maxBytes", "enum", "choices", "integerEnum",
+    "max_bytes", "maxBytes", "enum", "choices", "integerEnum", "max_items", "fields",
   ]);
 
   function normalizeFieldDefinition(item, prevField, defaultMaxBytes = 4000) {
@@ -1620,6 +1650,12 @@
     }
 
     const required = item?.required !== undefined ? Boolean(item.required) : Boolean(prevField?.required);
+    if (manifestType === "list") {
+      return {
+        type: "list", ...(required && { required }), max_items: parseOptionalInt(item?.max_items ?? prevField?.max_items),
+        fields: normalizeOutputFields(item?.fields ?? prevField?.fields ?? [], prevField?.fields), ...extra,
+      };
+    }
     const rawMax = item?.max_bytes !== undefined
       ? item.max_bytes
       : item?.maxBytes !== undefined
@@ -1682,13 +1718,10 @@
     return out;
   }
 
-  function normalizeStepOutput(rawOutput, prevOutput) {
-    if (rawOutput === null || rawOutput === false) return undefined;
-    const rawFields = Array.isArray(rawOutput) ? rawOutput : rawOutput?.fields;
-    if (!Array.isArray(rawFields) || rawFields.length === 0) return undefined;
-
+  // normalizeOutputFields writes the answers of a step, or those of each item of a list.
+  function normalizeOutputFields(rawFields, prevFields) {
     const prevFieldsByName = new Map();
-    for (const pf of prevOutput?.fields ?? []) {
+    for (const pf of prevFields ?? []) {
       if (pf && typeof pf.name === "string" && pf.name) {
         prevFieldsByName.set(pf.name, pf);
       }
@@ -1708,6 +1741,14 @@
       const normalized = normalizeFieldDefinition(item, prevFieldsByName.get(lookup), 2000);
       fields.push({ name, ...normalized });
     }
+    return fields;
+  }
+
+  function normalizeStepOutput(rawOutput, prevOutput) {
+    if (rawOutput === null || rawOutput === false) return undefined;
+    const rawFields = Array.isArray(rawOutput) ? rawOutput : rawOutput?.fields;
+    if (!Array.isArray(rawFields)) return undefined;
+    const fields = normalizeOutputFields(rawFields, prevOutput?.fields);
     if (fields.length === 0) return undefined;
 
     const out = { fields };
@@ -1737,6 +1778,7 @@
     "id", "originalId", "type", "profile", "role", "member", "prompt", "from", "of", "paths", "else", "unknown",
     "output", "max_fix_attempts", "maxFixAttempts",
     "max_revisions", "maxRevisions", "fresh_session", "freshSession", "tool", "with", "on_failure",
+    "workflow", "project", "for_each", "wait",
   ]);
 
   // manifestSteps lists the steps of a workflow in the configuration with those inside its decisions.
@@ -1872,6 +1914,14 @@
         step.tool = item.tool;
         if (Object.keys(item.with ?? {}).length > 0) step.with = deepClone(item.with);
         if (item.on_failure === "continue") step.on_failure = item.on_failure;
+      } else if (type === "workflow") {
+        // What says the default stays when someone wrote it.
+        step.workflow = item.workflow;
+        if (item.project) step.project = item.project;
+        if (item.for_each) step.for_each = item.for_each;
+        if (Object.keys(item.with ?? {}).length > 0) step.with = deepClone(item.with);
+        if (item.wait === false || prev?.wait === true) step.wait = item.wait !== false;
+        if (item.wait !== false && (item.on_failure === "continue" || prev?.on_failure === "stop")) step.on_failure = item.on_failure ?? "stop";
       } else if (type === "decision") {
         const { paths = [], else: last, unknown } = item.paths ? item : prev ?? {};
         if (unknown && unknown !== "wait") step.unknown = unknown;
@@ -1956,7 +2006,26 @@
     }
 
     next.workflows[name] = wf;
+    if (Array.isArray(edit.inputs)) followRenamedInputs(next, name, edit.inputs.filter((item) => item.originalName && item.originalName !== item.name));
     return next;
+  }
+
+  // followRenamedInputs keeps the workflows that send work to one whose inputs have new names. What
+  // went by itself, because the names were the same, is now said.
+  function followRenamedInputs(config, target, renamed) {
+    if (!renamed.length) return;
+    for (const workflow of Object.values(config.workflows)) {
+      for (const step of manifestSteps(workflow.steps)) {
+        if (step.type !== "workflow" || step.workflow !== target) continue;
+        const given = { ...step.with };
+        for (const { originalName } of renamed) delete given[originalName];
+        for (const { originalName, name } of renamed) {
+          const value = step.with?.[originalName] ?? (workflow.inputs?.[originalName] ? { from: `${inputField}${originalName}` } : undefined);
+          if (value) given[name] = value;
+        }
+        if (Object.keys(given).length > 0) step.with = given;
+      }
+    }
   }
 
   function workflowFieldForPath(path, workflowName) {
@@ -2011,9 +2080,12 @@
       if (sub === "profile") {
         return { section: "step", stepIndex, field: "profile", advanced: false };
       }
-      if (["tool", "with", "on_failure"].includes(sub.split(".")[0])) {
-        return { section: "step", stepIndex, field: "tool", advanced: false };
+      const [part, input] = sub.split(/\.(.*)/s);
+      if (["tool", "with", "on_failure"].includes(part)) {
+        return { section: "step", stepIndex, field: "tool", advanced: false, ...(part === "with" && input && { input }) };
       }
+      const send = { workflow: "target", for_each: "list", project: "project", wait: "wait" }[sub];
+      if (send) return { section: "step", stepIndex, field: send, advanced: ["project", "wait"].includes(send) };
       if (sub === "prompt") {
         return { section: "step", stepIndex, field: "prompt", advanced: false };
       }
@@ -2272,12 +2344,52 @@
   }
 
   // workflowLauncher names the coordinator that could launch a workflow of the editor in a team where
-  // nobody launches tasks yet, or "". Who launches a workflow cannot do one of its steps.
+  // nobody launches tasks yet, or "". Who launches a workflow cannot do one of its steps, and the
+  // workflow cannot send work to another one.
   function workflowLauncher(config, steps) {
-    if (config.tools?.some(({ name }) => name === "task.submit") || !endsReviewed(steps)) return "";
+    const sends = placedSteps(steps).some(({ step }) => step.type === "workflow");
+    if (sends || config.tools?.some(({ name }) => name === "task.submit") || !endsReviewed(steps)) return "";
     const busy = new Set(placedSteps(steps).flatMap(({ step }) => stepProfiles(config, step)));
     const team = Object.entries(config.team ?? {}).sort(([a], [b]) => a.localeCompare(b));
     return team.find(([, { role, profile }]) => standardRole(role) === "coordinator" && !busy.has(profile))?.[0] ?? "";
+  }
+
+  const maxSends = 3;
+
+  // launchedBy lists the workflows that some steps start: those that they send work to, and those that
+  // a member who does a step can launch.
+  function launchedBy(config, steps) {
+    const grants = (config.tools ?? []).filter(({ kind, name }) => kind === "hub" && name === "task.submit").flatMap(({ workflows }) => workflows ?? []);
+    return steps.flatMap((step) => {
+      if (step.type === "workflow") return [step.workflow];
+      return stepProfiles(config, step).some((profile) => config.profiles?.[profile]?.tools?.includes("task.submit")) ? grants : [];
+    });
+  }
+
+  // sendRefusal says why the daemon refuses to send work from a workflow to a target, as {key, params},
+  // or null. others are the rest of the steps of the workflow, and projects where the work would go.
+  function sendRefusal(config, { name, target, others, projects }) {
+    const workflows = config.workflows ?? {};
+    if (target === name) return { key: "send_step.refused.self", params: {} };
+    if (config.tools?.some((tool) => tool.name === "task.submit" && tool.workflows?.includes(name))) return { key: "send_step.refused.launched", params: {} };
+    const missing = projects.find((project) => !workflows[target]?.projects?.includes(project));
+    if (missing) return { key: "send_step.refused.project", params: { project: missing } };
+    const routes = new Map(Object.entries(workflows).map(([id, { steps }]) => [id, launchedBy(config, manifestSteps(steps))]));
+    routes.set(name, [...launchedBy(config, others), target]);
+    // longest is the longest line of workflows from one of them, null when the line comes back to name.
+    const longest = (id, next) => {
+      let deepest = 0;
+      for (const other of next(id)) {
+        const depth = other === name ? null : longest(other, next);
+        if (depth === null) return null;
+        deepest = Math.max(deepest, depth);
+      }
+      return deepest + 1;
+    };
+    const after = longest(target, (id) => routes.get(id) ?? []);
+    if (after === null) return { key: "send_step.refused.cycle", params: {} };
+    const before = longest(name, (id) => [...routes].filter(([, starts]) => starts.includes(id)).map(([other]) => other));
+    return after + before - 1 > maxSends ? { key: "send_step.refused.deep", params: { max: maxSends } } : null;
   }
 
   // withLauncher lets a member launch a workflow, the first one that the team can launch.
@@ -2993,7 +3105,7 @@
   }
 
   // intake says what started work inside the window: you, each trigger, each coordinator
-  // (by parent task), each external agent (by token) and other agents, with the latest few tasks of each.
+  // or workflow step (by parent task), each external agent (by token) and other agents, with the latest few tasks of each.
   function intake({ tasks, eventsByTask, nowMs, windowMs, latest = 3 }) {
     const groups = new Map();
     const started = [];
@@ -3005,15 +3117,15 @@
     }
     for (const { task, at } of started.sort((a, b) => b.at - a.at)) {
       const origin = taskOrigin(task.source);
-      const kind = task.parent_id && !isRetry(task) ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
-      const name = kind === "coordinator" ? task.parent_id : origin.trigger ?? origin.token ?? "";
+      const kind = origin.kind === "workflow" ? "workflow" : task.parent_id && !isRetry(task) ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
+      const name = ["coordinator", "workflow"].includes(kind) ? task.parent_id : origin.trigger ?? origin.token ?? "";
       const key = `${kind}:${name}`;
       if (!groups.has(key)) groups.set(key, { kind, name, count: 0, latest: [], at });
       const group = groups.get(key);
       group.count += 1;
       if (group.latest.length < latest) group.latest.push({ id: task.id, title: taskTitle(task) });
     }
-    const order = ["you", "trigger", "coordinator", "token", "agent"];
+    const order = ["you", "trigger", "coordinator", "workflow", "token", "agent"];
     return { total: started.length, groups: [...groups.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.at - a.at) };
   }
 
@@ -3176,7 +3288,8 @@
       const time = eventTime(event);
       const data = event.data ?? {};
       const gate = runs.findLast((run) => ["you", "rules"].includes(run.kind));
-      const tool = steps[event.step]?.type === "tool" ? steps[event.step].tool : "";
+      const { type } = steps[event.step] ?? {};
+      const tool = type === "tool" ? steps[event.step].tool : "";
       switch (event.kind) {
         case "member_assigned":
           if (open?.kind === "member" && open.step === event.step) {
@@ -3184,6 +3297,9 @@
             Object.assign(open, { who: data.member, state: "live" });
             since = time;
           } else start({ who: data.member, step: event.step }, time);
+          break;
+        case "workflow_sending": case "tasks_sent":
+          if (type === "workflow" && !(open?.kind === "workflow" && open.step === event.step)) start({ who: steps[event.step].workflow, kind: "workflow", step: event.step }, time);
           break;
         case "paused": case "waiting":
           bank(time);
@@ -3213,6 +3329,11 @@
         }
         case "step_completed": case "fix_attempt_completed":
           if (open?.kind === "member" && open.step === event.step) close(time, "done");
+          if (type === "workflow") {
+            const run = runs.findLast((one) => one.kind === "workflow" && one.step === event.step);
+            close(time, parsedObject(data.output).ok === false ? "failed" : "done");
+            if (run) run.text = data.output ?? "";
+          }
           if (tool) {
             // A tool step that goes on after a failure says so in what it hands over.
             const { ok, error } = parsedObject(data.output);
@@ -3254,7 +3375,7 @@
           if (tool && !open) start({ who: tool, kind: "tool", step: event.step }, time);
           const run = open ?? runs.at(-1);
           close(time, "failed");
-          if (["member", "tool"].includes(run?.kind)) {
+          if (["member", "tool", "workflow"].includes(run?.kind)) {
             run.state = "failed";
             run.reason = firstSentence(data.reason);
           }
@@ -3283,10 +3404,10 @@
     for (const [i, step] of (Array.isArray(workflow) ? workflow : []).entries()) {
       const index = at;
       at += step.type === "agent" && step.check === true ? 2 : 1;
-      if (index < next || !["agent", "approval", "tool"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
+      if (index < next || !["agent", "approval", "tool", "workflow"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
       const you = step.type === "approval";
-      if (step.type === "tool") {
-        runs.push({ who: step.tool, kind: "tool", step: index, round, ms: 0, fixes: 0, reason: "", state: task.status === "running" && index === task.step ? "live" : "todo", start: null, end: null });
+      if (["tool", "workflow"].includes(step.type)) {
+        runs.push({ who: step.tool ?? step.workflow, kind: step.type, step: index, round, ms: 0, fixes: 0, reason: "", state: task.status === "running" && index === task.step ? "live" : "todo", start: null, end: null });
         continue;
       }
       runs.push({
@@ -3493,7 +3614,9 @@
     }
     for (const task of tasks ?? []) {
       // A task that waits for the person has no member working on it.
-      const state = task.reason === "coordinator_budget_spent" && task.status === "waiting" ? null : stateOf[taskStatus(task)];
+      // Nor has one that waits for the tasks that a workflow step sent.
+      const sends = expandSteps(workflows?.[task.workflow]?.steps)[task.step]?.type === "workflow";
+      const state = task.status === "waiting" && (sends || task.reason === "coordinator_budget_spent") ? null : stateOf[taskStatus(task)];
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
       if (!owner) {
@@ -3818,6 +3941,9 @@
     ["delivery_moved", /^branch .+ moved \d+ times during the delivery/],
     ["delivery_uncommitted", /^branch .+ is checked out in .+ with uncommitted changes/],
     ["delivery_stopped", /^the daemon stopped (?:before the delivery finished|\d+ times during this delivery)/],
+    ["send_paused", /^waiting to resume sending work$/],
+    ["send_waiting", /^waiting for workflow tasks /],
+    ["send_failed", /^sent_task_failed: (?<failed>\d+) of (?<total>\d+) tasks failed/],
     ["step", /^step (\S+) failed with exit status -?\d+/],
   ];
 
@@ -3829,7 +3955,7 @@
       const match = pattern.exec(head);
       if (!match) continue;
       const why = code === "step" ? rest.join(" ").trim() : "";
-      return { code: why ? `${code}_because` : code, params: { step: match[1] ?? "", why } };
+      return { code: why ? `${code}_because` : code, params: { step: match[1] ?? "", why, ...match.groups } };
     }
     return null;
   }
@@ -4174,6 +4300,7 @@
   }
 
   // splitAnswer parts what an agent said from the values that it handed over in a last block of JSON.
+  // A list of things keeps its items; any other value is text.
   // A number keeps the digits that the agent wrote, such as the cents of 1850.00.
   function splitAnswer(summary) {
     const whole = { text: String(summary ?? "").trim(), values: [] };
@@ -4189,7 +4316,7 @@
     if (!answer || typeof answer !== "object" || Array.isArray(answer)) return whole;
     const values = Object.entries(answer).filter(([, value]) => value !== null)
       .map(([name, value]) => [name, typeof value !== "object" ? value
-        : Array.isArray(value) && value.every((item) => typeof item !== "object") ? value.join(", ") : JSON.stringify(value)]);
+        : !Array.isArray(value) ? JSON.stringify(value) : value.every((item) => typeof item !== "object") ? value.join(", ") : value]);
     return { text: whole.text.slice(0, found.index).trim(), values };
   }
 
@@ -4389,7 +4516,10 @@
     taskFamilies,
     taskFamily,
     isRetry,
+    parentLink,
     missionTasks,
+    sentBatches,
+    stoppedWith,
     taskOrigin,
     workflowTriggers,
     readCron,
@@ -4452,6 +4582,7 @@
     addRoleWorkflow,
     workflowLauncher,
     withLauncher,
+    sendRefusal,
     workflowFieldForPath,
     isValidManifestId,
     providerChoices,

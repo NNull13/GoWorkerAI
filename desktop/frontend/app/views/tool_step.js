@@ -22,10 +22,14 @@ function toolOfStep(step) {
 // toolToEditor reads the settings of a tool step. Its values stay as the configuration writes them
 // until linkTools ties them to their fields.
 function toolToEditor(step) {
-  const given = Object.entries(step.with ?? {}).map(([name, value]) => [name, value.from === undefined ? { fixed: value.value } : { from: value.from }]);
-  const made = { tool: step.tool ?? "", with: Object.fromEntries(given), goOn: step.on_failure === "continue", outputFields: [] };
+  const made = { tool: step.tool ?? "", with: givenValues(step.with), goOn: step.on_failure === "continue", outputFields: [] };
   syncToolStep(made);
   return made;
+}
+
+// givenValues reads what the inputs of a step receive.
+function givenValues(given = {}) {
+  return Object.fromEntries(Object.entries(given).map(([name, value]) => [name, value.from === undefined ? { fixed: value.value } : { from: value.from }]));
 }
 
 // syncToolStep gives the step the fields that its tool returns. A field that stays is still the same one.
@@ -48,23 +52,28 @@ function refreshToolSteps() {
 function linkTools({ inputs, steps }) {
   const placed = GoWorkerLogic.placedSteps(steps);
   for (const { step } of placed) {
-    if (step.type !== "tool") continue;
-    for (const [name, { from }] of Object.entries(step.with)) {
-      if (from === undefined) continue;
-      const { step: id, name: field } = GoWorkerLogic.ruleField(from);
-      const fields = from.startsWith(GoWorkerLogic.inputField) ? inputs : placed.find((place) => place.step.id === id)?.step.outputFields;
-      const linked = fields?.find((one) => one.name === (id ? field : from.slice(GoWorkerLogic.inputField.length)));
-      step.with[name] = { source: taskFacts.includes(from) ? from : linked?.uid ?? `answer:${from}` };
-    }
+    if (step.type === "tool") linkValues(step, inputs, placed);
+  }
+}
+
+function linkValues(step, inputs, placed) {
+  for (const [name, { from, ...value }] of Object.entries(step.with)) {
+    if (from === undefined) continue;
+    const { step: id, name: field } = GoWorkerLogic.ruleField(from);
+    const fields = from.startsWith(GoWorkerLogic.inputField) ? inputs : placed.find((place) => place.step.id === id)?.step.outputFields;
+    const linked = fields?.find((one) => one.name === (id ? field : from.slice(GoWorkerLogic.inputField.length)));
+    step.with[name] = { ...value, source: taskFacts.includes(from) ? from : linked?.uid ?? `answer:${from}` };
   }
 }
 
 function typeOfField({ kind, integerEnum }) {
-  return { number: "integer", decimal: "decimal", "yes-no": "boolean" }[kind] ?? (integerEnum ? "integer" : "string");
+  return { number: "integer", decimal: "decimal", "yes-no": "boolean", list: "list" }[kind] ?? (integerEnum ? "integer" : "string");
 }
 
-// A text takes anything, and a decimal takes a whole number.
+// A text of a tool takes anything but a list, and a decimal takes a whole number. The input of another
+// workflow takes only its own type.
 function fitsInput(input, type) {
+  if (input.exact || type === "list") return input.type === type;
   return input.type === "string" || input.type === type || (input.type === "decimal" && type === "integer");
 }
 
@@ -76,7 +85,7 @@ function toolSourcesFor(step, input) {
     .map((field) => [field.uid, inputLabelText(field.name.trim()), task, GoWorkerLogic.inputField + field.name.trim()]);
   if (input.type === "string") for (const fact of taskFacts) list.push([fact, t(`tool_step.${fact.replace(".", "_")}`), task, fact]);
   for (const { id, type, sure } of earlierSteps(step)) {
-    if (!sure || !["agent", "tool"].includes(type)) continue;
+    if (!sure || !["agent", "tool", "workflow"].includes(type)) continue;
     const { outputFields } = placed.find((place) => place.step.id === id).step;
     const by = GoWorkerLogic.inputLabel(id);
     // An answer with fields is read by field, unless the configuration asks for all of it.
@@ -97,16 +106,23 @@ function sameName(input) {
 function toolStepPayload(step) {
   const given = {};
   for (const input of toolOfStep(step)?.inputs ?? []) {
-    const value = step.with[input.name];
-    if (!value) continue;
-    if ("fixed" in value) {
-      if (value.fixed !== undefined) given[input.name] = { value: value.fixed };
-      continue;
-    }
-    const source = toolSourcesFor(step, input).find(([key]) => key === value.source);
-    if (source) given[input.name] = { from: source[3] };
+    const value = valuePayload(step.with[input.name], toolSourcesFor(step, input));
+    if (value) given[input.name] = value;
   }
   return { id: step.id, originalId: step.originalId, type: "tool", tool: step.tool, with: given, on_failure: step.goOn ? "continue" : "stop" };
+}
+
+// valuePayload writes what an input receives, or nothing while nobody said it.
+function valuePayload(value, sources) {
+  if (!value) return null;
+  if ("fixed" in value) return value.fixed === undefined ? null : { value: value.fixed };
+  const source = sources.find(([key]) => key === value.source);
+  return source ? { from: source[3] } : null;
+}
+
+// isGiven says that an input receives something.
+function isGiven(value, sources, input) {
+  return Boolean(!value ? sameName(input) : "fixed" in value ? value.fixed !== undefined && value.fixed !== "" : sources.some(([key]) => key === value.source));
 }
 
 // chooseStepTool puts a tool in a step. What an earlier step hands over with the name of an input goes to it.
@@ -138,9 +154,7 @@ function toolStepProblem(step) {
   const tool = toolOfStep(step);
   if (!tool) return t(step.tool ? "tool_step.gone" : "tool_step.required", { name: step.tool });
   for (const input of tool.inputs) {
-    const value = step.with[input.name];
-    const given = !value ? sameName(input) : "fixed" in value ? value.fixed !== undefined && value.fixed !== "" : toolSourcesFor(step, input).some(([key]) => key === value.source);
-    if (!given && !input.optional) return t("tool_step.input_required", { name: input.name });
+    if (!input.optional && !isGiven(step.with[input.name], toolSourcesFor(step, input), input)) return t("tool_step.input_required", { name: input.name });
   }
   return "";
 }
@@ -163,7 +177,7 @@ function toolStepFields(step) {
   const pick = build("div", { className: "tool-step-pick" }, flowField(t("workflows.step.kind.tool"), choice), tool?.code && flowButton("text-button", t("tool_step.open"), () => openTool(tool.name)));
   const nodes = [pick, tool?.text && element("p", "tool-hint", tool.text)];
   if (tool) {
-    if (tool.inputs.length) nodes.push(stepBlock("tool-step-in", t("tool_step.in"), t("tool_step.in_hint"), ...tool.inputs.map((input) => toolStepInput(step, input))));
+    if (tool.inputs.length) nodes.push(stepBlock("tool-step-in", t("tool_step.in"), t("tool_step.in_hint"), ...tool.inputs.map((input) => stepInput(step, input, toolSourcesFor(step, input)))));
     nodes.push(stepBlock("tool-step-out", t("tool_step.out"), t(step.outputFields.length ? "tool_step.out_hint" : "tool_step.out_nothing"), element("p", "tool-step-fields", step.outputFields.map(({ name }) => name).join(", "))));
     const fails = flowSelect(t("tool_step.fails"), [["stop", t("tool_step.fails.stop")], ["continue", t("tool_step.fails.continue")]], step.goOn ? "continue" : "stop", (value) => {
       step.goOn = value === "continue";
@@ -178,11 +192,10 @@ function toolStepFields(step) {
   return nodes.filter(Boolean);
 }
 
-// toolStepInput is one input of the tool, with what it receives.
-function toolStepInput(step, input) {
+// stepInput is one input of a tool, or of the workflow that gets the work, with what it receives.
+function stepInput(step, input, sources) {
   const id = `tool-step-${step.uid}-${input.name}`;
   const value = step.with[input.name];
-  const sources = toolSourcesFor(step, input);
   const redraw = (next) => {
     step.with[input.name] = next;
     renderEditorSteps();
@@ -197,14 +210,15 @@ function toolStepInput(step, input) {
       renderEditorSteps();
       focusFlow(step.uid, `#${id}`);
     }
-  } }, option("", input.optional ? t("tool_step.from.nothing") : t("tool_step.from.choose")),
+  } }, !(input.exact && sameName(input)) && option("", input.optional ? t("tool_step.from.nothing") : t("tool_step.from.choose")),
   groups.map((group) => build("optgroup", { label: group }, sources.filter((source) => source[2] === group).map(([key, name]) => option(key, name)))),
   option("fixed", t("tool_step.from.fixed")));
   const chosen = !value ? sameName(input) : "fixed" in value ? "fixed" : value.source;
   select.value = [...sources.map(([key]) => key), "fixed"].includes(chosen) ? chosen : "";
   const fixed = value && "fixed" in value && exampleValue(`${id}-value`, input, value.fixed, (next) => { step.with[input.name] = { fixed: next }; });
   if (fixed) fixed.setAttribute("aria-label", t("tool_step.fixed_value", { name: input.name }));
-  return build("div", { className: "example-field" }, build("label", { htmlFor: id }, input.name), build("div", { className: "tool-step-value" }, select, fixed), input.description && element("small", "", input.description));
+  const problem = build("p", { id: `step-input-error-${step.uid}-${input.name}`, className: "field-error dynamic-field-error", role: "alert", hidden: true });
+  return build("div", { className: "example-field" }, build("label", { htmlFor: id }, input.name), build("div", { className: "tool-step-value" }, select, fixed, problem), input.description && element("small", "", input.description));
 }
 
 // unseenWarning says that what the tool sends goes out without a person, and offers a review before it.

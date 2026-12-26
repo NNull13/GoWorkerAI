@@ -38,6 +38,7 @@
     <script defer src="./app/views/start_approval.js"></script>
     <script defer src="./app/views/decision_editor.js"></script>
     <script defer src="./app/views/tool_step.js"></script>
+    <script defer src="./app/views/send_step.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_drafts.js"></script>
@@ -277,6 +278,7 @@
                   <button type="button" id="mission-confirm-no" class="action-button" data-i18n="mission.keep">Keep running</button>
                 </div>
               </div>
+              <div id="task-sent" class="task-sent"></div>
               <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
             </header>
             <div class="task-answer">
@@ -722,6 +724,7 @@
                       <button type="button" id="workflow-add-step-agent" class="action-button add-step-btn" data-i18n="workflows.steps.add_agent">+ Agent</button>
                       <button type="button" id="workflow-add-step-check" class="action-button add-step-btn" data-i18n="workflows.steps.add_check">+ Check</button>
                       <button type="button" id="workflow-add-step-tool" class="action-button add-step-btn" data-i18n="workflows.steps.add_tool">+ Tool</button>
+                      <button type="button" id="workflow-add-step-workflow" class="action-button add-step-btn" data-i18n="workflows.steps.add_workflow" data-i18n-title="send_step.about">+ Send to a workflow</button>
                       <button type="button" id="workflow-add-step-approval" class="action-button add-step-btn" data-i18n="workflows.steps.add_approval">+ Your review</button>
                       <button type="button" id="workflow-add-step-decision" class="action-button add-step-btn" data-i18n="workflows.steps.add_decision">+ Decision</button>
                     </div>

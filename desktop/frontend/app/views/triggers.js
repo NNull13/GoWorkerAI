@@ -9,7 +9,7 @@ const triggerActionsPending = new Set();
 // The triggers whose history is open. The cards are drawn again with each change.
 const openTriggerHistories = new Set();
 
-const originGlyphs = { operator: "●", agent: "↳", token: "⇢", recovery: "↺", trigger: "⏱" };
+const originGlyphs = { operator: "●", agent: "↳", workflow: "⇉", token: "⇢", recovery: "↺", trigger: "⏱" };
 
 async function loadTriggers() {
   if (triggersRequest) return triggersRequest;

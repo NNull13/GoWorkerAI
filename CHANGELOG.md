@@ -8,6 +8,9 @@ User-visible changes on `develop`.
 - On first run, start with a sample team and choose its ready workflows, or start Empty with just the projects you chose.
 - Add triggers inside the workflow they start. The Triggers overview shows their status and history and opens the owning workflow for editing.
 - Workflow steps can send one task or a list of tasks to another workflow, wait for the results, and pass them to later steps. The starter template includes a `split-task` workflow.
+- **+ Send to a workflow** adds that step from the editor: choose the workflow, one task or one for each of a list, and what each task receives. Data with the same name goes by itself. When no step answers a list, **Ask an agent for a list** adds the agent. The workflows that cannot get the work say why.
+- An agent can answer a **list** in the editor: how many items it has at most, and what each one holds.
+- The page of a task shows the tasks that a step sent, how each one goes and who works on it, and **Waiting for 2 of 5 tasks**. A task that another one sent says which one it is part of, and a cancel lists the tasks that stop with it before it does anything.
 
 - A team where nobody can launch tasks is valid, so whoever starts Empty adds members, workflows and projects in any order from the window. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow. The editor of a workflow offers to let the coordinator launch it.
 - The templates **Fix a problem** and **Write tests** leave out the check step when no project has a test command. Before, the workflow could not be published until you removed it.

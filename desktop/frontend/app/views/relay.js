@@ -6,7 +6,7 @@
 const runIcons = { back: "back", failed: "failed", ok: "done", held: "pause", stopped: "stop" };
 
 function runName(run) {
-  return ["member", "tool"].includes(run.kind) ? run.who : t(`relay.${run.kind}`);
+  return ["member", "tool", "workflow"].includes(run.kind) ? run.who : t(`relay.${run.kind}`);
 }
 
 // runWords says a turn in one line: the name, how it ended, how long it took, and why it came back.

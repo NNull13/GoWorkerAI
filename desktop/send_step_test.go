@@ -1,0 +1,232 @@
+package main
+
+import (
+	"strconv"
+	"testing"
+)
+
+// sendPage opens the flow editor on a team with a workflow that divides the work, and publishes with the real program.
+const sendPage = flowPage + `
+const { execFileSync } = require("node:child_process");
+const path = require("node:path"), os = require("node:os");
+const text = (max_bytes, more) => ({ type: "string", max_bytes, ...more });
+const list = (more) => ({ name: "tasks", type: "list", required: true, max_items: 20, fields: [{ name: "title", ...text(200, { required: true }) }, { name: "task", ...text(8000, { required: true }) }, { name: "size", type: "integer" }], ...more });
+const small = { projects: ["app", "docs"], inputs: { summary: text(200), task: text(8000, { required: true }), size: { type: "integer" }, mode: text(10, { enum: ["fast", "slow"] }), dry: { type: "boolean" } }, steps: [agent("work", "reader")] };
+const base = (steps, inputs = { task: text(8000, { required: true }) }) => ({
+  apiVersion: "goworker/v1",
+  projects: { app: { root: os.tmpdir() }, docs: { root: os.tmpdir() } },
+  profiles: { dev: { adapter: "fake", access: "edit" }, reader: { adapter: "fake", access: "read_only" } },
+  workflows: { implement: small, plan: { projects: ["app"], inputs, steps } },
+});
+const daemonSays = (config) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "send-step-"));
+  try {
+    fs.writeFileSync(path.join(dir, "goworker.json"), JSON.stringify(config));
+    execFileSync(binary, ["config", "validate", path.join(dir, "goworker.json")], { stdio: "pipe" });
+    return "";
+  } catch (error) { return String(error.stderr) + String(error.stdout); } finally { fs.rmSync(dir, { recursive: true }); }
+};
+const saved = (page) => page.context.GoWorkerLogic.applyWorkflowEdit(page.context.currentConfig, page.context.editorStateToEditPayload(page.state));
+const reads = (page, uid) => page.all((node) => ["select", "input"].includes(node.tag), page.card(uid));
+const select = (page, uid, name) => page.byClass(name, page.card(uid))[0];
+const choose = (node, value) => { node.value = value; node.onchange(); };
+const names = (node) => node.children.flatMap((one) => one.tag === "optgroup" ? one.children.map((item) => one.attributes.label + ": " + item.textContent) : one.textContent + (one.disabled ? " (off)" : ""));
+`
+
+var sendFiles = []string{"logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/member_role.js", "app/views/connections.js", "app/views/tools.js", "app/views/tool_editor.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/workflows.js"}
+
+func runSendPage(t *testing.T, script string) {
+	t.Helper()
+	runNode(t, "const binary = "+strconv.Quote(buildGoworker(t))+";"+sendPage+script, sendFiles...)
+}
+
+// Opening and saving a workflow that a person wrote by hand changes nothing, whatever its steps say.
+func TestSendStepKeepsWhatWasWritten(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, `
+const split = agent("split", "reader", { prompt: "Split it", output: { max_bytes: 65536, fields: [list(), { name: "note", ...text(300, { required: true }) }] } });
+const send = (more) => ({ id: "send", type: "workflow", workflow: "implement", ...more });
+const each = { for_each: "split.tasks", with: { task: { from: "item.task" }, summary: { from: "item.title" } } };
+for (const [name, steps] of Object.entries({
+  "every option": [split, send({ ...each, project: "docs", wait: true, on_failure: "stop" })],
+  "defaults left out": [split, send(each)],
+  "goes on after a failure": [split, send({ ...each, on_failure: "continue" }), { id: "route", type: "decision", paths: [{ name: "bad", rules: rules("send.ok", "equals", "false"), steps: [agent("tell", "reader", { from: ["send"] })] }] }],
+  "does not wait": [split, send({ ...each, wait: false })],
+  "one task, by name": [send()],
+  "one task, with the same name written": [send({ with: { task: { from: "input.task" } } })],
+  "fixed values": [send({ with: { size: { value: 3 }, mode: { value: "slow" }, dry: { value: false }, summary: { value: "" } } })],
+  "answers of a step": [split, send({ with: { task: { from: "split" }, summary: { from: "split.note" } } })],
+  "one after another": [send(), send({ id: "again", with: { size: { from: "send.total" }, dry: { from: "send.ok" }, task: { from: "send.result" }, summary: { from: "task.id" } } })],
+  "reviewed": [send(), { id: "review", type: "approval", of: ["send"] }],
+  "part of an item with a choice": [agent("split", "reader", { output: { fields: [list({ max_items: 50, fields: [{ name: "task", ...text(80, { required: true }) }, { name: "mode", ...text(10, { enum: ["fast", "slow"] }) }, { name: "sure", type: "boolean" }, { name: "cost", type: "decimal" }] })] } }), send({ for_each: "split.tasks", with: { task: { from: "item.task" }, mode: { from: "item.mode" }, dry: { from: "item.sure" } } })],
+  "inside a path": [split, { id: "route", type: "decision", paths: [{ name: "go", rules: rules("split.note", "contains", "x"), steps: [send(each)] }], else: { then: "finish" } }],
+})) {
+  const config = base(steps);
+  assert.equal(daemonSays(config), "", name);
+  const page = flowPage(config, "plan");
+  assert.equal(vm.runInContext("validateWorkflowFormBeforePublish()", page.context), true, name);
+  same(saved(page), config, name);
+}
+`)
+}
+
+func TestSendStep(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, `
+// From nothing: a new step asks an agent for a list, and what has the same name goes by itself.
+let page = flowPage(base([agent("read", "dev")]), "plan");
+const { context } = page;
+context.addStep("workflow", page.state.steps);
+let step = page.state.steps[1];
+same(context.stepSentence(step).slice(0, 2), ["Send to a workflow", "Choose the workflow that gets the work."]);
+same(context.sendStepProblem(step), { field: "target", text: "Choose the workflow that gets the work." });
+choose(select(page, step.uid, "send-step-target"), "implement");
+same(page.lastFocus(), [step.uid, ".send-step-target"]);
+same(saved(page).workflows.plan.steps[1], { id: "send", type: "workflow", workflow: "implement" }, "the task goes by itself");
+assert.equal(daemonSays(saved(page)), "");
+same(names(select(page, step.uid, "send-step-list")), ["One task"]);
+page.press("Ask an agent for a list", page.card(step.uid));
+const [, split] = page.state.steps;
+assert.equal(page.state.steps[2], step);
+assert.equal(split.profile, "reader");
+same(names(select(page, step.uid, "send-step-list")), ["One task", "One task for each of “tasks”, from Split"]);
+same(saved(page).workflows.plan.steps[2], { id: "send", type: "workflow", workflow: "implement", for_each: "split.tasks", with: { task: { from: "item.task" } } });
+assert.equal(saved(page).workflows.plan.steps[1].output.max_bytes, 65536);
+assert.equal(daemonSays(saved(page)), "");
+assert.equal(context.stepSentence(step)[0], "Send each task to Implement");
+
+// The order of what an input can receive: the item, the task, and the answers. A list goes nowhere.
+const summary = () => page.all((node) => node.attributes?.id === "tool-step-" + step.uid + "-summary")[0];
+same(names(summary()), ["Nothing", "Each item of the list: title", "Each item of the list: task", "Data of the task: task", "Data of the task: Number of the task", "Data of the task: Project", "Answers of earlier steps: The answer of Read", "Write it…"]);
+choose(summary(), "item:" + split.outputFields[0].fields[0].uid);
+
+// Everything follows a new name: the list, its parts and the data of the task.
+split.outputFields[0].name = "parts";
+split.outputFields[0].fields[0].name = "short";
+same(saved(page).workflows.plan.steps[2].with, { summary: { from: "item.short" }, task: { from: "item.task" } });
+assert.equal(saved(page).workflows.plan.steps[2].for_each, "split.parts");
+
+// A copy reads the same list, and changes on its own.
+const [copy] = context.copySteps([step], new Set(context.allStepIds()), new Map());
+copy.with.summary.source = "task.id";
+assert.notEqual(step.with.summary.source, "task.id");
+const both = context.copySteps([split, step], new Set(context.allStepIds()), new Map());
+assert.equal(both[1].forEach, both[0].outputFields[0].uid);
+assert.equal(both[1].with.task.source, "item:" + both[0].outputFields[0].fields[1].uid);
+
+// Without waiting there is no failure to handle and less comes back.
+assert.equal(split.outputFields[0].name, "parts");
+same(step.outputFields.map(({ name }) => name), ["total", "succeeded", "failed", "ok"]);
+choose(select(page, step.uid, "send-step-wait"), "go");
+same(step.outputFields.map(({ name }) => name), ["total"]);
+assert.equal(select(page, step.uid, "send-step-fails"), undefined);
+assert.equal(saved(page).workflows.plan.steps[2].wait, false);
+assert.equal(daemonSays(saved(page)), "");
+choose(select(page, step.uid, "send-step-wait"), "wait");
+choose(select(page, step.uid, "send-step-fails"), "continue");
+same([saved(page).workflows.plan.steps[2].wait, saved(page).workflows.plan.steps[2].on_failure], [null, "continue"]);
+
+// Without its list the step says so, and one task gets what one task can.
+split.outputFields = [];
+same(context.sendStepProblem(step).field, "list");
+context.renderEditorSteps();
+choose(select(page, step.uid, "send-step-list"), "");
+same(saved(page).workflows.plan.steps[2], { id: "send", type: "workflow", workflow: "implement", on_failure: "continue" });
+
+// An input that nothing fills says which one it is.
+page = flowPage(base([{ id: "send", type: "workflow", workflow: "implement" }]), "plan");
+[step] = page.state.steps;
+page.state.inputs[0].name = "goal";
+same(saved(page).workflows.plan.steps[0].with, { task: { from: "input.goal" } }, "what went by itself follows its new name");
+assert.equal(daemonSays(saved(page)), "");
+page.state.inputs = [];
+same(page.context.sendStepProblem(step), { field: "input", input: "task", text: "Say what task receives." });
+page.context.showSendProblem({ step, branches: [] }, page.context.sendStepProblem(step));
+assert.equal(page.$("step-input-error-" + step.uid + "-task").textContent, "Say what task receives.");
+assert.equal(page.focused.at(-1), page.$("tool-step-" + step.uid + "-task"));
+`)
+}
+
+// A workflow that cannot get the work can be seen but not chosen, for the reason that the daemon has.
+func TestSendStepRefusesWhatTheDaemonRefuses(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, `
+const to = (workflow, id = "send") => ({ id, type: "workflow", workflow, with: { task: { value: "x" } } });
+const flow = (steps, projects = ["app"]) => ({ projects, inputs: { task: text(80) }, steps });
+const start = () => {
+  const config = base([agent("work", "reader")]);
+  Object.assign(config.workflows, { docs: flow([agent("work", "reader")], ["docs"]), back: flow([to("plan")]), one: flow([to("implement")]), two: flow([to("one")]), three: flow([to("two")]) });
+  return config;
+};
+// back already sends work to plan, so the line that goes through two is as long as the one through three.
+const deep = "more than 3 workflows would send work one after another";
+const want = { two: deep, three: deep, back: "its work comes back to this workflow", docs: "it does not run in the project app" };
+const page = flowPage(start(), "plan");
+assert.equal(daemonSays(page.context.currentConfig), "");
+page.context.addStep("workflow", page.state.steps);
+const step = page.state.steps[1];
+const target = select(page, step.uid, "send-step-target");
+for (const item of target.children.slice(1)) {
+  const next = start();
+  next.workflows.plan.steps.push(to(item.value));
+  assert.equal(Boolean(item.disabled), Boolean(daemonSays(next)), item.value + ": " + daemonSays(next));
+  assert.equal(item.textContent, want[item.value] ? item.value + ": " + want[item.value] : item.value);
+}
+same(target.children.map(({ value }) => value), ["", "back", "docs", "implement", "one", "three", "two"]);
+
+// In another project the work can go there.
+choose(select(page, step.uid, "send-step-project"), "docs");
+same(select(page, step.uid, "send-step-target").children.filter(({ disabled }) => !disabled).map(({ value }) => value), ["", "docs", "implement"]);
+
+// What an agent can launch sends no work, and neither does who launches the workflow that sends it.
+const granted = start();
+granted.tools = [{ name: "task.submit", kind: "hub", workflows: ["plan"], max_children: 3 }];
+const { state, context } = flowPage(granted, "plan");
+context.addStep("workflow", state.steps);
+state.steps[1].target = "implement";
+assert.match(context.sendStepProblem(state.steps[1]).text, /an agent of the team can launch this workflow/);
+`)
+}
+
+// The answers of an agent can be a list: how many items it has and what each one holds.
+func TestListAnswers(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, `
+const page = flowPage(base([agent("split", "reader")]), "plan");
+const { context, state } = page;
+const [split] = state.steps;
+page.press("+ Add an answer", page.card(split.uid));
+const [answer] = split.outputFields;
+answer.name = "tasks";
+const card = () => page.card(split.uid);
+const type = page.byClass("field-type-select", card())[0];
+type.value = "list";
+type.listeners.change();
+same([answer.max_items, answer.fields.length], ["20", 1]);
+const problem = () => { const found = context.answersProblem(split.outputFields); return found && [found.row, found.field, found.text]; };
+same(problem(), [answer.fields[0].uid, "name", "Enter a name for every answer."]);
+answer.fields[0].name = "task";
+assert.equal(problem(), null);
+page.press("+ Add a part", card());
+answer.fields[1].name = "task";
+same(problem(), [answer.fields[1].uid, "name", 'Answer "task" is listed more than once.']);
+answer.fields[1].name = "size";
+answer.fields[1].kind = "number";
+const parts = page.byClass("field-type-select", card());
+assert.equal(parts[0].children.some(({ value }) => value === "list"), true);
+assert.equal(parts[1].children.some(({ value }) => value === "list"), false, "a list has no lists inside");
+for (const [most, wrong] of [["", true], ["0", true], ["51", true], ["1.5", true], ["1", false], ["50", false]]) {
+  answer.max_items = most;
+  assert.equal(problem()?.[1] === "max_items", wrong, most);
+}
+const { output } = saved(page).workflows.plan.steps[0];
+same(output, { fields: [{ name: "tasks", type: "list", required: true, max_items: 50, fields: [{ name: "task", type: "string", required: true, max_bytes: 2000 }, { name: "size", type: "integer", required: true }] }] });
+assert.equal(daemonSays(saved(page)), "");
+answer.fields = [];
+same(problem(), [answer.uid, "fields", "Say what each item of the list has."]);
+
+// Neither a decision nor a tool reads a list.
+context.addStep("decision", state.steps);
+same(context.ruleSources(state.steps[1]).map(({ field }) => field.name), ["task"]);
+`)
+}

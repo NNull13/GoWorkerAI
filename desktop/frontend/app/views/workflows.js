@@ -3,9 +3,10 @@
 let workflowUidCounter = 1;
 let choosingTemplate = false;
 
-const editorStepTypes = ["agent", "check", "tool", "approval", "decision"];
+const editorStepTypes = ["agent", "check", "tool", "workflow", "approval", "decision"];
 // A workflow with more steps than these opens with its paths folded.
 const longWorkflow = 8;
+const maxListItems = 50;
 
 function nextEditorUid() {
   return `wf-uid-${workflowUidCounter++}`;
@@ -103,6 +104,7 @@ function stepKindLabel(type) {
   if (type === "approval") return t("workflows.step.kind.approval");
   if (type === "decision") return t("workflows.step.kind.decision");
   if (type === "tool") return t("workflows.step.kind.tool");
+  if (type === "workflow") return t("workflows.step.kind.workflow");
   return type || "step";
 }
 
@@ -236,6 +238,7 @@ function flowSentence(steps, displayMap) {
   return steps.map((step) => {
     if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
     if (step.type === "tool") return step.tool || stepKindLabel("tool");
+    if (step.type === "workflow") return sendWords(step.workflow, step.for_each);
     if (step.type !== "agent") return stepKindLabel(step.type);
     return [stepKindLabel("agent"), (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile].filter(Boolean).join(" ");
   }).join(", ");
@@ -269,6 +272,10 @@ function schemaToEditorField(name, schema, isNewRow = false) {
     max_bytes: schema?.type === "string" && typeof schema?.max_bytes === "number" && schema.max_bytes > 0
       ? String(schema.max_bytes)
       : "",
+    ...(kind === "list" && {
+      max_items: String(schema.max_items ?? ""),
+      fields: (schema.fields ?? []).map((field) => schemaToEditorField(field.name || "", field, isNewRow)),
+    }),
     advancedOpen: false,
   };
 }
@@ -314,6 +321,7 @@ function stepToEditorStep(step) {
     revise: step?.revise ?? "",
     ...(type === "decision" && decisionToEditor(step)),
     ...(type === "tool" && toolToEditor(step)),
+    ...(type === "workflow" && sendToEditor(step)),
   };
 }
 
@@ -344,6 +352,7 @@ function buildInitialEditorState(workflowName, templateKind, triggerEl) {
   state.triggers = isNew ? [] : draftTriggers(workflowName, state.inputs);
   linkRules(state);
   linkTools(state);
+  linkSends(state);
   const placed = GoWorkerLogic.placedSteps(state.steps);
   if (placed.length > longWorkflow) {
     for (const path of placed.flatMap(({ step }) => step.paths ?? [])) path.folded = path.steps.length > 0;
@@ -411,7 +420,8 @@ function renderEditorProjects() {
   }
 }
 
-function createFieldTypeSelect(currentKind, onChange) {
+// createFieldTypeSelect chooses the type of a value. Only an agent can answer a list.
+function createFieldTypeSelect(currentKind, lists, onChange) {
   const select = element("select", "field-type-select");
   const kinds = [
     ["text", t("workflows.inputs.type_text")],
@@ -419,6 +429,7 @@ function createFieldTypeSelect(currentKind, onChange) {
     ["yes-no", t("workflows.inputs.type_yes_no")],
     ["number", t("workflows.inputs.type_number")],
     ["decimal", t("workflows.inputs.type_decimal")],
+    ...(lists ? [["list", t("workflows.inputs.type_list")]] : []),
   ];
   for (const [val, text] of kinds) {
     select.append(option(val, text));
@@ -487,6 +498,13 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
     syncKindVisibility();
   });
 
+  // What each item of a list has goes under it.
+  const itemsWrap = element("div", "list-items-wrap");
+  function drawItems() {
+    itemsWrap.hidden = fieldObj.kind !== "list";
+    itemsWrap.replaceChildren(...(itemsWrap.hidden ? [] : listItemFields(fieldObj)));
+  }
+
   function syncKindVisibility() {
     const supportsMaxBytes = !fieldObj.integerEnum && (fieldObj.kind === "text" || fieldObj.kind === "choice");
     choicesWrap.hidden = fieldObj.kind !== "choice";
@@ -495,9 +513,14 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
     maxWrap.hidden = !supportsMaxBytes || !fieldObj.advancedOpen;
   }
 
-  const typeSelect = createFieldTypeSelect(fieldObj.kind, (nextKind) => {
+  const typeSelect = createFieldTypeSelect(fieldObj.kind, options.lists, (nextKind) => {
     fieldObj.kind = nextKind;
     fieldObj.integerEnum = false;
+    if (nextKind === "list") {
+      fieldObj.max_items ??= "20";
+      fieldObj.fields ??= [newEditorField()];
+    }
+    drawItems();
     syncKindVisibility();
   });
   typeSelect.setAttribute("aria-label", t("workflows.inputs.type"));
@@ -529,10 +552,27 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   rowErr.setAttribute("role", "alert");
   rowErr.hidden = true;
 
+  drawItems();
   syncKindVisibility();
   row.addEventListener("change", refreshDecisions);
-  row.append(mainGrid, choicesWrap, maxWrap, rowErr);
+  row.append(mainGrid, choicesWrap, maxWrap, rowErr, itemsWrap);
   return row;
+}
+
+// listItemFields asks how many items a list has at most, and what each one has.
+function listItemFields(fieldObj) {
+  const most = element("input", "field-max-items-input");
+  Object.assign(most, { type: "number", min: "1", max: String(maxListItems), step: "1", inputMode: "numeric", value: fieldObj.max_items });
+  most.addEventListener("input", () => { fieldObj.max_items = most.value; });
+  const rows = element("div", "output-fields-list");
+  const draw = () => renderAnswerRows(fieldObj.fields, rows, false);
+  draw();
+  const add = flowButton("action-button add-step-btn list-add-field", t("workflows.step.list_add"), () => {
+    fieldObj.fields.push(newEditorField());
+    draw();
+    rows.querySelectorAll(".field-name-input")[fieldObj.fields.length - 1]?.focus();
+  });
+  return [flowField(t("workflows.step.list_most"), most), element("span", "subsection-title", t("workflows.step.list_each")), rows, add];
 }
 
 // renderStartsFrom offers what the files of a task are: those of the project, or
@@ -612,27 +652,24 @@ function renderStepRefsCheckboxes(candidates, selectedIds, onToggle) {
       labelEl.classList.toggle("is-checked", box.checked);
       onToggle(item.id, box.checked);
     });
-    labelEl.append(box, element("span", "", ["agent", "tool"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
+    labelEl.append(box, element("span", "", ["agent", "tool", "workflow"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
     labelEl.title = item.id;
     wrap.append(labelEl);
   }
   return wrap;
 }
 
-function renderOutputFieldsList(stepObj, container) {
-  container.replaceChildren();
-  stepObj.outputFields.forEach((fieldObj, idx) => {
-    const row = renderFieldDefinitionRow(
-      fieldObj,
-      () => {
-        stepObj.outputFields.splice(idx, 1);
-        renderOutputFieldsList(stepObj, container);
-        refreshDecisions();
-      },
-      { defaultMaxPlaceholder: "2000", placeholder: t("workflows.step.output_placeholder"), required: t("workflows.step.output_always") },
-    );
-    container.append(row);
-  });
+// renderAnswerRows draws the answers of a step, or what each item of one of its lists has. A list has no lists.
+function renderAnswerRows(fields, container, lists) {
+  container.replaceChildren(...fields.map((fieldObj, idx) => renderFieldDefinitionRow(
+    fieldObj,
+    () => {
+      fields.splice(idx, 1);
+      renderAnswerRows(fields, container, lists);
+      refreshDecisions();
+    },
+    { lists, defaultMaxPlaceholder: "2000", placeholder: t(lists ? "workflows.step.output_placeholder" : "workflows.step.list_placeholder"), required: t("workflows.step.output_always") },
+  )));
 }
 
 function renderEditorSteps() {
@@ -704,6 +741,7 @@ function stepSentence(step) {
   }
   if (step.type === "check") return [stepKindLabel("check"), t("workflows.step.check_note")];
   if (step.type === "tool") return [step.tool || stepKindLabel("tool"), toolOfStep(step)?.text || t(step.tool ? "tool_step.gone" : "tool_step.required", { name: step.tool })];
+  if (step.type === "workflow") return [sendWords(step.target, step.forEach), t(!step.target ? "send_step.required" : step.wait ? "send_step.wait.wait" : "send_step.wait.go")];
   if (step.type === "approval") {
     return [stepKindLabel("approval"), step.of.length ? t("flow.step.reviews", { steps: joinNames(step.of) }) : t("workflows.step.of_required")];
   }
@@ -754,6 +792,7 @@ function stepCard(stepObj, list, index, branches) {
   if (stepObj.type === "agent") body.append(...agentStepFields(stepObj));
   else if (stepObj.type === "check") body.append(element("p", "step-check-note", t("workflows.step.check_note")));
   else if (stepObj.type === "tool") body.append(...toolStepFields(stepObj));
+  else if (stepObj.type === "workflow") body.append(...sendStepFields(stepObj));
   else if (stepObj.type === "approval") body.append(...approvalStepFields(stepObj));
   else body.append(...decisionBody(stepObj, branches));
   const cardErr = element("p", "field-error dynamic-field-error step-error-card");
@@ -877,10 +916,10 @@ function receivesBlock(stepObj) {
 
 function handsOverBlock(stepObj) {
   const outList = element("div", "output-fields-list");
-  renderOutputFieldsList(stepObj, outList);
+  renderAnswerRows(stepObj.outputFields, outList, true);
   const add = flowButton("action-button add-step-btn step-add-output-btn", t("workflows.step.output_add"), () => {
     stepObj.outputFields.push(newEditorField());
-    renderOutputFieldsList(stepObj, outList);
+    renderAnswerRows(stepObj.outputFields, outList, true);
     const names = outList.querySelectorAll(".field-name-input");
     names[names.length - 1]?.focus();
   });
@@ -956,7 +995,7 @@ function moreOptions(stepObj) {
 
 function approvalStepFields(stepObj) {
   const candidates = earlierSteps(stepObj).filter(
-    (e) => ["agent", "check", "tool"].includes(e.type) || stepObj.of.includes(e.id),
+    (e) => ["agent", "check", "tool", "workflow"].includes(e.type) || stepObj.of.includes(e.id),
   );
   const checks = renderStepRefsCheckboxes(candidates, stepObj.of, (refId, checked) => {
     const set = new Set(stepObj.of);
@@ -1106,9 +1145,10 @@ function addStep(type, list, index = list.length) {
   list.splice(index, 0, step);
   workflowEditorState.open = step.uid;
   if (type === "tool") Object.assign(step, { tool: "", with: {}, goOn: false });
+  if (type === "workflow") Object.assign(step, sendToEditor({}));
   if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.type === "agent").map(({ id }) => id);
   renderEditorSteps();
-  focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".tool-step-choice", ".decision-name", ".step-remove-btn");
+  focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".tool-step-choice", ".send-step-target", ".decision-name", ".step-remove-btn");
 }
 
 function editorStateToEditPayload(state, forPreview = false) {
@@ -1116,24 +1156,22 @@ function editorStateToEditPayload(state, forPreview = false) {
     ? (state.name.trim() || (forPreview ? "new-workflow" : ""))
     : state.originalName;
 
-  const inputs = [];
-  for (const item of state.inputs) {
-    const fieldName = item.name.trim();
-    if (!fieldName && forPreview) continue;
-    inputs.push({
-      originalName: item.originalName || undefined,
-      name: fieldName,
-      kind: item.kind,
-      integerEnum: item.integerEnum,
-      required: Boolean(item.required),
-      choices: item.choices,
-      max_bytes: item.max_bytes.trim(),
-    });
-  }
+  const fieldsPayload = (fields) => fields.filter((item) => item.name.trim() || !forPreview).map((item) => ({
+    originalName: item.originalName || undefined,
+    name: item.name.trim(),
+    kind: item.kind,
+    integerEnum: item.integerEnum,
+    required: Boolean(item.required),
+    choices: item.choices,
+    max_bytes: item.max_bytes.trim(),
+    ...(item.kind === "list" && { max_items: item.max_items.trim(), fields: fieldsPayload(item.fields) }),
+  }));
+  const inputs = fieldsPayload(state.inputs);
 
   const stepPayload = (s) => {
     if (s.type === "decision") return decisionPayload(s, stepPayload);
     if (s.type === "tool") return toolStepPayload(s);
+    if (s.type === "workflow") return sendStepPayload(s);
     if (s.type === "check") {
       return { id: s.id, originalId: s.originalId, type: "check" };
     }
@@ -1147,20 +1185,7 @@ function editorStateToEditPayload(state, forPreview = false) {
         revise: s.revise || null,
       };
     }
-    const validOutputFields = [];
-    for (const outItem of s.outputFields) {
-      const outName = outItem.name.trim();
-      if (!outName && forPreview) continue;
-      validOutputFields.push({
-        originalName: outItem.originalName || undefined,
-        name: outName,
-        kind: outItem.kind,
-        integerEnum: outItem.integerEnum,
-        required: Boolean(outItem.required),
-        choices: outItem.choices,
-        max_bytes: outItem.max_bytes.trim(),
-      });
-    }
+    const validOutputFields = fieldsPayload(s.outputFields);
     return {
       id: s.id,
       originalId: s.originalId,
@@ -1278,13 +1303,7 @@ function showInputRowError(rowEl, field, message, openAdvanced = false) {
     errEl.hidden = false;
     errEl.textContent = message;
   }
-  const selector = field === "max_bytes"
-    ? ".field-max-bytes-input"
-    : field === "enum"
-      ? ".field-choices-input"
-      : field === "type"
-        ? ".field-type-select"
-        : ".field-name-input";
+  const selector = { max_bytes: ".field-max-bytes-input", enum: ".field-choices-input", type: ".field-type-select", max_items: ".field-max-items-input", fields: ".list-add-field" }[field] ?? ".field-name-input";
   const ctrl = rowEl.querySelector(selector) || rowEl.querySelector(".field-name-input");
   if (ctrl) {
     ctrl.setAttribute("aria-invalid", "true");
@@ -1323,6 +1342,10 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
     profile: ".member-picker",
     prompt: ".step-prompt-textarea",
     tool: ".tool-step-choice",
+    target: ".send-step-target",
+    list: ".send-step-list",
+    project: ".send-step-project",
+    wait: ".send-step-wait",
     of: ".step-of-group input",
     from: ".step-from-group input",
     output: ".step-output-group .field-name-input, .step-add-output-btn",
@@ -1342,10 +1365,29 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
   return true;
 }
 
-function showOutputRowError({ step, branches }, index, field, message) {
+function showOutputRowError({ step, branches }, { row, field, text }) {
   unfoldPaths(branches, step.uid);
   const card = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"]`);
-  showInputRowError(card?.querySelectorAll(".output-fields-list .input-row-card")[index], field, message);
+  showInputRowError(card?.querySelector(`[data-field-uid="${row}"]`), field, text);
+}
+
+// answersProblem finds what is wrong in the answers of a step, or in what the items of a list have.
+function answersProblem(fields) {
+  const seen = new Set();
+  for (const { uid: row, kind, name: written, choices, max_items: most, fields: parts } of fields) {
+    const name = written.trim();
+    if (!name) return { row, field: "name", text: t("workflows.step.output_name_required") };
+    if (!GoWorkerLogic.isValidManifestId(name)) return { row, field: "name", text: t("workflows.field.name_invalid") };
+    if (seen.has(name)) return { row, field: "name", text: t("workflows.step.output_duplicate", { name }) };
+    seen.add(name);
+    if (kind === "choice" && !fieldChoices({ choices }).length) return { row, field: "enum", text: t("workflows.inputs.choices_required") };
+    if (kind !== "list") continue;
+    if (!/^\d+$/.test(most.trim()) || Number(most) < 1 || Number(most) > maxListItems) return { row, field: "max_items", text: t("workflows.step.list_most_required", { max: maxListItems }) };
+    if (!parts.length) return { row, field: "fields", text: t("workflows.step.list_empty") };
+    const inside = answersProblem(parts);
+    if (inside) return inside;
+  }
+  return null;
 }
 
 // showPathError shows what is wrong in a path next to it, with the focus on the rule or on what fixes it.
@@ -1444,30 +1486,10 @@ function validateWorkflowFormBeforePublish() {
           return false;
         }
       }
-      const seenOut = new Set();
-      for (let j = 0; j < step.outputFields.length; j++) {
-        const outItem = step.outputFields[j];
-        const outName = outItem.name.trim();
-        if (!outName) {
-          showOutputRowError(place, j, "name", t("workflows.step.output_name_required"));
-          return false;
-        }
-        if (!GoWorkerLogic.isValidManifestId(outName)) {
-          showOutputRowError(place, j, "name", t("workflows.field.name_invalid"));
-          return false;
-        }
-        if (seenOut.has(outName)) {
-          showOutputRowError(place, j, "name", t("workflows.step.output_duplicate", { name: outName }));
-          return false;
-        }
-        seenOut.add(outName);
-        if (outItem.kind === "choice") {
-          const choices = outItem.choices.split(",").map((c) => c.trim()).filter(Boolean);
-          if (choices.length === 0) {
-            showOutputRowError(place, j, "enum", t("workflows.inputs.choices_required"));
-            return false;
-          }
-        }
+      const problem = answersProblem(step.outputFields);
+      if (problem) {
+        showOutputRowError(place, problem);
+        return false;
       }
     } else if (step.type === "approval") {
       if (step.of.length === 0) {
@@ -1480,6 +1502,9 @@ function validateWorkflowFormBeforePublish() {
       }
     } else if (step.type === "tool" && toolStepProblem(step)) {
       showStepCardError(place, "tool", toolStepProblem(step));
+      return false;
+    } else if (step.type === "workflow" && sendStepProblem(step)) {
+      showSendProblem(place, sendStepProblem(step));
       return false;
     } else if (step.type === "decision" && !validateDecision(place)) {
       return false;
@@ -1554,6 +1579,8 @@ function handleWorkflowSaveError(error, workflowName) {
           showPathError(place, path, detail, "select");
           return;
         }
+        // What a workflow step says of its input, or of a failure, has a control of its own.
+        if (place?.step.type === "workflow" && mapped.field === "tool" && showSendProblem(place, { field: mapped.input ? "input" : "wait", input: mapped.input, text: detail })) return;
         if (place && showStepCardError(place, mapped.field, detail, mapped.advanced)) return;
       }
     }

@@ -96,7 +96,7 @@ function startRow(task, projects) {
   open.type = "button";
   open.onclick = () => openTask(task.id);
   const parent = currentSnapshot.tasks.find((item) => item.id === task.parent_id);
-  const notes = [workflowName(task.workflow), projects > 1 && task.project, parent && t("queue.launched_by", { title: taskTitle(parent) })];
+  const notes = [workflowName(task.workflow), projects > 1 && task.project, parent && t(GoWorkerLogic.parentLink(task) === "part" ? "queue.part_of" : "queue.launched_by", { title: taskTitle(parent) })];
   const text = element("div", "start-text");
   text.append(open, element("small", "", notes.filter(Boolean).join(" · ")));
   row.append(text, startActions(task));

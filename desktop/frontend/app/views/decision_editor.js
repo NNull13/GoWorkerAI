@@ -100,7 +100,7 @@ function ruleSources(decision) {
     ...inputs.filter((field) => field.name.trim()).map((field) => ({ field, step: null, sure: true })),
     ...placed.slice(0, at).flatMap((place) => place.step.outputFields
       // A rule separates the step from the field with a dot.
-      .filter((field) => field.name.trim() && !field.name.includes("."))
+      .filter((field) => field.name.trim() && !field.name.includes(".") && field.kind !== "list")
       .map((field) => ({ field, step: place.step, sure: GoWorkerLogic.alwaysBefore(place, placed[at]) }))),
   ];
 }
@@ -329,7 +329,7 @@ function pathCard(decision, path, branches) {
   steps.append(...path.steps.map((step, index) => stepCard(step, path.steps, index, inside)));
   const add = element("details", "path-add-step");
   const bar = element("div", "add-step-bar");
-  const kinds = ["agent", "check", "tool", "approval", ...(inside.length < GoWorkerLogic.maxDecisionDepth ? ["decision"] : [])];
+  const kinds = newStepKinds.filter((kind) => kind !== "decision" || inside.length < GoWorkerLogic.maxDecisionDepth);
   bar.append(...kinds.map((kind) => flowButton("action-button add-step-btn", t(`workflows.steps.add_${kind}`), () => addStep(kind, path.steps))));
   add.append(element("summary", "", t("flow.path.add_step")), bar);
 
@@ -905,11 +905,9 @@ function copySteps(steps, used, renamed) {
     const copy = { ...step, uid: nextEditorUid(), id: GoWorkerLogic.freeId(step.id.replace(/-\d+$/, ""), used) };
     used.add(copy.id);
     renamed.set(step.id, copy.id);
-    copy.outputFields = step.outputFields.map((field) => {
-      const next = { ...field, uid: nextEditorUid() };
-      renamed.set(field.uid, next.uid);
-      return next;
-    });
+    copy.outputFields = copyFields(step.outputFields, renamed);
+    if (step.with) copy.with = Object.fromEntries(Object.entries(step.with).map(([name, value]) => [name, value.source ? { ...value, source: copiedSource(value.source, renamed) } : { ...value }]));
+    if (step.forEach) copy.forEach = renamed.get(step.forEach) ?? step.forEach;
     copy.from = step.from.map((id) => renamed.get(id) ?? id);
     copy.of = step.of.map((id) => renamed.get(id) ?? id);
     copy.revise = renamed.get(step.revise) ?? step.revise;
@@ -922,6 +920,20 @@ function copySteps(steps, used, renamed) {
     }
     return copy;
   });
+}
+
+function copyFields(fields, renamed) {
+  return fields.map((field) => {
+    const uid = nextEditorUid();
+    renamed.set(field.uid, uid);
+    return { ...field, uid, ...(field.fields && { fields: copyFields(field.fields, renamed) }) };
+  });
+}
+
+// copiedSource is what an input of a copied step receives: a field, a part of an item, or a whole answer.
+function copiedSource(source, renamed) {
+  const [, kind, id] = /^(item:|answer:)?(.*)$/s.exec(source);
+  return (kind ?? "") + (renamed.get(id) ?? id);
 }
 
 function copyPaths(paths, used, renamed) {
