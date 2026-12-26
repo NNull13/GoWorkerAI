@@ -50,10 +50,11 @@ func (h *Deliverer) startAutoDelivery(ctx context.Context, id string) bool {
 }
 
 // dropAutoDelivery fails on record the delivery that was announced when task
-// succeeded and that cause now prevents. Without one there is nothing to say.
+// succeeded and that cause now prevents. Without one there is nothing to say, and
+// one that a person started meanwhile is not its own to end.
 func (h *Deliverer) dropAutoDelivery(ctx context.Context, task tasks.Task, cause error) {
 	last, err := h.LastDelivery(ctx, task.ID)
-	if err == nil && (last == nil || last.State != client.IntegrationRunning) {
+	if err == nil && (last == nil || last.State != client.IntegrationRunning || last.Actor.Kind != DeliveredAuto) {
 		return
 	}
 	if err == nil {

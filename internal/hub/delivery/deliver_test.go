@@ -576,6 +576,24 @@ func TestAnnouncedDeliveryIsNotForgotten(t *testing.T) {
 	}
 }
 
+// A person can deliver before the daemon gets to the success of the task.
+func TestAutomaticDeliveryLeavesTheOneOfAPerson(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", "")
+	hubtest.StartHub(t, f.Hub)
+	task := f.succeed(t)
+	f.check = func(string) int {
+		f.AutoDeliver(t.Context(), task.ID)
+		return 0
+	}
+	if got, err := f.Deliver(t.Context(), task.ID, client.DeliverTaskRequest{}); err != nil || got.State != client.IntegrationDelivered {
+		t.Fatalf("Deliver = %+v, %v", got, err)
+	}
+	if failed, err := f.Intake.Store.Events(t.Context(), task.ID, tasks.DeliveryFailed); err != nil || len(failed) != 0 {
+		t.Errorf("failures = %+v, %v; want none", failed, err)
+	}
+}
+
 func TestDeliveryRecoversAfterARestart(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
