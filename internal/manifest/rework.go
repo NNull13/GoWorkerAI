@@ -52,6 +52,8 @@ func validateRework(errs *Errors, path string, w Workflow, pos int, s Step, firs
 	switch {
 	case r.Step == "":
 		errs.add(CodeRequired, stepPath, "rework needs the step to send back")
+	case order.crosses(r.Step, first):
+		errs.add(CodeInvalidValue, stepPath, crossesBranch, "rework", r.Step)
 	case !ok:
 		errs.add(CodeUnknownStep, stepPath, "unknown step %q", r.Step)
 	case i >= pos:

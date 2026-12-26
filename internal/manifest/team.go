@@ -115,7 +115,7 @@ func memberSizingWarnings(c workflows.Catalog) []string {
 			if len(projects) > 0 && !w.AllowsProject(projects[0]) {
 				continue
 			}
-			for _, step := range w.Steps {
+			for _, step := range w.AllSteps() {
 				if step.Kind == workflows.StepAgent && step.Role != "" {
 					roles[step.Role] = true
 				}

@@ -179,7 +179,7 @@ func Confined(cfg workflows.Catalog, steps []workflows.Step, inputs json.RawMess
 	}
 	var touches []string
 	for _, step := range steps {
-		if step.Kind == workflows.StepWorkflow || (step.Kind == workflows.StepTool && effects[step.Tool]) {
+		if step.Kind == workflows.StepParallel || step.Kind == workflows.StepWorkflow || (step.Kind == workflows.StepTool && effects[step.Tool]) {
 			return false
 		}
 		if step.Kind != workflows.StepAgent {

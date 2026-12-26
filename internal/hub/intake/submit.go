@@ -58,6 +58,9 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 }
 
 func (h *Intake) submit(ctx context.Context, req storage.Request, admissionHeld bool) (tasks.Task, bool, error) {
+	if tasks.IsParallelWorkflow(req.Workflow) || strings.Contains(req.Workflow, " \u00b7 ") {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("a parallel branch cannot be submitted on its own; submit its parent workflow")}
+	}
 	if req.Workflow == "" || len(req.Key) > 128 {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("workflow is required and key must be at most 128 bytes")}
 	}

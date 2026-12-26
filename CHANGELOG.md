@@ -13,6 +13,9 @@ User-visible changes on `develop`.
 - An agent can answer a **list** in the editor: how many items it has at most, and what each one holds.
 - The page of a task shows the tasks that a step sent, how each one goes and who works on it, and **Waiting for 2 of 5 tasks**. A task that another one sent says which one it is part of, and a cancel lists the tasks that stop with it before it does anything.
 - What the daemon refuses in a workflow or a member shows next to its field, in words. Before, it was at the top with its code and its place in the file.
+- **Parallel branches** in a workflow: a step of type `parallel` runs two to eight branches at the same time, each in its own workspace, and combines their changes before the next step. If two branches change the same lines, the task stops and says where each work is.
+
+- Workflow steps can send one task or a list of tasks to another workflow, wait for the results, and pass them to later steps. A configuration in which workflows would start each other without end, through these steps and triggers, is not published. The starter template includes a `split-task` workflow.
 
 - A team where nobody can launch tasks is valid, so whoever starts Empty adds members, workflows and projects in any order from the window. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow. The editor of a workflow offers to let the coordinator launch it.
 - The templates **Fix a problem** and **Write tests** leave out the check step when no project has a test command. Before, the workflow could not be published until you removed it.

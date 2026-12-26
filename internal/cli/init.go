@@ -189,7 +189,6 @@ profiles:
 
 team:
   coordinator: {profile: coordinator, role: Coordinator, description: Splits big goals into tasks and follows them.}
-  split-coordinator: {profile: reviewer, role: Splitter, description: Plans independent tasks for a workflow step to send.}
   implementer: {profile: implementer, role: Implementer, description: Makes the change for each task.}
   reviewer: {profile: reviewer, role: Reviewer, description: Reads the change and reports problems.}
 
@@ -246,7 +245,7 @@ workflows:
     steps:
       - id: split
         type: agent
-        role: Splitter
+        role: Reviewer
         prompt: |
           Split the request into as few independent tasks as make sense. One is fine.
           The tasks must be possible to do at the same time, with no overlap in the files they change.
@@ -316,7 +315,7 @@ var initTemplates = map[string]initTemplate{
 }
 
 // renderManifest returns the manifest text for the repository at root.
-func renderManifest(manifest *template.Template, root, file string, team starterTeam) ([]byte, error) {
+func renderManifest(manifest *template.Template, root string, team starterTeam) ([]byte, error) {
 	language := repository.DetectLanguage(root)
 	argv := language.Check
 	detected := argv != nil
@@ -341,7 +340,7 @@ func renderManifest(manifest *template.Template, root, file string, team starter
 	err = manifest.Execute(&buf, struct {
 		initManifest
 		File string
-	}{initManifest{repository.ProjectID(root), string(quotedRoot), string(setup), string(check), detected, team}, file})
+	}{initManifest{repository.ProjectID(root), string(quotedRoot), string(setup), string(check), detected, team}, DefaultManifestName})
 	return buf.Bytes(), err
 }
 
@@ -377,10 +376,10 @@ func InitCommand(ctx context.Context, args []string) error {
 		}
 		team = newStarterTeam(claude, codex)
 		if *templateName == "starter" {
-			team.Parallel = 4
+			team.Parallel = 3
 		}
 	}
-	data, err := renderManifest(selected.manifest, root, DefaultManifestName, team)
+	data, err := renderManifest(selected.manifest, root, team)
 	if err != nil {
 		return fmt.Errorf("render manifest: %w", err)
 	}

@@ -54,6 +54,9 @@ func (l *finishedLog) Task(ctx context.Context, id string) (finished.Task, error
 	if err != nil {
 		return finished.Task{}, err
 	}
+	if tasks.IsParallelWorkflow(task.Workflow) {
+		return finished.Task{}, storage.ErrNotFound
+	}
 	return l.read(ctx, storage.FinishedTask{Task: task})
 }
 

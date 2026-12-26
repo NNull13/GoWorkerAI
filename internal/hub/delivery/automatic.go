@@ -25,7 +25,7 @@ func (h *Deliverer) startAutoDelivery(ctx context.Context, id string) bool {
 	// The daemon may already be stopping, and these reads must still work.
 	readCtx := context.WithoutCancel(ctx)
 	task, err := h.Store.Get(readCtx, id)
-	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil {
+	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil || tasks.IsParallelWorkflow(task.Workflow) {
 		return false
 	}
 	_, rails, err := h.Catalogs.TaskRails(readCtx, task)

@@ -34,6 +34,7 @@ const (
 	StepDecision = "decision"
 	StepTool     = "tool"
 	StepWorkflow = "workflow"
+	StepParallel = "parallel"
 )
 
 // Input types.
@@ -261,7 +262,8 @@ type Input struct {
 //
 // Agent steps need a Profile or Role and may set Prompt, From (earlier steps
 // whose handoff they receive), and MaxFixAttempts. Check steps run the project check command.
-// Approval steps need Of, the earlier steps whose evidence is reviewed.
+// Approval steps need Of, the earlier steps whose evidence is reviewed. Parallel
+// steps need Branches.
 type Step struct {
 	FreshSession *bool `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
 	// AllowEmpty lets an editing agent step finish without changing the workspace.
@@ -303,6 +305,7 @@ type Step struct {
 	Tool      string               `json:"tool,omitempty" yaml:"tool,omitempty"`
 	With      map[string]StepValue `json:"with,omitempty" yaml:"with,omitempty"`
 	OnFailure string               `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
+	Branches  []ParallelBranch     `json:"branches,omitempty" yaml:"branches,omitempty"`
 	Workflow  string               `json:"workflow,omitempty" yaml:"workflow,omitempty"`
 	Project   string               `json:"project,omitempty" yaml:"project,omitempty"`
 	ForEach   string               `json:"for_each,omitempty" yaml:"for_each,omitempty"`
@@ -653,6 +656,7 @@ func normalizedSteps(steps []Step) []Step {
 		if s.Wait != nil {
 			s.Wait = new(*s.Wait)
 		}
+		s.normalizeBranches()
 		s.normalizePaths()
 		n[i] = s
 	}

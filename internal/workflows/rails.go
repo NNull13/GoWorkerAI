@@ -168,7 +168,11 @@ func BudgetLimits(cat Catalog, project, workflow string) []BudgetLimit {
 	}
 	add(cat.Rails.Budgets, BudgetLevelAll, "", "")
 	add(cat.Projects[project].Rails.Budgets, "project/"+project, project, "")
-	add(cat.Workflows[workflow].Rails.Budgets, "workflow/"+workflow, "", workflow)
+	flow, _ := cat.FindWorkflow(workflow)
+	if parent, _, _, ok := cutBranch(workflow); ok {
+		workflow = parent
+	}
+	add(flow.Rails.Budgets, "workflow/"+workflow, "", workflow)
 	return limits
 }
 
@@ -200,7 +204,8 @@ func DefaultRails() Rails {
 // EffectiveRails merges the top, project and workflow rails of cat with
 // ResolveRails.
 func EffectiveRails(cat Catalog, project, workflow string) Rails {
-	return ResolveRails(cat.Rails, cat.Projects[project].Rails, cat.Workflows[workflow].Rails)
+	flow, _ := cat.FindWorkflow(workflow)
+	return ResolveRails(cat.Rails, cat.Projects[project].Rails, flow.Rails)
 }
 
 // ResolveRails merges rails levels ordered from the top to the lowest level
@@ -329,8 +334,8 @@ func RailsWidened(prior, next Catalog) []string {
 			for _, field := range fields {
 				changes = append(changes, scope+field)
 			}
-			for _, step := range w.Steps {
-				before, _, ok := old.Step(step.ID)
+			for _, step := range w.AllSteps() {
+				before, _, ok := (Workflow{Steps: old.AllSteps()}).Step(step.ID)
 				if ok && step.Kind == StepApproval && before.Kind == StepApproval &&
 					approvalRank[GatePolicy(next, project, id, step)] > approvalRank[GatePolicy(prior, project, id, before)] {
 					changes = append(changes, scope+"steps."+step.ID+".policy")

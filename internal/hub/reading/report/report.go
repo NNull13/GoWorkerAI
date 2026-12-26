@@ -55,7 +55,7 @@ func Build(tree []storage.TaskAudit) client.TaskReport {
 			if source := tree[c].Task.Source; source == tasks.SourceWorkflow || strings.HasPrefix(source, "agent") {
 				childInputs := stringInputs(tree[c].Task.Inputs)
 				node.Choices = append(node.Choices, client.ReportChoice{
-					ID: tree[c].Task.ID, Workflow: tree[c].Task.Workflow,
+					ID: tree[c].Task.ID, Workflow: tree[c].Task.WorkflowTitle(),
 					Brief: clipText(childInputs["brief"]), Touches: clipText(childInputs["touches"]),
 				})
 			}
@@ -89,7 +89,7 @@ func ofTask(audit storage.TaskAudit) client.TaskReport {
 	inputs := stringInputs(task.Inputs)
 	report := client.TaskReport{
 		Task: client.ReportTask{
-			ID: task.ID, Workflow: task.Workflow, Summary: clipText(inputs["summary"]), BoardID: clipText(inputs["board_id"]),
+			ID: task.ID, Workflow: task.WorkflowTitle(), Summary: clipText(inputs["summary"]), BoardID: clipText(inputs["board_id"]),
 			Status: client.TaskStatus(task.Status), Reason: clipText(task.Reason), ParentID: task.ParentID, Source: clipText(task.Source),
 		},
 		Brief:      clipText(inputs["brief"]),

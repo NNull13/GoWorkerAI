@@ -75,6 +75,24 @@ func scratchSteps(raw json.RawMessage, profile string) (json.RawMessage, error) 
 				return nil, err
 			}
 		}
+		if kind == manifest.StepParallel {
+			var branches []map[string]json.RawMessage
+			if err := json.Unmarshal(step["branches"], &branches); err != nil {
+				return nil, fmt.Errorf("decode parallel branches: %w", err)
+			}
+			for _, branch := range branches {
+				steps, err := scratchSteps(branch["steps"], profile)
+				if err != nil {
+					return nil, err
+				}
+				branch["steps"] = steps
+			}
+			raw, err := json.Marshal(branches)
+			if err != nil {
+				return nil, err
+			}
+			step["branches"] = raw
+		}
 		if kind == manifest.StepWorkflow {
 			// With no explicit project, a send stays in the scratch project.
 			delete(step, "project")

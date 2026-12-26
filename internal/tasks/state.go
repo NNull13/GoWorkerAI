@@ -36,6 +36,33 @@ const (
 // SourceWorkflow identifies tasks admitted by a workflow step.
 const SourceWorkflow = "workflow"
 
+// IsParallelWorkflow identifies reserved branch workflow names.
+func IsParallelWorkflow(id string) bool { return strings.HasPrefix(id, "parallel/") }
+
+// ParallelWorkflow names a branch of a published workflow.
+func ParallelWorkflow(parent, step, branch, label string) string {
+	return "parallel/" + parent + "/" + step + "/" + branch + "/" + label
+}
+
+// WorkflowTitle names a parallel child by its parent workflow and branch label.
+func (t Task) WorkflowTitle() string {
+	if IsParallelWorkflow(t.Workflow) {
+		parts := strings.SplitN(t.Workflow, "/", 5)
+		if len(parts) == 5 {
+			return parts[1] + " \u00b7 " + parts[4]
+		}
+	}
+	return t.Workflow
+}
+
+// BranchStart is the parent's durable starting point shared with a branch.
+type BranchStart struct {
+	Snapshot string `json:"snapshot"`
+	Through  int64  `json:"through"`
+	Ref      string `json:"ref"`
+	Label    string `json:"label,omitempty"`
+}
+
 // SentTasks is the durable outcome of one round of a workflow step.
 type SentTasks struct {
 	Step  string   `json:"step"`

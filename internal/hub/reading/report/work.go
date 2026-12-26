@@ -65,7 +65,7 @@ func Work(task storage.TaskWork, workflow workflows.Workflow) []client.MemberWor
 }
 
 func (c *workCount) usage() {
-	title := c.task.Task.Title()
+	title := c.task.Title()
 	for _, u := range c.task.Steps {
 		at := slices.IndexFunc(c.workflow.Steps, func(s workflows.Step) bool { return s.ID == u.StepID })
 		if u.Member == "" || at < 0 {

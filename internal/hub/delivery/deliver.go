@@ -109,6 +109,9 @@ func (h *Deliverer) Deliver(ctx context.Context, id string, req client.DeliverTa
 	if err != nil {
 		return client.Integration{}, err
 	}
+	if tasks.IsParallelWorkflow(task.Workflow) {
+		return client.Integration{}, storage.Describe(storage.ErrConflict, "parallel branch work belongs to its parent")
+	}
 	if task.Status != tasks.Succeeded || task.Delivery == nil {
 		return client.Integration{}, storage.Describe(storage.ErrConflict, "task %s is %s and has no work to deliver", id, task.Status)
 	}
@@ -238,6 +241,9 @@ func checkConfirmed(d delivery, req client.DeliverTaskRequest) error {
 // nothing. With an error, the returned delivery holds what was already resolved.
 func (h *Deliverer) PlanDelivery(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest, actor string) (delivery, error) {
 	d := delivery{task: task}
+	if tasks.IsParallelWorkflow(task.Workflow) {
+		return d, storage.Describe(storage.ErrConflict, "parallel branch work belongs to its parent")
+	}
 	d.Actor.Kind = actor
 	d.Into, d.Method, d.KeepBranch = req.Into, req.Method, req.KeepBranch
 	git, ok := h.Workspaces.(integrator)

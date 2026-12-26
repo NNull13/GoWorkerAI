@@ -47,6 +47,32 @@ func TestValidateWorkflowSend(t *testing.T) {
 		{"wrong kind", func(c *configDTO) {
 			c.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0] = OutputField{Name: "task", Type: InputBoolean}
 		}, "takes string, and item.task is boolean"},
+		{"optional item field", func(c *configDTO) {
+			c.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0].Required = false
+		}, "item.task is optional"},
+		{"optional input of the task", func(c *configDTO) {
+			optionalInput(c)
+			c.Workflows["parent"].Steps[1].With["task"] = StepValue{From: "input.task"}
+		}, "input.task is optional"},
+		{"optional input that is inherited", func(c *configDTO) {
+			optionalInput(c)
+			delete(c.Workflows["parent"].Steps[1].With, "task")
+		}, "input.task is optional"},
+		{"optional field of a step", func(c *configDTO) {
+			split := c.Workflows["parent"].Steps[0].Output
+			split.Fields = append(split.Fields, OutputField{Name: "note", Type: InputString, MaxBytes: 8})
+			c.Workflows["parent"].Steps[1].With["task"] = StepValue{From: "split.note"}
+		}, "split.note is optional"},
+		{"optional into optional", func(c *configDTO) {
+			c.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0].Required = false
+			c.Workflows["child"].Inputs["task"] = Input{Type: InputString, MaxBytes: 8}
+		}, ""},
+		{"result of another send", func(c *configDTO) {
+			w := c.Workflows["parent"]
+			w.Steps = append(w.Steps, Step{ID: "one", Type: StepWorkflow, Workflow: "child", With: map[string]StepValue{"task": {Value: json.RawMessage(`"x"`)}}},
+				Step{ID: "two", Type: StepWorkflow, Workflow: "child", With: map[string]StepValue{"task": {From: "one.result"}}})
+			c.Workflows["parent"] = w
+		}, ""},
 		{"literal", func(c *configDTO) {
 			c.Workflows["parent"].Steps[1].With["task"] = StepValue{Value: json.RawMessage(`"ok"`)}
 		}, ""},
@@ -99,6 +125,60 @@ func TestValidateWorkflowSend(t *testing.T) {
 			if _, err := Parse(raw, testAdapters); err != nil {
 				t.Fatal(err)
 			}
+		})
+	}
+}
+
+func optionalInput(c *configDTO) {
+	w := c.Workflows["parent"]
+	w.Inputs = map[string]Input{"task": {Type: InputString, MaxBytes: 8}}
+	c.Workflows["parent"] = w
+}
+
+func TestSendWarnings(t *testing.T) {
+	t.Parallel()
+	const start = "workflow parent step send: item.task "
+	for _, tt := range []struct {
+		name          string
+		source, input Input
+		want          string
+	}{
+		{"same", Input{MaxBytes: 8}, Input{MaxBytes: 8}, ""},
+		{"smaller", Input{MaxBytes: 4}, Input{MaxBytes: 8}, ""},
+		{"larger", Input{MaxBytes: 9}, Input{MaxBytes: 8}, "can have 9 bytes, more than the 8 of input task of workflow child"},
+		{"same values", Input{MaxBytes: 9, Enum: []string{"a"}}, Input{MaxBytes: 8, Enum: []string{"a", "b"}}, ""},
+		{"other values", Input{MaxBytes: 8, Enum: []string{"a", "b", "c"}}, Input{MaxBytes: 8, Enum: []string{"a"}}, `can be "b", "c", which is not accepted by input task of workflow child`},
+		{"long value", Input{MaxBytes: 9, Enum: []string{"a", "123456789"}}, Input{MaxBytes: 8}, `can be "123456789", which is not accepted by input task of workflow child`},
+		{"any value", Input{MaxBytes: 8}, Input{MaxBytes: 8, Enum: []string{"a"}}, "can be any value, and an enum limits input task of workflow child"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := sendConfig(t.TempDir())
+			field := &cfg.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0]
+			field.MaxBytes, field.Enum = tt.source.MaxBytes, tt.source.Enum
+			tt.input.Type, tt.input.Required = InputString, true
+			cfg.Workflows["child"].Inputs["task"] = tt.input
+			check := func(where string) {
+				cat, err := Parse(mustCanonical(t, cfg), testAdapters)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var want []string
+				if tt.want != "" {
+					want = []string{where + tt.want}
+				}
+				if got := sendWarnings(cat); !slices.Equal(got, want) {
+					t.Errorf("warnings = %q, want %q", got, want)
+				}
+			}
+			check(start)
+			// An input of the task that goes on follows the same rule.
+			parent := cfg.Workflows["parent"]
+			tt.source.Type, tt.source.Required = InputString, true
+			parent.Inputs = map[string]Input{"task": tt.source}
+			delete(parent.Steps[1].With, "task")
+			cfg.Workflows["parent"] = parent
+			check("workflow parent step send: input.task ")
 		})
 	}
 }

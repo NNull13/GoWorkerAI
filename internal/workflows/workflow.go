@@ -5,6 +5,7 @@ package workflows
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,7 @@ const (
 	StepDecision StepKind = "decision"
 	StepTool     StepKind = "tool"
 	StepWorkflow StepKind = "workflow"
+	StepParallel StepKind = "parallel"
 )
 
 // InputType is the primitive type of a task input field.
@@ -199,10 +201,32 @@ func (o Output) Limit() int {
 	return o.MaxBytes
 }
 
+// MaxStoredAnswer bounds an answer as its evidence stores it: a text inside a
+// JSON object of at most 64 KiB, which also needs room for the other fields.
+const MaxStoredAnswer = 64<<10 - 1024
+
+// ValidateAnswer checks what a step hands over against the declared fields and
+// returns it in canonical form. An answer inside the declared limit can still be
+// too large to store, because each quote and line break takes more room there.
+func (o Output) ValidateAnswer(root string, answer json.RawMessage) (json.RawMessage, error) {
+	canonical, err := ValidateObject(root, o.Fields, answer, o.Limit())
+	if err != nil {
+		return nil, err
+	}
+	stored, err := json.Marshal(string(canonical))
+	if err != nil {
+		return nil, err
+	}
+	if len(stored) > MaxStoredAnswer {
+		return nil, InputErrors{{root, fmt.Sprintf("takes %d bytes once stored, with its quotes and line breaks escaped, more than the limit of %d; make it shorter", len(stored), MaxStoredAnswer)}}
+	}
+	return canonical, nil
+}
+
 // Step is one stage of a workflow. Agent steps use Profile or Role, Prompt, From,
 // Context, Output and MaxFixAttempts. Tool steps use Tool, With, GoOn and Output.
-// Approval steps use Of. Decision steps use
-// Decision.
+// Workflow steps use Send, With and Output. Parallel steps use Parallel, Send and
+// Output. Approval steps use Of. Decision steps use Decision.
 type Step struct {
 	// In is the path of a decision that holds the step. It is zero for a step
 	// that every task reaches.
@@ -214,7 +238,11 @@ type Step struct {
 	Tool string
 	With map[string]Value
 	GoOn bool
+	// Send is how a workflow step or a parallel step sends tasks and waits for
+	// them.
 	Send *Send
+	// Parallel holds the branches of a parallel step.
+	Parallel []ParallelBranch
 	// CompletionStatus enables the completion protocol for an agent step
 	// whose profile permits continuation.
 	CompletionStatus bool

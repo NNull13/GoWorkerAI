@@ -70,7 +70,7 @@ func (h *Sessions) AgentSubmitTask(ctx context.Context, session AgentSession, la
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	steps := active.catalog.Workflows[parent.Workflow].Steps
+	steps := active.catalog.TaskWorkflow(parent.Project, parent.Workflow).Steps
 	task, _, err := h.Intake.Submit(ctx, storage.Request{
 		Workflow:      launch.Workflow,
 		Project:       project,

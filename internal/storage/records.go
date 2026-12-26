@@ -26,7 +26,9 @@ type Request struct {
 	ParentAttempt string
 	// WaitForChild records that cancellation of the parent follows this child.
 	WaitForChild bool
-	Trigger      *TriggerAdmission
+	// Branch pins an internal child to the parent revision and snapshot.
+	Branch  *tasks.BranchStart
+	Trigger *TriggerAdmission
 	// Mailbox posts the child's transitions to its parent even while the
 	// parent is not waiting. It is set for children launched by a wake step.
 	Mailbox bool

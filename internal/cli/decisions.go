@@ -47,7 +47,7 @@ func tryDecision(ctx context.Context, catalog workflows.Catalog, args []string) 
 	if !ok {
 		return fmt.Errorf("the configuration has no workflow %q", args[0])
 	}
-	step, _, ok := flow.Step(args[1])
+	step, _, ok := (workflows.Workflow{Steps: flow.AllSteps()}).Step(args[1])
 	if !ok || step.Decision == nil {
 		return fmt.Errorf("workflow %q has no decision %q", args[0], args[1])
 	}

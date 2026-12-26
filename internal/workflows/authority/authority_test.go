@@ -758,4 +758,78 @@ func TestWorkflowSendAuthority(t *testing.T) {
 			t.Fatal("changed send still has the same authority")
 		}
 	}
+	for name, write := range map[string]func(*workflows.Send){
+		"wait":       func(send *workflows.Send) { send.Wait = new(true) },
+		"on_failure": func(send *workflows.Send) { send.OnFailure = "stop" },
+	} {
+		defaults := fixture()
+		steps := defaults.Workflows["flow"].Steps
+		write(steps[len(steps)-1].Send)
+		if !SameStep(prior, defaults, "repo", "flow", "send") {
+			t.Errorf("writing the default %s changed the authority of a send", name)
+		}
+	}
+}
+
+func TestParallelAuthority(t *testing.T) {
+	t.Parallel()
+	fixture := func() workflows.Catalog {
+		cat := roleAuthorityFixture()
+		cat.Tools = []workflows.Tool{{Name: "tell", Kind: "code"}}
+		cat.Workflows["flow"] = workflows.Workflow{Projects: []string{"repo"}, Steps: []workflows.Step{
+			{ID: "join", Kind: workflows.StepParallel, Send: &workflows.Send{ForEach: "join"}, Parallel: []workflows.ParallelBranch{
+				{Name: "a", Label: "A", Steps: []workflows.Step{{ID: "work", Kind: workflows.StepAgent, Role: "worker"}}},
+				{Name: "b", Steps: []workflows.Step{{ID: "send", Kind: workflows.StepTool, Tool: "tell"}}},
+			}},
+		}}
+		return cat
+	}
+	prior := fixture()
+	before, ok := Of(prior, "repo", "flow")
+	if !ok {
+		t.Fatal("no authority")
+	}
+	branches := func(cat workflows.Catalog) []workflows.ParallelBranch { return cat.Workflows["flow"].Steps[0].Parallel }
+	for _, tt := range []struct {
+		name string
+		edit func(workflows.Catalog)
+		// whole and step say whether the workflow and its parallel step keep
+		// their authority.
+		whole, step bool
+	}{
+		{"nothing", func(workflows.Catalog) {}, true, true},
+		{"label", func(c workflows.Catalog) { branches(c)[0].Label = "Other" }, true, true},
+		{"name", func(c workflows.Catalog) { branches(c)[0].Name = "other" }, false, false},
+		{"default on_failure", func(c workflows.Catalog) { c.Workflows["flow"].Steps[0].Send.OnFailure = "stop" }, true, true},
+		{"on_failure", func(c workflows.Catalog) { c.Workflows["flow"].Steps[0].Send.OnFailure = "continue" }, false, false},
+		{"step moved to the other branch", func(c workflows.Catalog) {
+			list := branches(c)
+			list[1].Steps = append(slices.Clone(list[0].Steps), list[1].Steps...)
+			list[0].Steps = nil
+		}, false, false},
+		{"access of a member", func(c workflows.Catalog) {
+			c.Profiles["agent"] = workflows.Profile{Adapter: "fake", Access: workflows.AccessEditAndRun}
+		}, false, false},
+		{"tool of a branch", func(c workflows.Catalog) { c.Tools[0].Argv = []string{"other"} }, false, false},
+		{"member gone", func(c workflows.Catalog) { delete(c.Team, "ada") }, false, false},
+		// The tasks pinned to prior never run as the new member.
+		{"new member", func(c workflows.Catalog) { c.Team["zoe"] = workflows.TeamMember{Profile: "agent", Role: "worker"} }, false, true},
+	} {
+		next := fixture()
+		tt.edit(next)
+		after, _ := Of(next, "repo", "flow")
+		if (after == before) != tt.whole {
+			t.Errorf("%s: workflow keeps its authority = %v, want %v", tt.name, after == before, tt.whole)
+		}
+		if got := SameStep(prior, next, "repo", "flow", "join"); got != tt.step {
+			t.Errorf("%s: step keeps its authority = %v, want %v", tt.name, got, tt.step)
+		}
+	}
+	child, ok := Of(prior, "repo", "parallel/flow/join/a/A")
+	if other, _ := Of(prior, "repo", "parallel/flow/join/b/b"); !ok || child == before || child == other {
+		t.Error("a branch does not have an authority of its own")
+	}
+	if !SameStep(prior, fixture(), "repo", "parallel/flow/join/a/A", "work") {
+		t.Error("the step of a branch lost its authority")
+	}
 }

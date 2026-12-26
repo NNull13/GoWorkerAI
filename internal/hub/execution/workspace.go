@@ -39,6 +39,9 @@ type workStarter interface {
 // findWork finds the changes that the workspace of a task starts with, if its
 // workflow asks for them and the workspace is still to be made.
 func (h *Runner) findWork(ctx context.Context, r *TaskRun) (workspaces.Work, error) {
+	if r.branch != nil {
+		return workspaces.Work{Start: r.branch.Snapshot, Head: r.branch.Snapshot}, nil
+	}
 	name := r.workflow.WorkName(r.task.Inputs)
 	if name == "" {
 		return workspaces.Work{}, nil

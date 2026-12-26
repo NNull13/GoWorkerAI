@@ -36,7 +36,7 @@ func (h *Intake) SubmitSend(ctx context.Context, parent tasks.Task, pinned workf
 	if !target.AllowsProject(destination) {
 		return nil, fmt.Errorf("workflow %q does not run on project %q", step.Send.Workflow, destination)
 	}
-	inputs, err := step.SendInputs(pinned.Workflows[parent.Workflow], target, parent.ID, parent.Project, parent.Inputs, prior)
+	inputs, err := step.SendInputs(pinned.TaskWorkflow(parent.Project, parent.Workflow), target, parent.ID, parent.Project, parent.Inputs, prior)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +88,31 @@ func (h *Intake) SubmitSend(ctx context.Context, parent tasks.Task, pinned workf
 			return nil, err
 		}
 		ids = append(ids, child.ID)
+	}
+	return ids, nil
+}
+
+// SubmitBranches admits the children of an already started workflow. Their
+// inputs, revision and acceptance belong to the parent's attempt.
+func (h *Intake) SubmitBranches(ctx context.Context, parent tasks.Task, step workflows.Step, start tasks.BranchStart) ([]string, error) {
+	h.AdmissionLock.Lock()
+	defer h.AdmissionLock.Unlock()
+	ids := make([]string, 0, len(step.Parallel))
+	for _, branch := range step.Parallel {
+		launch := start
+		launch.Label = cmp.Or(branch.Label, branch.Name)
+		req := storage.Request{Workflow: tasks.ParallelWorkflow(parent.Workflow, step.ID, branch.Name, launch.Label), Project: parent.Project, Inputs: parent.Inputs, Acceptance: parent.Acceptance, Source: tasks.SourceWorkflow,
+			ParentTaskID: parent.ID, ParentAttempt: parent.AttemptID, WaitForChild: true, Branch: &launch}
+		if err := identify(&req); err != nil {
+			return nil, err
+		}
+		req.Key = fmt.Sprintf("branch/%s/%d/%s", parent.ID, start.Through, branch.Name)
+		child, err := h.Store.Submit(ctx, parent.Revision, req)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, child.ID)
+		h.Notify.Signal()
 	}
 	return ids, nil
 }

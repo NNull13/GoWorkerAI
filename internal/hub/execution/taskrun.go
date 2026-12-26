@@ -28,6 +28,7 @@ type TaskRun struct {
 	task     tasks.Task
 	Cfg      workflows.Catalog
 	project  workflows.Project
+	branch   *tasks.BranchStart
 	workflow workflows.Workflow
 	Tree     evidence.Worktree
 	// policy is the authority of the workflow, which an approval binds.
@@ -80,6 +81,9 @@ func (r *TaskRun) prepare(ctx context.Context) error {
 	if r.policy, ok = authority.Of(r.Cfg, r.task.Project, r.task.Workflow); !ok {
 		return errors.New("task authority is absent from its revision")
 	}
+	if err := r.loadBranch(ctx); err != nil {
+		return err
+	}
 	created, err := r.openWorkspace(ctx)
 	if err != nil {
 		return err
@@ -89,6 +93,9 @@ func (r *TaskRun) prepare(ctx context.Context) error {
 		return err
 	}
 	r.evidence, r.revision = past.evidence, past.revision
+	if err := r.loadParentEvidence(ctx); err != nil {
+		return err
+	}
 	if created && (r.task.Step > 0 || r.revision != nil) {
 		return delivery.ErrWorkspaceGone
 	}
@@ -134,7 +141,7 @@ func (r *TaskRun) advance(ctx context.Context, index int) (int, tasks.Status, er
 		r.output.FlushUsage(ctx)
 		return 0, tasks.AwaitingApproval, r.gate(ctx, index)
 	}
-	if step.Kind == workflows.StepWorkflow {
+	if step.Send != nil {
 		return r.sendWork(ctx, step, index)
 	}
 	data, session, err := r.runStep(ctx, step, index, 0, nil)
@@ -341,7 +348,7 @@ func (r *TaskRun) latestSteps(index int) []string {
 			continue
 		}
 		from = slices.Insert(from, 0, prior.ID)
-		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool && prior.Kind != workflows.StepWorkflow {
+		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool && prior.Send == nil {
 			break
 		}
 	}

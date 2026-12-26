@@ -68,6 +68,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	c.Webhooks.validate(errs)
 	if publishing {
 		c.validateSendRoutes(errs)
+		c.validateSendCycles(errs)
 		c.validateRailsCeilings(errs)
 		c.validateRailPaths(errs)
 		c.validateCheckPrograms(errs)
@@ -182,7 +183,8 @@ func (c configDTO) validateSendRoutes(errs *Errors) {
 	}
 	edges := make(map[string][]string)
 	for _, id := range sortedKeys(c.Workflows) {
-		for _, step := range c.Workflows[id].flat("") {
+		flow := c.Workflows[id]
+		for _, step := range flow.withBranches("") {
 			switch step.Type {
 			case StepWorkflow:
 				edges[id] = append(edges[id], step.Workflow)

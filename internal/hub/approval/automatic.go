@@ -74,7 +74,7 @@ func (h *Approvals) StrictestGate(ctx context.Context, task tasks.Task, pinned w
 	if err != nil {
 		return workflows.ApprovalAlways, rails
 	}
-	w, ok := cfg.Workflows[task.Workflow]
+	w, ok := cfg.FindWorkflow(task.Workflow)
 	if !ok || !w.AllowsProject(task.Project) {
 		return policy, rails
 	}

@@ -32,7 +32,7 @@ func TestSubmitSendReusesUnchangedItemsAcrossRounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := h.Catalogs.ActiveCatalog(ctx)
+	cfg, err := h.ActiveCatalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestSubmitSendReusesUnchangedItemsAcrossRounds(t *testing.T) {
 	step := cfg.Workflows["parent"].Steps[1]
 	send := func(output string) []string {
 		t.Helper()
-		ids, err := h.Intake.SubmitSend(ctx, parent, cfg, step, map[string]workflows.StepEvidence{"split": {Step: "split", Handoff: true, Output: output}})
+		ids, err := h.SubmitSend(ctx, parent, cfg, step, map[string]workflows.StepEvidence{"split": {Step: "split", Handoff: true, Output: output}})
 		if err != nil {
 			t.Fatal(err)
 		}

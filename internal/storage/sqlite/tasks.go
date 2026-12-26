@@ -70,8 +70,25 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		if !errors.Is(err, storage.ErrNotFound) {
 			return false, err
 		}
-		if err := requireActive(ctx, tx, revision); err != nil {
-			return false, err
+		if request.Branch == nil {
+			if err := requireActive(ctx, tx, revision); err != nil {
+				return false, err
+			}
+		} else {
+			if !tasks.IsParallelWorkflow(request.Workflow) || request.ParentAttempt == "" {
+				return false, errors.New("parallel branch requires a running parent")
+			}
+			parentID, err := parseID(taskPrefix, request.ParentTaskID)
+			if err != nil {
+				return false, err
+			}
+			parent, err := getTask(ctx, tx, parentID)
+			if err != nil {
+				return false, err
+			}
+			if parent.Revision != revision || parent.Project != request.Project {
+				return false, fmt.Errorf("%w: parallel branch must use the parent revision and project", storage.ErrConflict)
+			}
 		}
 		source := cmp.Or(request.Source, "operator")
 		parent, err := admitParent(ctx, tx, request)
@@ -100,7 +117,13 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		}
 		var queued json.RawMessage
 		if request.WaitForChild {
-			queued = json.RawMessage(`{"wait_for_child":true}`)
+			queued, err = json.Marshal(struct {
+				Wait   bool               `json:"wait_for_child"`
+				Branch *tasks.BranchStart `json:"branch_start,omitempty"`
+			}{true, request.Branch})
+			if err != nil {
+				return false, err
+			}
 		}
 		if err := record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Queued), queued, now); err != nil {
 			return false, err

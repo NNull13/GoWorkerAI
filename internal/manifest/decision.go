@@ -132,10 +132,16 @@ func (s Step) decision() *workflows.Decision {
 	return decision
 }
 
-// ways answers how the steps of a workflow with decisions follow each other. The
-// zero value knows none, so it finds no fault: a workflow without decisions
-// runs every step in order, and one whose steps have other errors has no ways.
-type ways struct{ flow workflows.Workflow }
+// ways answers how workflow steps follow each other. The zero value leaves
+// faults in duplicate step and path names to their own validation.
+type ways struct {
+	flow workflows.Workflow
+	// outer is how many steps at the start of the flow of a branch come from
+	// before its parallel step.
+	outer int
+	// hidden says why a step of the workflow cannot be read from here, by its ID.
+	hidden map[string]string
+}
 
 // sure reports whether every task that runs the step later has run earlier.
 func (w ways) sure(earlier, later string) bool {
@@ -147,13 +153,13 @@ func (w ways) can(earlier, later string) bool {
 	return w.ask(earlier, later, w.flow.CanPrecede)
 }
 
-// waysOf returns the ways of a workflow that has decisions, unless its step IDs
+// waysOf returns the ways of a workflow, unless its step IDs
 // or path names are not unique, which other checks report.
 func waysOf(flow workflows.Workflow) ways {
-	if !flow.Decides() || !distinct(flow) {
+	if !distinct(flow) {
 		return ways{}
 	}
-	return ways{flow}
+	return ways{flow: flow}
 }
 
 func distinct(flow workflows.Workflow) bool {
@@ -311,7 +317,7 @@ func validateRule(errs *Errors, path string, w Workflow, decision string, rule r
 		i, known := first[step]
 		switch {
 		case !known:
-			errs.add(CodeUnknownStep, fieldPath, "unknown step %q", step)
+			errs.add(CodeUnknownStep, fieldPath, "%s", order.unknown(step))
 			return
 		case i >= first[decision]:
 			errs.add(CodeForwardRef, fieldPath, "step %q is not declared before this decision", step)
@@ -412,7 +418,7 @@ func (w Workflow) endsReviewed() bool {
 	}
 	after, whole := flow.Covers(func(s workflows.Step) bool { return s.Kind == workflows.StepApproval })
 	for i, step := range flow.Steps {
-		if (step.Kind == workflows.StepAgent || step.Kind == workflows.StepCheck) && !after[i].Every {
+		if (step.Kind == workflows.StepAgent || step.Kind == workflows.StepCheck || step.Kind == workflows.StepParallel) && !after[i].Every {
 			return false
 		}
 	}
