@@ -14,6 +14,38 @@ let submitMode = "ask";
 let askTarget = null;
 let askKey = "";
 
+// What a person wrote in New task and did not send yet, one draft for each mode and the mode written
+// last. It outlives a reload of this window, and goes when the window closes.
+const draftsKey = "goworker.new_task";
+let drafts = readDrafts();
+
+function readDrafts() {
+  try {
+    return JSON.parse(sessionStorage.getItem(draftsKey)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function storeDrafts(next) {
+  drafts = next;
+  try {
+    if (drafts.ask || drafts.advanced) sessionStorage.setItem(draftsKey, JSON.stringify(drafts));
+    else sessionStorage.removeItem(draftsKey);
+  } catch {
+    // Without storage the draft lasts until the window reloads.
+  }
+}
+
+// The request ID stays with its draft: sending again after a lost answer must not create a second task.
+function keepDraft(mode, draft) {
+  storeDrafts({ ...drafts, last: mode, [mode]: draft });
+}
+
+function dropDraft(mode) {
+  storeDrafts({ ...drafts, [mode]: undefined });
+}
+
 // inputField builds the control that a workflow input needs, and the empty label that holds it.
 function inputField(name, schema) {
   const choices = schema.enum ?? (schema.type === "boolean" ? ["true", "false"] : []);
@@ -48,7 +80,8 @@ function renderSubmitForm(snapshot) {
   const project = $("submit-project");
   const idempotency = $("submit-key");
   const ids = Object.keys(workflows).sort();
-  const previous = workflow.value;
+  const acceptance = $("submit-acceptance");
+  const previous = workflow.value || drafts.advanced?.workflow;
   workflow.replaceChildren(...ids.map((id) => option(id, workflowName(id, workflows[id]))));
   // The workflow of the newest task is the likely one, not the first by name.
   const likely = previous || GoWorkerLogic.newestTask((snapshot.tasks ?? []).filter((task) => ids.includes(task.workflow)))?.workflow;
@@ -60,7 +93,8 @@ function renderSubmitForm(snapshot) {
     openReferences = null;
     return;
   }
-  if (!idempotency.value) idempotency.value = randomKey();
+  if (!idempotency.value) idempotency.value = drafts.advanced?.key || randomKey();
+  if (!acceptance.value) acceptance.value = drafts.advanced?.acceptance ?? "";
 
   let fields = [];
   function renderFields() {
@@ -70,7 +104,7 @@ function renderSubmitForm(snapshot) {
     hint.textContent = hint.hidden ? "" : t("workflow.hint.big_goal");
     $("submit-map").replaceChildren(flowMap(selected.steps, { label: t("flow.map.label"), pathText: pathName }));
     $("submit-who").textContent = whoText(selected.steps);
-    const previousProject = project.value;
+    const previousProject = project.value || drafts.advanced?.project;
     project.replaceChildren(...selected.projects.map((id) => option(id)));
     if (selected.projects.includes(previousProject)) project.value = previousProject;
     const inputs = $("submit-inputs");
@@ -107,9 +141,18 @@ function renderSubmitForm(snapshot) {
       (shownFirst.has(name) ? inputs : more).append(fieldLabel);
       return { name, schema, control, picker };
     });
+    if (drafts.advanced?.workflow === workflow.value) restoreInputs(fields, drafts.advanced.inputs);
   }
   workflow.onchange = renderFields;
   renderFields();
+
+  const keep = () => keepDraft("advanced", {
+    workflow: workflow.value, project: project.value, key: idempotency.value, acceptance: acceptance.value,
+    inputs: Object.fromEntries(fields.map(({ name, control }) => [name, control.value])),
+  });
+  // A new workflow counts at its change event, once its own fields are drawn.
+  form.oninput = (event) => { if (event.target !== workflow) keep(); };
+  form.onchange = keep;
 
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -137,8 +180,9 @@ function renderSubmitForm(snapshot) {
         return;
       }
     }
-    await postTask({ workflow: workflow.value, project: project.value, key: idempotency.value, entries, acceptance: $("submit-acceptance"), feedback, button, fields,
+    await postTask({ workflow: workflow.value, project: project.value, key: idempotency.value, entries, acceptance, feedback, button, fields,
       renewKey: () => {
+        dropDraft("advanced");
         idempotency.value = randomKey();
         for (const { control, picker } of fields) {
           control.value = "";
@@ -147,6 +191,17 @@ function renderSubmitForm(snapshot) {
         }
       } });
   };
+}
+
+// restoreInputs writes the draft back in the fields, and unfolds the optional ones that it fills.
+function restoreInputs(fields, inputs) {
+  for (const { name, control, picker } of fields) {
+    if (!inputs?.[name]) continue;
+    control.value = inputs[name];
+    control.dispatchEvent(new Event("input"));
+    picker?.restore();
+    if ($("submit-more").contains(control)) $("submit-advanced").open = true;
+  }
 }
 
 // whoText says what the workflow takes: how many agents, and whether the person decides at the end.
@@ -188,10 +243,16 @@ function referencePicker(control, name) {
     show();
     if (!control.hidden) control.focus();
   };
+  // restore shows the reference that the text field already has.
+  const restore = () => {
+    const known = GoWorkerLogic.usedReferences(currentSnapshot?.tasks).some(({ code }) => code === control.value);
+    select.value = known ? control.value : otherReference;
+    show();
+  };
   refresh();
   // A form that a person already began stays as it is.
   openReferences = () => { if (!select.value) refresh(); };
-  return { select, refresh };
+  return { select, refresh, restore };
 }
 
 // postTask submits a task and reports the daemon's answer next to the form that sent it.
@@ -213,9 +274,9 @@ async function postTask({ workflow, project, key, entries, acceptance, feedback,
   } catch (error) {
     const problem = error.payload;
     const detail = has(`errors.${problem?.code}`) ? t(`errors.${problem.code}`) : problem?.message;
-    feedback.textContent = problem
-      ? [problem.code, problem.path && t("submit.at", { path: problem.path }), detail && `— ${detail}`].filter(Boolean).join(" ")
-      : t("errors.backend_unreachable");
+    feedback.textContent = problem?.path
+      ? [problem.code, t("submit.at", { path: problem.path }), detail && `— ${detail}`].filter(Boolean).join(" ")
+      : errorText(error);
     const field = fields?.find(({ name }) => `inputs.${name}` === problem?.path);
     if (field) focusField(field);
   } finally {
@@ -238,14 +299,20 @@ function renderAskForm() {
   }
   const flow = currentSnapshot.workflows[target.workflow];
   const project = $("ask-project");
-  const previous = project.value;
+  const previous = project.value || drafts.ask?.project;
   project.replaceChildren(...flow.projects.map((id) => option(id)));
   if (flow.projects.includes(previous)) project.value = previous;
   $("ask-routing").textContent = GoWorkerLogic.isBigGoalWorkflow(target.workflow, flow)
     ? t("workflow.hint.big_goal")
     : t("ask.routing", { workflow: target.workflow });
-  $("ask-form").onsubmit = submitAsk;
-  if (!askKey) askKey = randomKey();
+  const form = $("ask-form");
+  const brief = $("ask-brief");
+  const acceptance = $("ask-acceptance");
+  if (!askKey) askKey = drafts.ask?.key || randomKey();
+  if (!brief.value) brief.value = drafts.ask?.brief ?? "";
+  if (!acceptance.value) acceptance.value = drafts.ask?.acceptance ?? "";
+  form.onsubmit = submitAsk;
+  form.oninput = form.onchange = () => keepDraft("ask", { brief: brief.value, project: project.value, acceptance: acceptance.value, key: askKey });
   applySubmitMode();
 }
 
@@ -271,7 +338,7 @@ async function submitAsk(event) {
     return;
   }
   await postTask({ workflow, project: $("ask-project").value, key: askKey, entries: [entry], acceptance: $("ask-acceptance"), feedback, button: $("ask-button"),
-    renewKey: () => { askKey = randomKey(); brief.value = ""; } });
+    renewKey: () => { dropDraft("ask"); askKey = randomKey(); brief.value = ""; } });
 }
 
 function applySubmitMode() {
@@ -293,13 +360,14 @@ function setSubmitMode(mode) {
 }
 
 // New task opens in "Ask the team" when the config has a coordinator flow, otherwise in Advanced.
+// A draft opens in the mode where it was written.
 // A named workflow opens in Advanced with that workflow selected.
 async function openNewTask(workflowId, opener = $("new-task-button")) {
   newTaskOpener = opener;
   const dialog = $("new-task-dialog");
   if (!dialog.open) dialog.showModal();
   if (!currentMembers) await loadRoster();
-  submitMode = workflowId ? "advanced" : "ask";
+  submitMode = workflowId || (drafts.last === "advanced" && drafts.advanced) ? "advanced" : "ask";
   refreshAskTarget();
   openReferences?.();
   const workflow = $("submit-workflow");

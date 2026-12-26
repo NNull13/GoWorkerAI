@@ -183,3 +183,136 @@ assert.equal($("submit-workflow").onchange, null);
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "logic.js", "app/ui.js", "app/views/submit.js")
 }
+
+// The draft of New task comes back after a reload, in the mode where it was written. A failed
+// sending keeps it, with its request ID, and a successful one removes it.
+func TestNewTaskDraftSurvivesReload(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+const text = { type: "string", required: true, max_bytes: 8000 };
+const workflows = {
+  goal: { projects: ["shop", "blog"], inputs: { goal: text }, steps: [{ id: "plan", type: "agent", role: "Coordinator" }] },
+  implement: { projects: ["shop", "blog"], inputs: { task: text, note: { type: "string", max_bytes: 100 }, board_id: { type: "string", max_bytes: 32 } }, steps: [{ id: "implement", type: "agent", role: "Implementer" }] },
+  review: { projects: ["shop", "blog"], inputs: { task: text }, steps: [{ id: "review", type: "agent", role: "Reviewer" }] },
+};
+const tasks = [{ seq: 1, id: "t_1", workflow: "review", inputs: { board_id: "DOC-7", summary: "Guide" } }];
+const members = [{ name: "lead", profile: "lead", role: "Coordinator", tools: ["task.submit"] }];
+const stored = new Map();
+const sessionStorage = {
+  getItem: (key) => stored.get(key) ?? null,
+  setItem: (key, value) => { stored.set(key, value); },
+  removeItem: (key) => { stored.delete(key); },
+};
+class RequestError extends Error { constructor(payload) { super(payload.message); this.payload = payload; } }
+let fails = false;
+
+// open is a new page over the same browser storage, with New task open.
+async function open(storage = sessionStorage) {
+  const win = makeWindow();
+  Object.assign(win.context, {
+    GoWorkerLogic: logic, crypto: globalThis.crypto, Event, TextEncoder, currentSnapshot: { hub: { revision: "one" }, workflows, tasks }, members, RequestError,
+    flowMap: () => new win.context.FakeNode("map"), pathName: String, addHint() {}, openTask() {},
+    post: (body) => ({ method: "POST", body }),
+    request: async (url, options) => {
+      win.calls.push(JSON.parse(options.body));
+      if (fails) throw new RequestError({ code: "DAEMON_UNAVAILABLE", message: "cannot reach the daemon" });
+      return { id: "t_1" };
+    },
+  });
+  if (storage) win.context.sessionStorage = storage;
+  win.$("new-task-dialog").open = true;
+  load(win.context, ...process.argv.slice(2));
+  vm.runInContext("let currentMembers = members, catalogKey = '', newTaskOpener, submittedTaskId; renderSubmitForm(currentSnapshot);", win.context);
+  await vm.runInContext("openNewTask()", win.context);
+  win.field = (name) => [...win.$("submit-inputs").children, ...win.$("submit-more").children]
+    .flatMap((label) => label.children).find((control) => control.dataset.input === name);
+  // A person writes: the event reaches the control and then its form.
+  win.write = (form, control, value) => {
+    control.value = value;
+    win.$(form).oninput({ target: control });
+  };
+  win.choose = (form, control, value) => {
+    win.write(form, control, value);
+    control.onchange?.();
+    win.$(form).onchange({ target: control });
+  };
+  win.send = (form) => win.$(form).onsubmit({ preventDefault() {} });
+  return win;
+}
+
+(async () => {
+  const first = await open();
+  assert.equal(stored.size, 0, "a form that nobody wrote in leaves no draft");
+  const form = "submit-form";
+  first.choose(form, first.$("submit-workflow"), "implement");
+  first.choose(form, first.$("submit-project"), "blog");
+  first.write(form, first.field("task"), "fix the login");
+  first.write(form, first.field("note"), "only on phones");
+  first.write(form, first.field("board_id"), "DOC-7");
+  first.write(form, first.$("submit-acceptance"), "the tests pass");
+
+  const check = (win, when) => {
+    assert.equal(win.$("submit-form").hidden, false, when + ": the mode of the draft");
+    assert.equal(win.$("submit-workflow").value, "implement", when);
+    assert.equal(win.$("submit-project").value, "blog", when);
+    assert.equal(win.field("task").value, "fix the login", when);
+    assert.equal(win.field("note").value, "only on phones", when);
+    assert.equal(win.field("board_id").value, "DOC-7", when);
+    assert.equal(win.field("board_id").disabled, true, when + ": the list shows the reference");
+    assert.equal(win.$("submit-acceptance").value, "the tests pass", when);
+    assert.equal(win.$("submit-advanced").open, true, when + ": the optional text is in sight");
+  };
+  const second = await open();
+  check(second, "after a reload");
+  fails = true;
+  await second.send(form);
+  assert.equal(second.calls.length, 1);
+  assert.equal(second.$("submit-feedback").textContent, "cannot reach the daemon", "the reason, without its code");
+  check(second, "after a failure");
+  const third = await open();
+  check(third, "after a failure and a reload");
+  fails = false;
+  await third.send(form);
+  assert.deepEqual(third.calls[0], second.calls[0], "the same request, with the same ID");
+  assert.equal(stored.size, 0, "a sent task leaves no draft");
+  const fourth = await open();
+  assert.equal(fourth.$("ask-form").hidden, false);
+  assert.equal(fourth.$("submit-acceptance").value, "");
+  assert.equal(fourth.field("task").value, "");
+
+  // Text of one workflow does not pass to the next one that is chosen.
+  fourth.choose(form, fourth.$("submit-workflow"), "implement");
+  fourth.write(form, fourth.field("task"), "old text");
+  fourth.choose(form, fourth.$("submit-workflow"), "review");
+  assert.equal(fourth.field("task").value, "");
+  const fifth = await open();
+  assert.equal(fifth.$("submit-workflow").value, "review");
+  assert.equal(fifth.field("task").value, "");
+
+  // Ask the team has its own draft; sending it leaves the other one.
+  fifth.write("ask-form", fifth.$("ask-brief"), "open the shop");
+  fifth.write("ask-form", fifth.$("ask-acceptance"), "it sells");
+  fifth.choose("ask-form", fifth.$("ask-project"), "blog");
+  const sixth = await open();
+  assert.equal(sixth.$("ask-form").hidden, false, "the mode written last");
+  assert.equal(sixth.$("ask-brief").value, "open the shop");
+  assert.equal(sixth.$("ask-acceptance").value, "it sells");
+  assert.equal(sixth.$("ask-project").value, "blog");
+  await sixth.send("ask-form");
+  assert.equal(sixth.calls[0].project, "blog");
+  const seventh = await open();
+  assert.equal(seventh.$("ask-brief").value, "");
+  assert.equal(seventh.$("ask-acceptance").value, "");
+  assert.equal(seventh.$("submit-workflow").value, "review");
+
+  // A broken draft, or a browser without storage, does not break the form.
+  stored.set([...stored.keys()][0], "{");
+  assert.equal((await open()).$("ask-form").hidden, false);
+  const plain = await open(null);
+  plain.write("ask-form", plain.$("ask-brief"), "still works");
+  await plain.send("ask-form");
+  assert.equal(plain.calls.length, 1);
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "logic.js", "app/ui.js", "app/views/submit.js")
+}
