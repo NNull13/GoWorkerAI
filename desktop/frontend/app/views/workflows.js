@@ -191,9 +191,7 @@ function renderWorkflows() {
 
   noConfig.hidden = true;
   newBtn.hidden = false;
-  const workflowsMap = currentConfig.workflows && typeof currentConfig.workflows === "object"
-    ? currentConfig.workflows
-    : {};
+  const workflowsMap = currentConfig.workflows ?? {};
   const names = Object.keys(workflowsMap).sort((a, b) => a.localeCompare(b));
   count.textContent = tn("workflows.count", { count: names.length });
   empty.hidden = names.length > 0;
@@ -669,7 +667,8 @@ function renderStart() {
   renderEditorTriggers();
   $("workflow-start-what").textContent = [
     asks.length ? t("flow.start.asks", { inputs: joinNames(asks) }) : t("flow.start.asks_nothing"),
-    projects.length ? t("flow.start.in", { projects: joinNames(projects) }) : t("workflows.field.projects_required"),
+    projects.length ? t("flow.start.in", { projects: joinNames(projects) })
+      : t(Object.keys(currentConfig?.projects ?? {}).length ? "workflows.field.projects_required" : "projects.connect_needed"),
   ].join(" · ");
 }
 
@@ -1085,7 +1084,7 @@ function newEditorStep(type, profile = "") {
 // a workflow that it can launch must not have it.
 function firstProfile() {
   const options = profileOptionsList(currentConfig, "").map(({ value }) => value);
-  return options.find((id) => !currentConfig.profiles?.[id]?.tools?.includes("task.submit")) ?? options[0];
+  return options.find((id) => !currentConfig.profiles?.[id]?.tools?.includes("task.submit")) ?? options[0] ?? "";
 }
 
 function addStep(type, list, index = list.length) {
@@ -1375,7 +1374,7 @@ function validateWorkflowFormBeforePublish() {
     }
   }
 
-  if (workflowEditorState.projects.length === 0) {
+  if (!workflowEditorState.projects.length && Object.keys(currentConfig?.projects ?? {}).length) {
     const firstProjBox = $("workflow-projects-list").querySelector("input");
     showTopSectionError("error-workflow-projects", t("workflows.field.projects_required"), firstProjBox);
     return false;
@@ -1562,6 +1561,7 @@ async function adoptConfig(response, fallbackConfig) {
   currentConfig = response?.config !== undefined ? response.config : fallbackConfig;
   workflowsConfigLoaded = true;
   homeConfigChecked = true;
+  renderOnboarding();
   await loadWorkflows();
 }
 
@@ -1818,17 +1818,14 @@ function initWorkflowsView() {
     const state = workflowEditorState;
     workflowEditorState = null;
     const targetName = state?.savedWorkflowName || state?.originalName || "";
-    let focusTarget = null;
-    if (targetName) {
+    let focusTarget = state?.triggerEl?.isConnected ? state.triggerEl : null;
+    if (!focusTarget && targetName) {
       for (const btn of $("workflows-grid").querySelectorAll(".workflow-edit-button")) {
         if (btn.dataset.editWorkflow === targetName) {
           focusTarget = btn;
           break;
         }
       }
-    }
-    if (!focusTarget && state?.triggerEl?.isConnected) {
-      focusTarget = state.triggerEl;
     }
     if (!focusTarget && !$("workflows-grid").hidden) {
       focusTarget = $("workflow-new-button");

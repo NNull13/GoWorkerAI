@@ -374,7 +374,7 @@ let firstStepsHidden = storedChoice(firstStepsKey) === "hidden";
 // renderFirstSteps leads a new person through one whole turn. It goes away by itself when they did it.
 function renderFirstSteps(tasks, approvals) {
   const waiting = tasks.find(({ status }) => status === "awaiting_approval");
-  const steps = GoWorkerLogic.firstSteps({ workflows: currentSnapshot.workflows, tasks, approvals });
+  const steps = GoWorkerLogic.firstSteps({ projects: currentConfig ? currentConfig.projects ?? {} : undefined, workflows: currentSnapshot.workflows, tasks, approvals });
   const card = $("first-steps");
   card.hidden = firstStepsHidden || steps.every(({ done }) => done);
   if (card.hidden) return;
@@ -394,10 +394,13 @@ function renderFirstSteps(tasks, approvals) {
     if (done) text.append(element("span", "sr-only", ` (${t("first.done")})`));
     item.append(mark, text);
     const run = id !== next.id ? null
-      : id === "task" ? () => $("new-task-button").click()
+      : id === "workflow" ? () => {
+        setTab("workflows");
+        $("tab-workflows").focus();
+      } : id === "task" ? () => $("new-task-button").click()
         : id === "approve" && waiting ? () => openTask(waiting.id) : null;
     if (run) {
-      const button = element("button", "action-button action-primary", t(id === "task" ? "new.title" : "cockpit.alert.open"));
+      const button = element("button", "action-button action-primary", t(id === "workflow" ? "tabs.workflows" : id === "task" ? "new.title" : "cockpit.alert.open"));
       button.type = "button";
       if (id === "task") {
         button.dataset.needsDaemon = "";

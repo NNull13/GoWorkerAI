@@ -654,7 +654,7 @@ async function submitTeamDrawer(event) {
       mcp: mcpList,
       skills: skillsList,
     });
-    if (isNew) nextConfig = withMemberWorkflow(nextConfig);
+    if (isNew) nextConfig = withMemberWorkflow(nextConfig, memberName);
   } catch (err) {
     showDrawerFieldError("name", err.message);
     return;

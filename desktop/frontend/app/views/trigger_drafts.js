@@ -48,6 +48,7 @@ function draftTriggerText({ id, trigger }) {
 
 // openDraftTrigger opens the form of a trigger of the editor, or of a new one.
 function openDraftTrigger(draft, opener) {
+  if (!draft && !workflowEditorState.projects.length) return;
   let edited;
   try {
     edited = editedWorkflow();
@@ -119,6 +120,7 @@ async function finishDraftTriggers(drafts) {
 // renderEditorTriggers lists in the panel of the start what starts the workflow.
 function renderEditorTriggers() {
   const add = $("workflow-add-trigger");
+  add.disabled = !workflowEditorState.projects.length;
   add.onclick = () => openDraftTrigger(null, add);
   $("workflow-triggers-list").replaceChildren(...workflowEditorState.triggers.map((draft) => {
     const text = draftTriggerText(draft);
@@ -179,6 +181,7 @@ function graphTriggers(start) {
   }
   const more = flowButton("graph-node graph-trigger is-new", t("triggers.add"), () => openDraftTrigger(null, more));
   more.dataset.trigger = "new";
+  more.disabled = !workflowEditorState.projects.length;
   add(more, false);
   const from = top + h, to = start.y - graphCard.h / 2;
   const paths = lines.map(([at, real]) => svgNode("path", {

@@ -1122,6 +1122,12 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .project-card > details > summary { color: var(--muted); font-size: var(--t-s); }
 .project-card > details > .form-field { margin-top: 10px; }
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#onboarding-sample-details { display: grid; gap: 14px; }
+#onboarding-step-1 > .onboarding-map, #onboarding-sample-map { margin: 0; }
+.onboarding-workflows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.onboarding-workflows li { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 8px; }
+.onboarding-workflows label { display: grid; }
+.onboarding-workflows small { color: var(--muted); }
 .onboarding-block { display: grid; justify-items: start; gap: 8px; }
 .onboarding-block h3 { font-size: var(--t-xs); font-weight: 620; }
 .onboarding-providers { width: 100%; margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
@@ -2214,3 +2220,6 @@ i.work-other { background: var(--line-strong); }
 .setup-items summary small { color: var(--muted); }
 .setup-items summary .tool-outside { color: var(--amber); }
 .setup-items pre { max-height: 260px; margin: 0; padding: var(--s-3); overflow: auto; border-top: 1px solid var(--line); background: var(--bg); font: var(--t-xs)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#new-task-dialog:has(#submit-project-notice:not([hidden])) #submit-empty { display: none; }
+.project-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }

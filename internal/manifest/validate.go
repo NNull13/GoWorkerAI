@@ -41,9 +41,6 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 
 	c.validateLanguage(errs)
 	c.validateExecutables(errs, adapters)
-	if len(c.Projects) == 0 {
-		errs.add(CodeRequired, "projects", "at least one project is required")
-	}
 	checkEntries(errs, "projects", len(c.Projects))
 	for _, id := range sortedKeys(c.Projects) {
 		path := joinPath("projects", id)
@@ -56,9 +53,6 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	c.validateProfiles(errs, adapters)
 	c.validateTeam(errs, publishing)
 
-	if len(c.Workflows) == 0 {
-		errs.add(CodeRequired, "workflows", "at least one workflow is required")
-	}
 	checkEntries(errs, "workflows", len(c.Workflows))
 	for _, id := range sortedKeys(c.Workflows) {
 		path := joinPath("workflows", id)

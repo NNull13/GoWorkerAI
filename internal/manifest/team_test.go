@@ -313,3 +313,22 @@ func TestMemberSizingWarnings(t *testing.T) {
 		t.Fatalf("warnings after raising a member limit = %q", got)
 	}
 }
+
+func TestTeamWithoutWorkflowsNeedsNoSubmitGrant(t *testing.T) {
+	t.Parallel()
+	data := []byte(`{
+		"apiVersion":"goworker/v1",
+		"profiles":{"worker":{"adapter":"fake"}},
+		"team":{"ada":{"profile":"worker","role":"Implementer","description":"Implements changes."}}
+	}`)
+	cat, _, err := ParseSnapshot(data, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Team) != 1 || len(cat.Workflows) != 0 || len(cat.Profiles["worker"].Tools) != 0 {
+		t.Fatalf("team without workflows = %+v", cat)
+	}
+	cfg := validConfigFromJSON(t, string(data))
+	cfg.Team["ada"] = TeamMember{Profile: "missing"}
+	requireManifestProblem(t, cfg.Validate(testAdapters), "team.ada.profile", CodeUnknownProfile, "")
+}

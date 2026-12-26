@@ -14,8 +14,7 @@ async function loadTools() {
   try {
     const [list, configData] = await Promise.all([request("./functions"), request("./config")]);
     toolbox = list;
-    currentConfigRevision = configData?.revision ?? "";
-    currentConfig = configData?.config ?? null;
+    readHomeConfig(configData);
     toolsLoaded = true;
     errNode.hidden = true;
   } catch (error) {

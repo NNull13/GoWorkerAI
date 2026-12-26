@@ -1,6 +1,8 @@
 "use strict";
 
 let onboardingStep = 1;
+let onboardingStart = "sample";
+const onboardingExcludedWorkflows = new Set();
 // The folders that the person chose.
 let onboardingPicker = null;
 let onboardingProviders = null;
@@ -90,7 +92,36 @@ function providerName(id) {
   return id === "fake" ? t("onboarding.simulated") : t(`team.provider.${id}`);
 }
 
+function renderOnboardingWorkflows(team) {
+  const { workflows } = GoWorkerLogic.starterManifest({ projects: onboardingPicker.projects(), members: team });
+  const list = $("onboarding-workflows");
+  const focused = document.activeElement?.id;
+  list.replaceChildren(...Object.keys(workflows).map((id) => {
+    const item = element("li");
+    const input = element("input");
+    input.type = "checkbox";
+    input.id = `onboarding-workflow-${id}`;
+    input.disabled = id === "implement";
+    input.checked = input.disabled || !onboardingExcludedWorkflows.has(id);
+    input.addEventListener("change", () => {
+      if (input.checked) onboardingExcludedWorkflows.delete(id);
+      else onboardingExcludedWorkflows.add(id);
+    });
+    const label = element("label");
+    label.htmlFor = input.id;
+    label.append(element("strong", "", t(`onboarding.workflow.${id}`)), element("small", "", t(`onboarding.workflow.${id}_desc`)));
+    item.append(input, label);
+    return item;
+  }));
+  if (focused?.startsWith("onboarding-workflow-")) document.getElementById(focused)?.focus();
+}
+
 function renderOnboardingTeam() {
+  const empty = onboardingStart === "empty";
+  $("onboarding-sample-details").hidden = empty;
+  renderOnboardingPublish();
+  if (empty || onboardingStep !== 2) return;
+
   const choices = GoWorkerLogic.providerChoices(onboardingProviders);
   const list = $("onboarding-providers");
   if (onboardingProvidersLoading) {
@@ -99,7 +130,7 @@ function renderOnboardingTeam() {
     list.replaceChildren(element("li", "tone-red", t("onboarding.providers_failed", { detail: errorText(onboardingProvidersError) })));
   } else {
     const ready = choices.length > 1 && choices.every(({ state }) => state === "ready");
-    const tones = { ready: "tone-green", unchecked: "tone-green", signed_out: "tone-amber" };
+    const tones = { ready: "tone-green", unchecked: "tone-amber", signed_out: "tone-amber" };
     list.replaceChildren(...(ready ? [element("li", "tone-green", t("onboarding.providers_ready", { tools: joinNames(choices.map(({ id }) => providerName(id))) }))] : choices.map((choice) => {
       const item = element("li", tones[choice.state] ?? "");
       item.append(element("strong", "", providerName(choice.id)), element("span", "", t(`onboarding.provider.${choice.state}`)));
@@ -110,15 +141,16 @@ function renderOnboardingTeam() {
 
   const team = onboardingTeam();
   renderOnboardingMembers(team, choices);
+  renderOnboardingWorkflows(team);
   const trial = $("onboarding-trial");
   trial.hidden = onboardingProvidersLoading || team.some(({ provider }) => provider !== "fake");
   trial.textContent = t(GoWorkerLogic.usableProviders(choices).length === 0 ? "onboarding.trial_no_tools" : "onboarding.trial");
   renderOnboardingMap();
-  renderOnboardingPublish();
 }
 
 // renderOnboardingMap shows the way of every change, with who does each step once the person chose.
 function renderOnboardingMap() {
+  if (onboardingStep === 2 && onboardingStart === "empty") return;
   const team = onboardingStep === 2 && !onboardingProvidersLoading ? onboardingTeam() : null;
   const tools = (role) => [...new Set((team ?? []).filter((member) => member.role === role).flatMap(({ provider, partners = [] }) => [provider, ...partners].map(providerName)))].join(", ");
   const projects = onboardingPicker?.projects() ?? [];
@@ -130,7 +162,7 @@ function renderOnboardingMap() {
     ...(!team || tools("reviewer") ? [{ id: "reviewer", type: "agent", name: t("onboarding.role.reviewer"), by: tools("reviewer") }] : []),
     { id: "approval", type: "approval", name: t("onboarding.map.you"), by: t("onboarding.map.decide") },
   ];
-  $("onboarding-map").replaceChildren(flowMap(steps, {
+  $(onboardingStep === 1 ? "onboarding-map" : "onboarding-sample-map").replaceChildren(flowMap(steps, {
     label: steps.map(({ name, by }) => [name, by].filter(Boolean).join(": ")).join(", "),
     name: (step) => [step.name, step.by ?? ""], pathText: pathName,
   }));
@@ -138,7 +170,9 @@ function renderOnboardingMap() {
 
 function renderOnboardingPublish() {
   const button = $("onboarding-publish");
-  button.disabled = onboardingStep === 2 && (onboardingPublishing || onboardingProvidersLoading);
+  button.disabled = onboardingStep === 2 && (onboardingPublishing || (onboardingStart === "sample" && onboardingProvidersLoading));
+  for (const start of ["sample", "empty"]) $(`onboarding-${start}`).disabled = onboardingPublishing;
+  $("onboarding-sample-details").inert = onboardingPublishing;
   button.textContent = t(onboardingPublishing ? "onboarding.publishing" : "onboarding.publish");
   $("onboarding-back").disabled = onboardingPublishing;
 }
@@ -160,7 +194,9 @@ async function loadOnboardingProviders(refresh) {
 
 function renderOnboardingHeading() {
   $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step: onboardingStep });
-  $("onboarding-title").textContent = t(onboardingStep === 1 ? "onboarding.title" : "onboarding.team_title", { project: joinNames(onboardingPicker.projects().map(({ name }) => name)) });
+  const projects = onboardingPicker.projects();
+  $("onboarding-title").textContent = onboardingStep === 1 ? t("onboarding.title")
+    : projects.length ? t("onboarding.team_title", { project: joinNames(projects.map(({ name }) => name)) }) : t("onboarding.team_title_no_project");
   $("onboarding-subtitle").textContent = t(onboardingStep === 1 ? "onboarding.subtitle" : "onboarding.team_subtitle");
   renderOnboardingMap();
 }
@@ -176,6 +212,8 @@ function setOnboardingStep(step) {
 function renderOnboarding() {
   const card = $("onboarding-card");
   if (!card) return;
+  const needsProject = Boolean(currentConfig) && !Object.keys(currentConfig.projects ?? {}).length;
+  for (const notice of document.querySelectorAll("[data-project-notice]")) notice.hidden = !needsProject;
   if (!homeConfigChecked || currentConfig !== null) {
     card.hidden = true;
     onboardingStep = 1;
@@ -183,22 +221,34 @@ function renderOnboarding() {
   }
   const wasHidden = card.hidden;
   card.hidden = false;
-  if (wasHidden) setOnboardingStep(1);
+  if (wasHidden) {
+    onboardingStart = "sample";
+    $("onboarding-sample").checked = true;
+    onboardingMembers = null;
+    onboardingExcludedWorkflows.clear();
+    onboardingProviders = null;
+    onboardingProvidersError = null;
+    onboardingPicker.clear();
+    setOnboardingStep(1);
+  }
 }
 
-async function advanceOnboardingStep() {
+async function advanceOnboardingStep(withoutProject = false) {
   clearOnboardingErrors();
-  if (!await onboardingPicker.settle()) {
+  if (!withoutProject && !await onboardingPicker.settle()) {
     onboardingPicker.focus();
     return;
   }
-  if (!onboardingPicker.projects().length) {
+  if (!withoutProject && !onboardingPicker.projects().length) {
     onboardingPicker.refuse(t("onboarding.root_required"));
     onboardingPicker.focus();
     return;
   }
+  if (withoutProject) onboardingPicker.clear();
   setOnboardingStep(2);
-  await loadOnboardingProviders(false);
+  renderOnboardingTeam();
+  $(`onboarding-${onboardingStart}`).focus();
+  if (onboardingStart === "sample") await loadOnboardingProviders(false);
 }
 
 function handleOnboardingError(error) {
@@ -212,20 +262,18 @@ function handleOnboardingError(error) {
   if (code === "CONFIG_INVALID") {
     const path = error.payload?.path ?? "";
     const detail = error.payload?.message || t("errors.CONFIG_INVALID");
-    if (onboardingPicker.fail(path, detail)) {
-      setOnboardingStep(1);
-      return;
-    }
+    if (onboardingPicker.fail(path, detail, () => setOnboardingStep(1))) return;
     banner.hidden = false;
     banner.textContent = path ? `${t("submit.at", { path })}: ${detail}` : detail;
+    banner.focus();
     return;
   }
   banner.hidden = false;
   banner.textContent = errorText(error);
+  banner.focus();
 }
 
-// finishOnboardingPublish lands on New task, ready to type the first one.
-async function finishOnboardingPublish(response, manifest) {
+async function finishOnboardingPublish(response, manifest, start) {
   currentConfigRevision = response?.revision ?? "";
   currentConfig = response?.config !== undefined ? response.config : manifest;
   homeConfigChecked = true;
@@ -235,13 +283,16 @@ async function finishOnboardingPublish(response, manifest) {
   } catch {
     // Feed loop will refresh snapshot if busy.
   }
+  if (start === "empty" || !Object.keys(manifest.projects ?? {}).length) {
+    setTab("team");
+    $("tab-team").focus();
+    return;
+  }
   const names = Object.keys(manifest.projects);
   setFeedback(t(names.length > 1 ? "onboarding.done_many" : "onboarding.done", { project: joinNames(names) }), "green");
-  newTaskOpener = $("new-task-button");
   // The roster read before publishing is empty; New task needs the coordinator.
   await loadRoster();
   await openNewTask("implement");
-  $("submit-inputs").querySelector('[data-input="task"]')?.focus();
 }
 
 async function submitOnboardingForm(event) {
@@ -251,19 +302,25 @@ async function submitOnboardingForm(event) {
     return;
   }
 
+  const start = onboardingStart;
+  if (onboardingPublishing || (start === "sample" && onboardingProvidersLoading)) return;
   clearOnboardingErrors();
-  const manifest = GoWorkerLogic.starterManifest({ projects: onboardingPicker.projects(), members: onboardingTeam() });
 
   onboardingPublishing = true;
   renderOnboardingPublish();
   try {
+    const manifest = GoWorkerLogic.starterManifest({
+      projects: onboardingPicker.projects(),
+      members: start === "sample" ? onboardingTeam() : [],
+      start,
+      excluded: onboardingExcludedWorkflows,
+    });
     const response = await request("./config", post(JSON.stringify({
       expected: "none",
       config: manifest,
-      // The card shows the whole team and how much it runs at once; Start confirms it.
       confirm: true,
     })));
-    await finishOnboardingPublish(response, manifest);
+    await finishOnboardingPublish(response, manifest, start);
   } catch (error) {
     handleOnboardingError(error);
   } finally {
@@ -283,12 +340,21 @@ function refreshOnboardingLanguage() {
 function initOnboardingView() {
   onboardingPicker = projectPicker("onboarding", { changed: renderOnboardingMap });
 
+  $("onboarding-skip-project").addEventListener("click", () => void advanceOnboardingStep(true));
   $("onboarding-next").addEventListener("click", () => void advanceOnboardingStep());
   $("onboarding-back").addEventListener("click", () => {
     clearOnboardingErrors();
     setOnboardingStep(1);
     onboardingPicker.focus();
   });
+  for (const start of ["sample", "empty"]) {
+    $(`onboarding-${start}`).addEventListener("change", () => {
+      onboardingStart = start;
+      clearOnboardingErrors();
+      renderOnboardingTeam();
+      if (start === "sample" && !onboardingProviders && !onboardingProvidersError) void loadOnboardingProviders(false);
+    });
+  }
   $("onboarding-refresh").addEventListener("click", () => void loadOnboardingProviders(true));
   $("onboarding-recommended").addEventListener("click", () => {
     onboardingMembers = null;

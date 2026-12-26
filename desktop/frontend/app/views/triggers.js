@@ -1,7 +1,7 @@
 "use strict";
 
 // Triggers in the Workflows tab: each card names what starts its workflow, and a
-// list of its own below the cards changes, pauses and runs all the triggers.
+// list below the cards watches, pauses and runs all the triggers.
 
 let currentTriggers = null;
 let triggersRequest = null;
@@ -91,11 +91,21 @@ function triggerErrorWords(message) {
   return mailErrorText(cause) ?? reasonText(cause);
 }
 
-// showTrigger opens the form of a trigger from another tab.
+// editWorkflowTrigger opens the owner and selects the published trigger in its graph.
+function editWorkflowTrigger(workflow, id, opener) {
+  if (!currentConfig?.workflows?.[workflow] || currentConfig.triggers?.[id]?.target?.workflow !== workflow) return;
+  openWorkflowEditor(workflow, null, opener);
+  const draft = workflowEditorState.triggers.find((item) => item.id === id);
+  if (!draft) return;
+  const card = $("workflow-map").querySelector(`[data-trigger="${draft.uid}"]`);
+  openDraftTrigger(draft, card ?? $("workflow-add-trigger"));
+}
+
+// showTrigger opens a trigger from another tab.
 async function showTrigger(workflow, id) {
   setTab("workflows");
   await loadWorkflows();
-  if (currentConfig?.triggers?.[id]) openTriggerDialog(workflow, id, $("triggers-add"));
+  editWorkflowTrigger(workflow, id, $("tab-workflows"));
 }
 
 async function triggerAction(trigger, action, button, body) {
@@ -225,7 +235,7 @@ function triggerItem(trigger) {
     const edit = element("button", "action-button", t("triggers.edit"));
     edit.type = "button";
     edit.setAttribute("aria-label", t("triggers.edit_named", { text }));
-    edit.onclick = () => openTriggerDialog(workflow, trigger.id, edit);
+    edit.onclick = () => editWorkflowTrigger(workflow, trigger.id, edit);
     actions.append(edit);
   }
   item.append(head, state, actions);
@@ -241,14 +251,8 @@ function renderWorkflowTriggers() {
   for (const node of document.querySelectorAll(".card-triggers")) node.replaceWith(cardTriggersNode(node.dataset.workflow));
   const triggers = (currentTriggers ?? []).filter(({ workflow }) => currentConfig?.workflows?.[workflow])
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || a.id.localeCompare(b.id));
-  $("triggers-section").hidden = !Object.keys(currentConfig?.workflows ?? {}).length;
+  $("triggers-section").hidden = !Object.values(currentConfig?.workflows ?? {}).some(({ projects }) => projects?.length);
   $("triggers-empty").hidden = triggers.length > 0;
   $("triggers-list").replaceChildren(...triggers.map(triggerItem));
   if (label) $("panel-workflows").querySelector(`[aria-label="${CSS.escape(label)}"]`)?.focus({ preventScroll: true });
-}
-
-// addTrigger opens the form for a new trigger, where the person chooses the workflow too.
-function addTrigger() {
-  const [first] = Object.keys(currentConfig?.workflows ?? {}).sort((a, b) => a.localeCompare(b));
-  if (first) openTriggerDialog(first, null, $("triggers-add"), { choose: true });
 }

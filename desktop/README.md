@@ -30,22 +30,19 @@ If the daemon does not answer, the window says why, shows the command to run, an
 
 ## First run
 
-With no configuration published, the window shows the way of every change on a map and asks for two things:
+With no configuration published, choose one or more folders inside Git repositories with at least one commit. Review the detected commands for installing dependencies and running tests. Choose **Continue without a project** if you do not have a repository yet. Then choose how to start.
 
-1. **Your project**: a folder inside a Git repository with at least one commit. It detects the test command, which you can change.
-2. **Your team**: an implementer, a reviewer and a coordinator, proposed from the agent CLIs that are installed and signed in. Without any, it proposes the simulated agent, which changes nothing.
+- **Sample team** starts with a coordinator, implementer, designer and reviewer. The window prefers installed providers with a confirmed sign-in, then installed providers whose sign-in could not be checked. If no tool is ready, you can try the simulated agent, which leaves your files untouched. Change the members or providers before you start. Keep `implement` and choose which other workflows to include. The choices include Design, Review a pull request, Write tests, and Split a big goal when the coordinator can launch tasks. Tests run only in projects with a test command. Approvals expire after 24 hours.
+- **Empty** opens **Team** with any projects you selected. Use **New workflow** in **Workflows** to start from a template. If you add members before publishing the first workflow, configure the team's `task.submit` grant in the same manifest that adds the workflow. See [Launching tasks from an agent](../docs/CONFIGURATION.md#launching-tasks-from-an-agent).
 
-**Start** publishes the configuration. It has two workflows:
-
-- `implement` does the work, runs the tests, has the work reviewed and asks for approval. It has a test step only when the window found a test command. The approval expires after 24 hours.
-- **Split a big goal** has the coordinator divide a goal into `implement` tasks and follow them until it is done. The window leaves it out when the coordinator is the simulated agent, because that agent launches no tasks.
+If you started without a project, use **Connect a project** in Team, Workflows, Cockpit, or New task. The first project is attached to every workflow in the same publication and the window uses the setup and test commands you selected.
 
 ## The five tabs
 
 - **Cockpit** lists what needs you, with the reason and one button that takes you to the decision, and the finished work that is ready to deliver. Below it shows who worked on what, the **Automatic decisions** with their reasons, and the providers.
 - **Tasks** is a board with four columns: queued, working, needs you and finished. A card opens its task, which reads from top to bottom: your decision, what changed file by file, how it went round by round, and the words of the agent. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
 - **Team** shows what each member does now and how well it works, and edits its provider, access, model, tools, skills and instructions. **Compare** puts two models or two members side by side.
-- **Workflows** edits the workflows as a graph and publishes them. Drag a step from the bar to the line where it goes, and choose a step to see its settings. The cards before the start say what starts it by itself: a schedule, the commits of a branch, a pull request, a labelled GitHub issue, a mail or another program. **+ Decision** splits a workflow into paths, each with its rules and steps. **View YAML** shows the result.
+- **Workflows** edits the workflows as a graph and publishes them. Drag a step from the bar to the line where it goes, and choose a step to see its settings. Add triggers with **+ Trigger** in the graph of the workflow. A workflow can have several triggers, including a schedule, commits on a branch, a pull request, a labelled GitHub issue, an email, or a request from another program. The **Triggers** overview shows status and history, lets you pause or resume a trigger, and opens its workflow for editing. **+ Decision** splits a workflow into paths, each with its rules and steps. **View YAML** shows the result.
 - **Tools** gives your team something new to use: a tool with code in Go or Python, or a connection such as mail, GitHub or an MCP server.
 
 **Search or do**, or Cmd+K (Ctrl+K on Linux), finds a task, a workflow or a page by any of its words, and starts the usual actions. **?** shows every key.

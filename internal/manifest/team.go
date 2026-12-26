@@ -43,7 +43,7 @@ func (c configDTO) validateTeam(errs *Errors, publishing bool) {
 			errs.add(CodeInvalidValue, joinPath(path, "max_parallel"), "max_parallel must be from 1 to 8")
 		}
 	}
-	if publishing && len(c.Team) > 0 && (!hasSubmitter || !slices.ContainsFunc(c.Tools, func(tool Tool) bool {
+	if publishing && len(c.Workflows) > 0 && len(c.Team) > 0 && (!hasSubmitter || !slices.ContainsFunc(c.Tools, func(tool Tool) bool {
 		return tool.Kind == "hub" && tool.Name == workflows.TaskSubmitTool && len(tool.Workflows) > 0
 	})) {
 		errs.add(CodeRequired, "team", "team needs a member whose profile grants task.submit with workflows")
@@ -99,6 +99,9 @@ func checkTeamText(errs *Errors, path, value string, maxChars int) {
 // members that run role steps. A task waiting for a member keeps its dispatch
 // slot and project reservation, so such limits can leave members idle.
 func memberSizingWarnings(c workflows.Catalog) []string {
+	if len(c.Projects) == 0 {
+		return nil
+	}
 	places := func(projects ...string) int {
 		roles := make(map[string]bool)
 		for _, w := range c.Workflows {

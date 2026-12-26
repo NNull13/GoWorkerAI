@@ -256,7 +256,7 @@ func TestLoadRejectsYAML(t *testing.T) {
 		{"yes is not a boolean", "workflows:\n  w:\n    inputs:\n      a: {type: boolean, required: yes}\n", CodeInvalidType},
 		{"syntax", "projects: [\n", CodeSyntax},
 		{"empty", "", CodeSyntax},
-		{"semantic", "apiVersion: goworker/v1\n", CodeRequired},
+		{"semantic", "apiVersion: goworker/v1\nworkflows:\n  w: {}\n", CodeRequired},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

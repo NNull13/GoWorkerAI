@@ -53,8 +53,11 @@ func (e *RailError) Error() string { return e.Detail }
 
 // Submit validates a request against the active catalog or returns its prior admission.
 func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
-	if req.Workflow == "" || req.Project == "" || len(req.Key) > 128 {
-		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("workflow and project are required and key must be at most 128 bytes")}
+	if req.Workflow == "" || len(req.Key) > 128 {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("workflow is required and key must be at most 128 bytes")}
+	}
+	if req.Project == "" {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("specify a project, or connect one before submitting a task")}
 	}
 	if strings.HasPrefix(req.Key, "trig/") && req.Trigger == nil {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("trig/ is reserved for trigger request keys")}

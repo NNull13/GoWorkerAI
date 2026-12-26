@@ -103,10 +103,9 @@
             </div>
             <p id="onboarding-kicker" class="onboarding-kicker"></p>
           </div>
-          <div id="onboarding-map" class="onboarding-map"></div>
-
           <form id="onboarding-form" class="onboarding-form" novalidate>
             <div id="onboarding-step-1" class="onboarding-step">
+              <div id="onboarding-map" class="onboarding-map"></div>
               <div class="form-field">
                 <label for="onboarding-folder"><span data-i18n="projects.folder">Project folders</span></label>
                 <div class="onboarding-folder">
@@ -119,29 +118,52 @@
               <ul id="onboarding-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
               <div class="onboarding-actions">
                 <button type="button" id="onboarding-next" class="action-button action-primary" data-i18n="onboarding.continue">Continue</button>
+                <button type="button" id="onboarding-skip-project" class="text-button" data-i18n="onboarding.skip_project">Continue without a project</button>
                 <label class="text-button file-button"><span data-i18n="setup.start">Start from the file of a teammate</span><input id="onboarding-setup" type="file" accept=".json" class="sr-only"></label>
               </div>
             </div>
 
             <div id="onboarding-step-2" class="onboarding-step" hidden>
-              <section aria-labelledby="onboarding-providers-heading" class="onboarding-block">
-                <div class="onboarding-tools-head">
-                  <h3 id="onboarding-providers-heading" data-i18n="onboarding.providers_heading">Agent tools on this computer</h3>
-                  <button type="button" id="onboarding-refresh" class="text-button" data-i18n="onboarding.refresh">Check again</button>
+              <fieldset class="drawer-fieldset">
+                <legend data-i18n="onboarding.start_legend">How do you want to start?</legend>
+                <div class="provider-grid">
+                  <label class="provider-card">
+                    <input id="onboarding-sample" type="radio" name="onboarding-start" value="sample" aria-labelledby="onboarding-sample-title" aria-describedby="onboarding-sample-desc" checked>
+                    <span id="onboarding-sample-title" class="provider-card-title" data-i18n="onboarding.sample">Sample team</span>
+                    <small id="onboarding-sample-desc" class="provider-card-desc" data-i18n="onboarding.sample_desc"></small>
+                  </label>
+                  <label class="provider-card">
+                    <input id="onboarding-empty" type="radio" name="onboarding-start" value="empty" aria-labelledby="onboarding-empty-title" aria-describedby="onboarding-empty-desc">
+                    <span id="onboarding-empty-title" class="provider-card-title" data-i18n="onboarding.empty">Empty</span>
+                    <small id="onboarding-empty-desc" class="provider-card-desc" data-i18n="onboarding.empty_desc"></small>
+                  </label>
                 </div>
-                <ul id="onboarding-providers" class="onboarding-providers" aria-live="polite"></ul>
-              </section>
-              <fieldset id="onboarding-team" class="drawer-fieldset">
-                <legend data-i18n="onboarding.team_legend">Your team</legend>
-                <ul id="onboarding-members" class="onboarding-members"></ul>
-                <div class="onboarding-add">
-                  <span id="onboarding-add" class="onboarding-add-roles"></span>
-                  <button type="button" id="onboarding-recommended" class="text-button" data-i18n="onboarding.recommended" hidden>Back to the recommended team</button>
-                </div>
-                <small id="onboarding-parallel"></small>
               </fieldset>
-              <p id="onboarding-trial" class="drawer-banner tone-amber" role="status" hidden></p>
-              <p id="onboarding-error" class="drawer-banner tone-red" role="alert" hidden></p>
+              <div id="onboarding-sample-details">
+                <fieldset class="drawer-fieldset">
+                  <legend data-i18n="onboarding.workflows">Workflows that come ready</legend>
+                  <ul id="onboarding-workflows" class="onboarding-workflows"></ul>
+                </fieldset>
+                <div id="onboarding-sample-map" class="onboarding-map"></div>
+                <section aria-labelledby="onboarding-providers-heading" class="onboarding-block">
+                  <div class="onboarding-tools-head">
+                    <h3 id="onboarding-providers-heading" data-i18n="onboarding.providers_heading">Agent tools on this computer</h3>
+                    <button type="button" id="onboarding-refresh" class="text-button" data-i18n="onboarding.refresh">Check again</button>
+                  </div>
+                  <ul id="onboarding-providers" class="onboarding-providers" aria-live="polite"></ul>
+                </section>
+                <fieldset id="onboarding-team" class="drawer-fieldset">
+                  <legend data-i18n="onboarding.team_legend">Your team</legend>
+                  <ul id="onboarding-members" class="onboarding-members"></ul>
+                  <div class="onboarding-add">
+                    <span id="onboarding-add" class="onboarding-add-roles"></span>
+                    <button type="button" id="onboarding-recommended" class="text-button" data-i18n="onboarding.recommended" hidden>Back to the recommended team</button>
+                  </div>
+                  <small id="onboarding-parallel"></small>
+                </fieldset>
+                <p id="onboarding-trial" class="drawer-banner tone-amber" role="status" hidden></p>
+              </div>
+              <p id="onboarding-error" class="drawer-banner tone-red" role="alert" tabindex="-1" hidden></p>
               <div class="onboarding-actions">
                 <button type="button" id="onboarding-back" class="action-button" data-i18n="onboarding.back">Back</button>
                 <button type="submit" id="onboarding-publish" class="action-button action-primary" data-i18n="onboarding.publish">Start</button>
@@ -160,6 +182,10 @@
         <div id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit">
         <section id="cockpit" class="cockpit" aria-labelledby="cockpit-heading" hidden>
           <h2 id="cockpit-heading" class="sr-only" data-i18n="cockpit.heading">Cockpit</h2>
+          <div class="drawer-banner project-notice" data-project-notice hidden>
+            <span data-i18n="projects.connect_needed">Connect a project to start working</span>
+            <button type="button" class="action-button" data-connect-project data-i18n="projects.connect">Connect a project</button>
+          </div>
           <section id="cockpit-hub" class="panel cockpit-hub" aria-labelledby="cockpit-hub-heading">
             <div class="cockpit-hub-text">
               <h3 id="cockpit-hub-heading" class="cockpit-label" data-i18n="hub.heading">Paused</h3>
@@ -348,7 +374,11 @@
           <p id="team-error" class="task-reason team-alert" role="alert" hidden></p>
           <div id="team-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
           <p id="team-no-config" class="empty queue-empty" data-i18n="team.no_config" hidden>Publish a configuration to set up and edit your team.</p>
-          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>No team members yet. Add your first member below.</p>
+          <div class="drawer-banner project-notice" data-project-notice hidden>
+            <span data-i18n="projects.connect_needed">Connect a project to start working</span>
+            <button type="button" class="action-button" data-connect-project data-i18n="projects.connect">Connect a project</button>
+          </div>
+          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>Add your first team member below. In Workflows, choose New workflow to start from a template.</p>
           <div id="team-grid" class="team-grid" hidden>
             <button type="button" id="team-add-card" class="member-card member-add-card">
               <span class="add-card-icon" aria-hidden="true">+</span>
@@ -610,7 +640,11 @@
             <p class="empty" data-i18n="workflows.no_config">Set up your first project to create and edit workflows.</p>
             <button type="button" id="workflows-go-home" class="action-button action-primary" data-i18n="workflows.go_home">Go to setup</button>
           </div>
-          <p id="workflows-empty" class="empty queue-empty" data-i18n="workflows.empty" hidden>No workflows yet. Create your first workflow below.</p>
+          <p id="workflows-empty" class="empty queue-empty" data-i18n="workflows.empty" hidden>No workflows yet. Choose New workflow to start from a template.</p>
+          <div class="drawer-banner project-notice" data-project-notice hidden>
+            <span data-i18n="projects.connect_needed">Connect a project to start working</span>
+            <button type="button" class="action-button" data-connect-project data-i18n="projects.connect">Connect a project</button>
+          </div>
           <div id="workflows-grid" class="workflows-grid" hidden>
             <button type="button" id="workflow-add-card" class="workflow-card member-add-card">
               <span class="add-card-icon" aria-hidden="true">+</span>
@@ -623,11 +657,10 @@
             <div class="queue-heading">
               <div>
                 <h2 id="triggers-heading" data-i18n="triggers.all.heading">Triggers</h2>
-                <p class="team-subtitle" data-i18n="triggers.all.subtitle">What starts your workflows without you. One workflow can have several.</p>
+                <p class="team-subtitle" data-i18n="triggers.all.subtitle">See what starts automatically. Add triggers inside each workflow.</p>
               </div>
-              <button type="button" id="triggers-add" class="action-button" data-i18n="triggers.add">+ Trigger</button>
             </div>
-            <p id="triggers-empty" class="chip-empty" data-i18n="triggers.all.empty">None yet. Every workflow starts by hand, with New task.</p>
+            <p id="triggers-empty" class="chip-empty" data-i18n="triggers.all.empty">No triggers yet. Open a workflow and add one in its graph.</p>
             <ul id="triggers-list" class="triggers-list"></ul>
           </section>
 
@@ -819,7 +852,6 @@
         <dialog id="trigger-dialog" class="form-dialog" aria-labelledby="trigger-title">
           <div class="dialog-heading"><h2 id="trigger-title"></h2><button type="button" id="trigger-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
           <form id="trigger-form" novalidate>
-            <label id="trigger-workflow-field" class="form-field" hidden><span data-i18n="submit.workflow">Workflow</span><select id="trigger-workflow"></select></label>
             <div id="trigger-sources" class="choice-grid" role="group" data-i18n-aria-label="triggers.source">
               <button type="button" data-source="schedule" data-i18n="triggers.source.schedule">On a schedule</button>
               <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>
@@ -983,6 +1015,10 @@
         <dialog id="new-task-dialog" class="form-dialog">
           <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
           <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
+          <div id="submit-project-notice" class="drawer-banner project-notice" data-project-notice hidden>
+            <span data-i18n="projects.connect_needed">Connect a project to start working</span>
+            <button type="button" class="action-button" id="submit-connect-project" data-connect-project data-i18n="projects.connect">Connect a project</button>
+          </div>
           <div id="submit-modes" class="segmented submit-modes" role="group" data-i18n-aria-label="new.mode_group" hidden>
             <button type="button" id="mode-ask" aria-pressed="true" data-i18n="new.mode_ask">Ask the team</button>
             <button type="button" id="mode-advanced" aria-pressed="false" data-i18n="new.mode_advanced">Pick a workflow</button>

@@ -32,8 +32,13 @@ function inputField(name, schema) {
   return { control, field: element("label", schema.type === "string" && !choices.length ? "form-field is-wide" : "form-field") };
 }
 
+function taskWorkflows(snapshot) {
+  return Object.fromEntries(Object.entries(snapshot?.workflows ?? {})
+    .filter(([, workflow]) => workflow.projects?.length));
+}
+
 function renderSubmitForm(snapshot) {
-  const workflows = snapshot.workflows ?? {};
+  const workflows = taskWorkflows(snapshot);
   const key = JSON.stringify(workflows);
   refreshAskTarget();
   if (catalogKey === key) return;
@@ -48,9 +53,13 @@ function renderSubmitForm(snapshot) {
   // The workflow of the newest task is the likely one, not the first by name.
   const likely = previous || GoWorkerLogic.newestTask((snapshot.tasks ?? []).filter((task) => ids.includes(task.workflow)))?.workflow;
   if (ids.includes(likely)) workflow.value = likely;
-  $("submit-empty").hidden = ids.length > 0;
   applySubmitMode();
-  if (!ids.length) return;
+  if (!ids.length) {
+    workflow.onchange = null;
+    form.onsubmit = null;
+    openReferences = null;
+    return;
+  }
   if (!idempotency.value) idempotency.value = randomKey();
 
   let fields = [];
@@ -215,7 +224,7 @@ async function postTask({ workflow, project, key, entries, acceptance, feedback,
 }
 
 function refreshAskTarget() {
-  askTarget = GoWorkerLogic.coordinatorFlow(currentSnapshot?.workflows, currentMembers);
+  askTarget = GoWorkerLogic.coordinatorFlow(taskWorkflows(currentSnapshot), currentMembers);
   if (!askTarget && submitMode === "ask") submitMode = "advanced";
   renderAskForm();
 }
@@ -266,7 +275,10 @@ async function submitAsk(event) {
 }
 
 function applySubmitMode() {
-  const hasWorkflows = Object.keys(currentSnapshot?.workflows ?? {}).length > 0;
+  const hasWorkflows = Object.keys(taskWorkflows(currentSnapshot)).length > 0;
+  const empty = $("submit-empty");
+  empty.hidden = hasWorkflows;
+  empty.textContent = t(currentSnapshot?.hub?.revision ? "submit.no_workflows" : "submit.empty");
   const ask = hasWorkflows && askTarget !== null && submitMode === "ask";
   $("ask-form").hidden = !ask;
   $("submit-form").hidden = !hasWorkflows || ask;
@@ -291,7 +303,13 @@ async function openNewTask(workflowId, opener = $("new-task-button")) {
   refreshAskTarget();
   openReferences?.();
   const workflow = $("submit-workflow");
-  if (workflowId && workflow.value !== workflowId) {
+  if (!$("new-task-dialog").open) return;
+  if ($("submit-form").hidden && $("ask-form").hidden) {
+    const connect = $("submit-connect-project");
+    ($("submit-project-notice").hidden ? $("dialog-close") : connect).focus();
+    return;
+  }
+  if (Object.hasOwn(taskWorkflows(currentSnapshot), workflowId) && workflow.value !== workflowId) {
     workflow.value = workflowId;
     workflow.onchange?.();
   }
