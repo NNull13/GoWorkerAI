@@ -109,10 +109,10 @@ func TestCatalogMemoEvictsOldestAndRetriesErrors(t *testing.T) {
 	}
 }
 
-// A revision published before a publication-only rule (a team without a
-// coordinator) must stay usable: publishing over it and running its pinned
+// A revision published before a publication-only rule (a tool told where an
+// operator token is) must stay usable: publishing over it and running its pinned
 // tasks must not re-validate it with the current publication rules.
-func TestPublishOverRevisionPredatingCoordinatorRule(t *testing.T) {
+func TestPublishOverRevisionPredatingPublicationRule(t *testing.T) {
 	ctx := t.Context()
 	db, err := sqlite.Open(":memory:")
 	if err != nil {
@@ -122,8 +122,8 @@ func TestPublishOverRevisionPredatingCoordinatorRule(t *testing.T) {
 	old := []byte(`{
 		"apiVersion":"goworker/v1",
 		"projects":{"repo":{"root":"/repo"}},
+		"tools":[{"name":"run","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false,"env":{"PLACE":"env:GOWORKER_STATE_DIR"}}],
 		"profiles":{"agent":{"adapter":"fake"}},
-		"team":{"ada":{"profile":"agent","role":"Engineer","description":"Builds."}},
 		"workflows":{"demo":{"projects":["repo"],"steps":[
 			{"id":"first","type":"agent","profile":"agent"},
 			{"id":"gate","type":"approval","of":["first"]}
@@ -156,6 +156,6 @@ func TestPublishOverRevisionPredatingCoordinatorRule(t *testing.T) {
 	}
 	var publishErr *fault.Error
 	if _, err := s.Publish(ctx, old, "none", true); !errors.As(err, &publishErr) || publishErr.Kind != fault.ConfigInvalid {
-		t.Fatalf("publishing a team without a coordinator = %v, want ConfigInvalid", err)
+		t.Fatalf("publishing a tool with a reserved variable = %v, want ConfigInvalid", err)
 	}
 }

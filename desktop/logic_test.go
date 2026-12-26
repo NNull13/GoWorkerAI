@@ -148,3 +148,47 @@ assert.deepEqual(logic.withProjects(empty, [project]).projects.shop.root, projec
 assert.equal(logic.withProjects(empty, [project]).workflows, undefined);
 `, "logic.js")
 }
+
+func TestWorkflowLauncher(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const role = (name, profile) => ({ profile, role: name, description: name });
+const base = {
+  apiVersion: "goworker/v1", projects: { shop: {}, web: {} },
+  profiles: { lead: { adapter: "claude", tools: ["mail"] }, dev: { adapter: "claude" } },
+  team: { lead: role("Coordinator", "lead"), dev: role("Implementer", "dev") },
+};
+const agent = (who = { profile: "dev" }) => ({ id: "work", type: "agent", ...who });
+const approval = { id: "review", type: "approval" };
+const decision = (...paths) => ({ id: "route", type: "decision", paths });
+const path = (steps, finish = false) => ({ steps, finish });
+for (const [name, change, steps, want] of [
+  ["a reviewed change", {}, [agent(), approval], "lead"],
+  ["nobody coordinates", { team: { dev: base.team.dev } }, [agent(), approval], ""],
+  ["no team", { team: undefined }, [agent(), approval], ""],
+  ["the team launches tasks already", { tools: [{ name: "task.submit", kind: "hub", workflows: ["other"] }] }, [agent(), approval], ""],
+  ["another tool does not count", { tools: [{ name: "mail", kind: "mail" }] }, [agent(), approval], "lead"],
+  ["the coordinator does a step", {}, [agent({ profile: "lead" }), approval], ""],
+  ["the coordinator does a step by role", {}, [agent({ role: "Coordinator" }), approval], ""],
+  ["the coordinator does a step of a path", {}, [decision(path([agent({ profile: "lead" })]), path([])), approval], ""],
+  ["another coordinator is free", { team: { ...base.team, pilot: role("Coordinator", "dev") } }, [agent({ profile: "lead" }), approval], "pilot"],
+  ["nobody reviews", {}, [agent()], ""],
+  ["work after the review", {}, [agent(), approval, agent()], ""],
+  ["a tool after the review", {}, [agent(), approval, { id: "send", type: "tool" }], "lead"],
+  ["a path ends without a review", {}, [agent(), decision(path([], true), path([])), approval], ""],
+  ["a path ends after its review", {}, [agent(), decision(path([approval], true), path([])), approval], "lead"],
+  ["no steps", {}, [], ""],
+]) assert.equal(logic.workflowLauncher({ ...base, ...change }, steps), want, name);
+
+const published = { ...base, workflows: { fix: { projects: ["shop"], steps: [] }, all: { projects: ["shop", "web"], steps: [] }, loose: { steps: [] } } };
+for (const [workflow, projects] of [["fix", undefined], ["all", ["shop", "web"]], ["loose", undefined]]) {
+  const next = logic.withLauncher(published, "lead", workflow);
+  assert.deepEqual(next.tools, [{ name: "task.submit", kind: "hub", workflows: [workflow], ...(projects && { projects }), max_children: 3 }]);
+  assert.deepEqual([next.profiles.lead.tools, next.profiles.dev.tools], [["mail", "task.submit"], undefined]);
+}
+assert.equal(published.tools, undefined);
+assert.deepEqual(published.profiles.lead.tools, ["mail"]);
+`, "logic.js")
+}

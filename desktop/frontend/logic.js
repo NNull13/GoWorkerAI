@@ -1312,6 +1312,12 @@
     return missing;
   }
 
+  // endsReviewed reports whether every way through the workflow ends with an approval, which a
+  // workflow that a coordinator launches needs.
+  function endsReviewed(steps) {
+    return missingReviews([{ type: "start" }, ...steps], ({ type }) => type !== "tool").length === 0;
+  }
+
   // Comparisons that fit what a field holds, the usual one first.
   const textTests = ["contains", "not_contains", "equals", "not_equals", "starts_with", "not_starts_with", "ends_with", "not_ends_with"];
   const ruleTests = {
@@ -1451,6 +1457,10 @@
     const editorProfile = (candidates.find((c) => c.access === "edit_and_run") ?? candidates.find((c) => c.access === "edit")
       ?? candidates[0])?.profile ?? "";
     const readOnlyProfile = catalogReader(catalog);
+    // A check needs a test command. A catalog that only names its projects does not say whether they have one.
+    const { projects: known = {} } = catalog ?? {};
+    const check = Array.isArray(known) || Object.values(known).some((project) => project.check?.argv?.length) ? [{ id: "test", type: "check" }] : [];
+    const checked = check.map(({ id }) => id);
 
     switch (rawKind) {
       case "fix":
@@ -1468,8 +1478,8 @@
               profile: editorProfile,
               prompt: "Fix the reported issue with the smallest correct change.",
             },
-            { id: "test", type: "check" },
-            { id: "review", type: "approval", of: ["implement", "test"] },
+            ...check,
+            { id: "review", type: "approval", of: ["implement", ...checked] },
           ],
         };
       case "tests":
@@ -1487,8 +1497,8 @@
               profile: editorProfile,
               prompt: "Add tests for the named target. Do not change production code.",
             },
-            { id: "test", type: "check" },
-            { id: "review", type: "approval", of: ["write", "test"] },
+            ...check,
+            { id: "review", type: "approval", of: ["write", ...checked] },
           ],
         };
       case "review-pr":
@@ -2067,7 +2077,7 @@
   }
 
   // The roles of the first-run team, with how many members each one can have. The
-  // daemon wants a coordinator in every team, and a change needs an implementer.
+  // sample keeps a coordinator to take goals, and a change needs an implementer.
   const STARTER_ROLES = {
     coordinator: { name: "Coordinator", min: 1, max: 1, description: "Splits big goals into tasks and follows them." },
     implementer: { name: "Implementer", min: 1, max: 3, description: "Makes the change for each task." },
@@ -2261,6 +2271,24 @@
     return next;
   }
 
+  // workflowLauncher names the coordinator that could launch a workflow of the editor in a team where
+  // nobody launches tasks yet, or "". Who launches a workflow cannot do one of its steps.
+  function workflowLauncher(config, steps) {
+    if (config.tools?.some(({ name }) => name === "task.submit") || !endsReviewed(steps)) return "";
+    const busy = new Set(placedSteps(steps).flatMap(({ step }) => stepProfiles(config, step)));
+    const team = Object.entries(config.team ?? {}).sort(([a], [b]) => a.localeCompare(b));
+    return team.find(([, { role, profile }]) => standardRole(role) === "coordinator" && !busy.has(profile))?.[0] ?? "";
+  }
+
+  // withLauncher lets a member launch a workflow, the first one that the team can launch.
+  function withLauncher(config, member, workflow) {
+    const next = deepClone(config);
+    const profile = next.profiles[next.team[member].profile];
+    next.tools = [...(next.tools ?? []), submitTool([workflow], next.workflows[workflow].projects ?? [])];
+    profile.tools = [...(profile.tools ?? []), "task.submit"];
+    return next;
+  }
+
   // recommendedTeam is what the first run starts from. A member is a role and,
   // once the person chose one, a provider.
   function recommendedTeam() {
@@ -2348,10 +2376,15 @@
     return !config.workflows[workflow].projects.some((other) => other !== id && config.projects[other]?.check?.argv?.length);
   }
 
+  // stepProfiles lists the profiles that can take a step.
+  function stepProfiles(config, step) {
+    if (step.type !== "agent") return [];
+    return step.profile ? [step.profile] : Object.values(config.team ?? {}).filter(({ role }) => role === step.role).map(({ profile }) => profile);
+  }
+
   // canEdit reports whether everyone who can take a step may change files.
   function canEdit(config, step) {
-    if (step.type !== "agent") return false;
-    const profiles = step.profile ? [step.profile] : Object.values(config.team ?? {}).filter(({ role }) => role === step.role).map(({ profile }) => profile);
+    const profiles = stepProfiles(config, step);
     return profiles.length > 0 && profiles.every((profile) => ["edit", "edit_and_run"].includes(config.profiles?.[profile]?.access));
   }
 
@@ -2591,7 +2624,8 @@
     "big-goal": ({ names, of, workflows }) => of("coordinator")[0].provider !== SIMULATED_PROVIDER
       ? bigGoalWorkflow(names, Object.hasOwn(workflows, "design")) : null,
     "write-tests": ({ config, checked }) => {
-      const { projects, inputs, steps: [writer, , approval] } = workflowTemplate("write-tests", config);
+      const { projects, inputs, steps } = workflowTemplate("write-tests", config);
+      const [writer, approval] = [steps[0], steps.at(-1)];
       // Use the project check so the flow follows later changes to test commands in Settings.
       if (checked) Object.assign(writer, { check: true, max_fix_attempts: 2 });
       if (config.profiles[writer.profile].adapter === SIMULATED_PROVIDER) writer.allow_empty = true;
@@ -3844,8 +3878,10 @@
 
   // coordinatorFlow finds the workflow that takes a brief for the team: its first agent step
   // runs a member or profile with the coordinator role, or its name matches a coordinator's.
+  // A coordinator that cannot launch tasks has nobody to pass the brief on to.
   function coordinatorFlow(workflows, members) {
-    const coordinators = (members ?? []).filter((member) => String(member.role ?? "").toLowerCase() === "coordinator");
+    const coordinators = (members ?? []).filter((member) => String(member.role ?? "").toLowerCase() === "coordinator"
+      && member.tools?.includes("task.submit"));
     if (!coordinators.length) return null;
     const names = new Set(coordinators.flatMap((member) => [member.name, member.profile]).filter(Boolean));
     const ids = Object.keys(workflows ?? {}).sort();
@@ -4414,6 +4450,8 @@
     roleName,
     roleWorkflow,
     addRoleWorkflow,
+    workflowLauncher,
+    withLauncher,
     workflowFieldForPath,
     isValidManifestId,
     providerChoices,

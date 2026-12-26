@@ -101,6 +101,48 @@ const submit = (win) => win.$("submit-form").onsubmit({preventDefault() {}});
 `, "logic.js", "app/ui.js", "app/views/submit.js")
 }
 
+func TestNewTaskWhenNobodyLaunchesTasks(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+const text = { type: "string", required: true, max_bytes: 8000 };
+const workflows = {
+  goal: { projects: ["shop"], inputs: { goal: text }, steps: [{ id: "plan", type: "agent", role: "Coordinator" }] },
+  implement: { projects: ["shop"], inputs: { task: text }, steps: [{ id: "implement", type: "agent", role: "Implementer" }] },
+};
+const open = async (members) => {
+  const win = makeWindow();
+  Object.assign(win.context, {
+    GoWorkerLogic: logic, crypto, currentSnapshot: { hub: { revision: "one" }, workflows, tasks: [] }, members,
+    icon: () => new win.context.FakeNode("icon"), option: (value) => ({ value }), flowMap: () => new win.context.FakeNode("map"), pathName: String, addHint() {},
+  });
+  win.$("new-task-dialog").open = true;
+  win.$("submit-inputs").querySelector = () => null;
+  win.$("submit-workflow").value = "implement";
+  load(win.context, ...process.argv.slice(2));
+  vm.runInContext("let currentMembers = members, catalogKey = '', newTaskOpener; renderSubmitForm(currentSnapshot);", win.context);
+  await vm.runInContext("openNewTask()", win.context);
+  return win;
+};
+const lead = { name: "lead", profile: "lead", role: "Coordinator" };
+const dev = { name: "dev", profile: "dev", role: "Implementer", tools: [] };
+(async () => {
+  for (const [name, members, asks] of [
+    ["a coordinator that launches tasks", [{ ...lead, tools: ["task.submit"] }, dev], true],
+    ["a coordinator that cannot", [{ ...lead, tools: [] }, dev], false],
+    ["no coordinator", [dev], false],
+    ["no team", [], false],
+  ]) {
+    const { $, focused } = await open(members);
+    assert.equal($("submit-modes").hidden, !asks, name);
+    assert.equal($("ask-form").hidden, !asks, name);
+    assert.equal($("submit-form").hidden, asks, name);
+    assert.equal(focused.at(-1), $(asks ? "ask-brief" : "submit-workflow"), name);
+  }
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "logic.js", "app/ui.js", "app/views/submit.js")
+}
+
 func TestNewTaskWithNoWorkflows(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`

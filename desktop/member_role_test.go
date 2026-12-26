@@ -2,7 +2,7 @@ package main
 
 import "testing"
 
-func TestAddingMemberToEmptyTeamDoesNotAddWorkflowOrGrant(t *testing.T) {
+func TestFirstMembersBringTheirWorkflowButNoGrant(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`
 const { context, $ } = makeWindow();
@@ -12,20 +12,26 @@ context.setRadioValue = () => {};
 context.refreshDrawerChips = () => {};
 load(context, process.argv[2]);
 const run = (source) => vm.runInContext(source, context);
-for (const projects of [[], [{ name: "shop", root: "/work/shop" }]]) {
+const shop = { name: "shop", root: "/work/shop" };
+for (const [projects, role, workflow] of [
+  [[], "coordinator", ""], [[], "implementer", ""], [[], "designer", ""], [[], "reviewer", ""],
+  [[shop], "coordinator", ""], [[shop], "implementer", "implement"], [[shop], "designer", "design"], [[shop], "reviewer", "review-pr"],
+]) {
+  const name = role + " on " + projects.length;
   const empty = logic.starterManifest({ projects, start: "empty" });
-  for (const role of logic.STANDARD_ROLES) {
-    context.currentConfig = empty;
-    context.teamDrawerState = { isNew: true, filled: {} };
-    context.role = role;
-    run('chooseMemberRole(role)');
-    assert.equal($("member-tools").value, "", role);
-    assert.equal($("member-workflow-row").hidden, true, role);
-    context.added = logic.applyMemberEdit(empty, { isNew: true, name: role, role: logic.roleName(role), adapter: "fake" });
-    assert.equal(run("withMemberWorkflow(added, role)"), context.added);
-    assert.equal(context.added.workflows, undefined);
-    assert.equal(context.added.tools, undefined);
-  }
+  context.currentConfig = empty;
+  context.teamDrawerState = { isNew: true, filled: {} };
+  context.role = role;
+  $("member-workflow").checked = true;
+  run('chooseMemberRole(role)');
+  assert.equal($("member-tools").value, "", name);
+  assert.equal($("member-workflow-row").hidden, !workflow, name);
+  context.added = logic.applyMemberEdit(empty, { isNew: true, name: role, role: logic.roleName(role), adapter: "fake" });
+  const config = run("withMemberWorkflow(added, role)");
+  assert.deepEqual(Object.keys(config.workflows ?? {}), workflow ? [workflow] : [], name);
+  assert.equal(config.tools, undefined, name);
+  $("member-workflow").checked = false;
+  assert.equal(run("withMemberWorkflow(added, role)"), context.added, name + ", left out");
 }
 `, "logic.js", "app/views/member_role.js")
 }

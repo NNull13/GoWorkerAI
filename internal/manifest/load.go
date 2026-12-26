@@ -198,8 +198,8 @@ func readBounded(f *os.File, limit int64, path string) ([]byte, *Error) {
 }
 
 // Warnings reports direct servers granted to profiles, projects without the
-// check that a workflow has, and dispatch limits that leave team members idle
-// in a validated catalog.
+// check that a workflow has, a team where nobody can launch tasks, and dispatch
+// limits that leave team members idle in a validated catalog.
 func Warnings(c workflows.Catalog) []string {
 	var warnings []string
 	for _, id := range sortedKeys(c.Profiles) {
@@ -209,7 +209,7 @@ func Warnings(c workflows.Catalog) []string {
 			}
 		}
 	}
-	return append(append(warnings, uncheckedWarnings(c)...), memberSizingWarnings(c)...)
+	return slices.Concat(warnings, uncheckedWarnings(c), launchWarnings(c), memberSizingWarnings(c))
 }
 
 // uncheckedWarnings names the projects whose tasks leave out the check step

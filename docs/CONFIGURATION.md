@@ -65,7 +65,7 @@ Texts, addresses and arguments go as they are, so look at them before you give t
 | `keep_awake` | no | Boolean, defaults to `true`. On macOS the daemon holds a power assertion (`caffeinate -i`) while a task holds a slot or work is queued with dispatch enabled, so the Mac does not sleep from idleness, and releases it when idle. Work waiting only for approval, quota renewal, or operator intervention allows sleep. The display can still sleep, and closing a laptop lid can still suspend the machine. Set `false` to opt out. Other systems ignore it. Changing it needs no authority confirmation. |
 | `projects` | no | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
-| `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. When the configuration has workflows, a non-empty team needs a member with a configured `task.submit` grant. |
+| `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. |
 | `workflows` | no | Map from workflow name to project, input, and step definitions. |
 | `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
 | `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. See [`approvals`](#approvals). |
@@ -623,7 +623,7 @@ The optional `team` section maps member names to profiles and roles. The revisio
 - `role` must be 1 to 64 characters on a single line.
 - `description` must be 1 to 200 characters on a single line.
 - `max_parallel` accepts integers from 1 through 8 and defaults to 1. It is how many role steps the member runs at once. See [Role steps and member queues](#role-steps-and-member-queues).
-- When a configuration has workflows, a non-empty team needs at least one member whose profile grants the `task.submit` hub tool with a non-empty `workflows` list. See [Launching tasks from an agent](#launching-tasks-from-an-agent).
+- A team can work without a member that launches tasks. Goals then go straight to a workflow, and `goworker config validate` and `goworker config apply` warn about it. To change it, grant the `task.submit` hub tool, with a `workflows` list, to the profile of a member. See [Launching tasks from an agent](#launching-tasks-from-an-agent).
 
 ```yaml
 team:
