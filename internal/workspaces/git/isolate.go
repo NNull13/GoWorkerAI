@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
@@ -36,6 +38,50 @@ func openRepository(ctx context.Context, project string, revs ...string) (reposi
 		return repository{}, nil, fmt.Errorf("unexpected repository paths of %s", project)
 	}
 	return repository{lines[0], lines[1], lines[2]}, lines[3:], nil
+}
+
+// lockKey is the context key of the file that holds the lock of a project.
+type lockKey struct{}
+
+// lock waits until nothing else changes the private refs or the workspaces of
+// the project. Every git that runs with the context it returns holds the lock
+// too: after a daemon is killed, the next one waits here for the git that is
+// still running. Where the file system has no locks, it does not wait.
+func (r repository) lock(ctx context.Context) (context.Context, func(), error) {
+	file, err := os.Open(r.common)
+	if err != nil {
+		return nil, nil, err
+	}
+	for {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, errors.Join(fmt.Errorf("wait for another git of goworker in %s: %w", r.common, ctx.Err()), file.Close())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return context.WithValue(ctx, lockKey{}, file), func() {
+		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		_ = file.Close()
+	}, nil
+}
+
+// setPrivateRef points a private ref at commit, or deletes it without one. The
+// caller holds the lock. Only the daemon writes these refs, and only with the
+// lock, so a lock file of Git there is of a git that was killed.
+func (r repository) setPrivateRef(ctx context.Context, project, ref, commit string) error {
+	if err := os.Remove(filepath.Join(r.common, ref+".lock")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	args := []string{"update-ref", "--no-deref", ref, commit}
+	if commit == "" {
+		args = []string{"update-ref", "--no-deref", "-d", ref}
+	}
+	_, err := run(ctx, project, nil, args...)
+	return err
 }
 
 // view runs git on the files of a workspace through the repository of its
@@ -152,6 +198,11 @@ func create(ctx context.Context, project, path, start, branch, head string) erro
 	if err != nil {
 		return err
 	}
+	ctx, unlock, err := repo.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	commit := revs[0]
 	parent, dir := filepath.Dir(path), partial(path)
 	if err := errors.Join(os.MkdirAll(parent, 0o700), os.RemoveAll(dir)); err != nil {
@@ -160,11 +211,11 @@ func create(ctx context.Context, project, path, start, branch, head string) erro
 	if _, err := run(ctx, parent, []string{"GIT_DEFAULT_REF_FORMAT=files"}, "init", "--quiet", "--template=", "--object-format="+repo.format, dir); err != nil {
 		return err
 	}
-	if _, err := run(ctx, project, nil, "update-ref", "--no-deref", pinRef(path), commit); err != nil {
+	if err := repo.setPrivateRef(ctx, project, pinRef(path), commit); err != nil {
 		return err
 	}
 	if head != "" {
-		if _, err := run(ctx, project, nil, "update-ref", "--no-deref", workRef(path), head); err != nil {
+		if err := repo.setPrivateRef(ctx, project, workRef(path), head); err != nil {
 			return err
 		}
 	}

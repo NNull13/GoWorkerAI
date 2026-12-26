@@ -56,10 +56,7 @@ func (*Workspace) Snapshot(ctx context.Context, project, path, artifacts, base, 
 	if commit, err = commitTree(ctx, project, tree, "goworker: snapshot", base); err != nil {
 		return "", err
 	}
-	if _, err := run(ctx, project, nil, "update-ref", "--no-deref", ref, commit); err != nil {
-		return "", err
-	}
-	return commit, nil
+	return commit, changePrivateRef(ctx, project, ref, commit)
 }
 
 // DropSnapshot deletes the ref of a snapshot, so that git may prune its commit.
@@ -70,8 +67,20 @@ func (*Workspace) DropSnapshot(ctx context.Context, project, ref string) error {
 	if err := checkPrivateRef(ctx, project, ref); err != nil {
 		return err
 	}
-	_, err := run(ctx, project, nil, "update-ref", "--no-deref", "-d", ref)
-	return err
+	return changePrivateRef(ctx, project, ref, "")
+}
+
+func changePrivateRef(ctx context.Context, project, ref, commit string) error {
+	repo, _, err := openRepository(ctx, project)
+	if err != nil {
+		return err
+	}
+	ctx, unlock, err := repo.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return repo.setPrivateRef(ctx, project, ref, commit)
 }
 
 func checkPrivateRef(ctx context.Context, project, ref string) error {

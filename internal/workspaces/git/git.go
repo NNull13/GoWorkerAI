@@ -121,9 +121,18 @@ func (*Workspace) Remove(ctx context.Context, project, path string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	repo, _, err := openRepository(ctx, project)
+	if err != nil {
+		return err
+	}
+	ctx, unlock, err := repo.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// The ref goes first: while it exists, so do files that lead back here.
 	for _, ref := range []string{pinRef(path), workRef(path)} {
-		if _, err := run(ctx, project, nil, "update-ref", "--no-deref", "-d", ref); err != nil {
+		if err := repo.setPrivateRef(ctx, project, ref, ""); err != nil {
 			return err
 		}
 	}
@@ -449,6 +458,9 @@ func runTo(ctx context.Context, stdout io.Writer, dir string, env []string, args
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = termGrace
+	if lock, ok := ctx.Value(lockKey{}).(*os.File); ok {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
 	if err := cmd.Start(); err != nil {
 		// Without the folder, the error of the system names git as missing.
 		if _, statErr := os.Stat(dir); statErr != nil {
