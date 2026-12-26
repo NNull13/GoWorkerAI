@@ -254,7 +254,7 @@ function renderSetupAccounts() {
   $("setup-accounts").replaceChildren();
   const tools = newTools();
   // A service that does not work here can stay out.
-  const mails = tools.filter(({ kind }) => ["mail", "mcp"].includes(kind)).flatMap(({ name, kind }) => {
+  const mails = tools.filter(({ kind }) => ["mail", "webhook", "mcp"].includes(kind)).flatMap(({ name, kind }) => {
     const row = setupCheck(`setup-bring-${name}`, t("setup.bring", { name }), true);
     row.children[0].dataset.bring = name;
     return [row, ...(kind === "mail" ? [

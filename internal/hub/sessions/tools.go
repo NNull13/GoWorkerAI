@@ -93,10 +93,14 @@ func (h *Sessions) AgentTools(session AgentSession, query string) ([]AgentTool, 
 
 // toolDescription says what a tool does when its name and schema do not.
 func toolDescription(def workflows.Tool) string {
-	if def.Kind != "mail" {
+	switch def.Kind {
+	case "mail":
+		return "Sends a plain text mail from " + def.Address + ". It may only go to: " + strings.Join(def.Recipients, ", ")
+	case "webhook":
+		return def.Description + "\nIt sends body to a webhook: a JSON object or list as it is, and any other text as {\"text\": body}."
+	default:
 		return def.Description
 	}
-	return "Sends a plain text mail from " + def.Address + ". It may only go to: " + strings.Join(def.Recipients, ", ")
 }
 
 // AgentDescribeTool returns metadata and input schema for a single granted tool.

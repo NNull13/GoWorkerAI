@@ -51,7 +51,7 @@ If you started without a project, use **Connect a project** in Team, Workflows, 
 - **Tasks** is a board with four columns: queued, working, needs you and finished. A card opens its task, which reads from top to bottom: your decision, what changed file by file, how it went round by round, and the words of the agent. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
 - **Team** shows what each member does now and how well it works, and edits its provider, access, model, tools, skills and instructions. **Compare** puts two models or two members side by side.
 - **Workflows** edits the workflows as a graph and publishes them. Drag a step from the bar to the line where it goes, and choose a step to see its settings. Add triggers with **+ Trigger** in the graph of the workflow. A workflow can have several triggers, including a schedule, commits on a branch, a pull request, a labelled GitHub issue, an email, or a request from another program. The **Triggers** overview shows status and history, lets you pause or resume a trigger, and opens its workflow for editing. **+ Decision** splits a workflow into paths, each with its rules and steps. **+ Send to a workflow** starts tasks of another workflow, and **+ At the same time** works on several parts at once. **View YAML** shows the result.
-- **Tools** gives your team something new to use: a tool with code in Go or Python, or a connection such as mail, GitHub or an MCP server.
+- **Tools** gives your team something new to use: a tool with code in Go or Python, or a connection such as mail, a webhook, GitHub or an MCP server.
 
 ### Renaming and deleting a workflow
 

@@ -23,7 +23,7 @@ func (s *StepRun) grantedTools(profile workflows.Profile) string {
 	}
 	var tools []string
 	for _, tool := range s.Cfg.Tools {
-		if tool.Kind == "code" && slices.Contains(profile.Tools, tool.Name) {
+		if (tool.Kind == "code" || tool.Kind == "webhook") && slices.Contains(profile.Tools, tool.Name) {
 			tools = append(tools, "\n- "+tool.Name+": "+strings.Join(strings.Fields(tool.Description), " "))
 		}
 	}

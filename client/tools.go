@@ -11,7 +11,8 @@ import (
 // download its program the first time.
 const tryToolTimeout = 100 * time.Second
 
-// TryToolRequest asks what an MCP server offers, or whether a mail tool can sign in.
+// TryToolRequest asks what an MCP server offers, whether a mail
+// tool can sign in, or whether a test message reaches a webhook.
 type TryToolRequest struct {
 	// Tool is a definition that need not be published, as the configuration
 	// writes it. The command of a server may be a name on the daemon's PATH.

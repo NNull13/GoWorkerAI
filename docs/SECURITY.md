@@ -86,7 +86,8 @@ What is not isolated:
 A [tool](CONFIGURATION.md#tools) can sign in with a key that the configuration names as `secret:NAME`.
 
 - The daemon keeps it in `STATE_DIR/secrets`, in a file with mode 0600 that is not encrypted. It is not in the configuration, the database, the logs, or any answer of the API, which only lists names. It is deleted when no tool names it.
-- For a brokered server and for mail, the daemon uses the key and the agent never gets it. A `direct` server gets its environment from the agent CLI. What can read files as you can read it; see [Residual risk](#residual-risk).
+- For a brokered server, for mail and for a webhook, whose address is the secret, the daemon uses the key and the agent never gets it. A `direct` server gets its environment from the agent CLI. What can read files as you can read it; see [Residual risk](#residual-risk).
+- A webhook takes whatever the agent writes to the one address that you gave. The agent cannot choose another.
 - A tool with `effect: false` acts without asking you. What an agent reads, such as an issue or a web page, can try to make it misuse a tool. Expose only the tools that the team needs, use keys with few permissions, and keep the recipients of a mail tool short.
 
 ## A setup from someone else

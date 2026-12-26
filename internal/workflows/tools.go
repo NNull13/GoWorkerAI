@@ -28,7 +28,8 @@ type Tool struct {
 	Expose          []string          `json:"expose,omitempty"`
 	// URL is the address of a remote MCP server, instead of Command.
 	URL string `json:"url,omitempty"`
-	// Credential references what signs in: "secret:NAME" or "env:VAR".
+	// Credential references what signs in, or the address of a webhook:
+	// "secret:NAME" or "env:VAR".
 	Credential string `json:"credential,omitempty"`
 	// Address sends the mails of a mail tool through Server, only to Recipients:
 	// addresses, or "@domain" for all of one.
@@ -45,7 +46,7 @@ type Tool struct {
 	// Zero means DefaultMaxChildren.
 	MaxChildren int `json:"max_children,omitempty"`
 	// Language, Source and Examples are the function of a tool made of code, and
-	// Description is what it is for.
+	// Description is what it is for, which a webhook also says.
 	Language    string              `json:"language,omitempty"`
 	Source      string              `json:"source,omitempty"`
 	Description string              `json:"-"`
@@ -58,7 +59,7 @@ type Tool struct {
 }
 
 // Acts reports whether the tool can send, publish, pay or delete something.
-func (t Tool) Acts() bool { return t.Effect || t.Outside || t.Kind == "mail" }
+func (t Tool) Acts() bool { return t.Effect || t.Outside || t.Kind == "mail" || t.Kind == "webhook" }
 
 // TaskSubmitTool names the hub tool that lets a granted agent queue tasks.
 const TaskSubmitTool = "task.submit"

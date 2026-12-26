@@ -6,6 +6,7 @@
 // connectionKinds are the usual ones, ready to use. A server has the address that its service publishes.
 const connectionKinds = {
   mail: { kind: "mail", icon: "mail" },
+  webhook: { kind: "webhook", icon: "webhook" },
   github: { url: "https://api.githubcopilot.com/mcp/", key: "needed", icon: "github" },
   linear: { url: "https://mcp.linear.app/mcp", key: "needed", icon: "check" },
   notion: { command: "npx -y @notionhq/notion-mcp-server", variable: "NOTION_TOKEN", key: "needed", icon: "report" },
@@ -35,16 +36,22 @@ let connectionForm = null;
 
 // connections lists the tools of the configuration that are connections.
 function connections() {
-  return (currentConfig?.tools ?? []).filter((tool) => tool.kind === "mail" || tool.kind === "mcp");
+  return (currentConfig?.tools ?? []).filter(({ kind }) => ["mail", "webhook", "mcp"].includes(kind));
+}
+
+// connectionActs says that a connection sends something out of here, which the tools of a server do not say.
+function connectionActs({ kind }) {
+  return kind === "mail" || kind === "webhook";
 }
 
 function connectionIcon(tool) {
   const known = Object.values(connectionKinds).find((kind) => kind.url && kind.url === tool.url);
-  return icon(tool.kind === "mail" ? "mail" : known?.icon ?? (tool.url ? "webhook" : "agent"));
+  return icon(connectionActs(tool) ? tool.kind : known?.icon ?? (tool.url ? "webhook" : "agent"));
 }
 
 function connectionText(tool) {
   if (tool.kind === "mail") return t("connections.mail_to", { address: tool.address, to: (tool.recipients ?? []).join(", ") });
+  if (tool.kind === "webhook") return tool.description;
   return tn("connections.tools", { count: tool.expose?.length ?? 0 });
 }
 
@@ -57,7 +64,7 @@ function connectionMembers(name) {
 
 // memberTools are the ones that a person gives with a press: the connections, and the functions that are on.
 function memberTools() {
-  return (currentConfig?.tools ?? []).filter((tool) => ["mail", "mcp", "code"].includes(tool.kind)).sort((a, b) => a.name.localeCompare(b.name));
+  return (currentConfig?.tools ?? []).filter((tool) => ["mail", "webhook", "mcp", "code"].includes(tool.kind)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function grantField(tool) {
@@ -71,7 +78,7 @@ function renderMemberTools() {
     const button = element("button", "connection-chip");
     button.type = "button";
     const given = parseCommaList(grantField(tool).value).some((grant) => GoWorkerLogic.isGrantOf(grant, tool.name));
-    const acts = tool.outside || tool.kind === "mail";
+    const acts = tool.outside || connectionActs(tool);
     if (given && acts) outside.push(tool.name);
     button.setAttribute("aria-pressed", String(given));
     button.append(tool.kind === "code" ? icon("code") : connectionIcon(tool), element("span", "", tool.name));
@@ -103,7 +110,7 @@ function openConnection(tool, opener, kind = "mail") {
 }
 
 function connectionKindOf(tool) {
-  if (tool.kind === "mail") return "mail";
+  if (connectionActs(tool)) return tool.kind;
   return Object.keys(connectionKinds).find((kind) => tool.url && connectionKinds[kind].url === tool.url) ?? (tool.url ? "url" : "command");
 }
 
@@ -123,15 +130,22 @@ function chooseConnection(kind) {
     ["url", tool?.url ?? preset.url ?? "", kind === "url"],
     ["command", tool?.command ? [tool.command, ...(tool.args ?? [])].map(quoteWord).join(" ") : preset.command ?? "", kind === "command"],
     ["variable", variable, kind === "command"],
-    ["key", "", kind === "mail" || Boolean(preset.key)],
+    ["key", "", connectionActs({ kind }) || Boolean(preset.key)],
+    ["description", tool?.description ?? "", kind === "webhook"],
   ]) {
     $(`connection-${name}`).value = value;
     $(`connection-${name}`).closest(".form-field").hidden = !shown;
   }
   $("connection-key").placeholder = tool && connectionReference(tool) ? t("connections.key_kept") : "";
-  $("connection-key-label").textContent = t(kind === "mail" ? "connections.field.password" : preset.key === "needed" ? "connections.field.key" : "connections.field.key_optional");
+  $("connection-key-label").textContent = t(kind === "mail" ? "connections.field.password" : kind === "webhook" ? "connections.field.webhook" : preset.key === "needed" ? "connections.field.key" : "connections.field.key_optional");
+  $("connection-try").textContent = connectionTryText();
   $("connection-error").textContent = "";
   renderFoundTools();
+}
+
+// connectionTryText names the trial. The one of a webhook sends a message for real.
+function connectionTryText() {
+  return t(connectionForm.kind === "webhook" ? "connections.try_webhook" : "connections.try");
 }
 
 // connectionReference is how a tool names its key, or "".
@@ -175,6 +189,11 @@ function readConnection() {
     if (!value("key") && !kept) return refuse("key", "connections.error.password");
     return { name, kind: "mail", address, server, recipients, credential: reference, effect: false };
   }
+  if (kind === "webhook") {
+    if (value("key") ? !/^https?:\/\/[^\s/]+\S*$/.test(value("key")) : !kept) return refuse("key", "connections.error.url");
+    if (!value("description")) return refuse("description", "connections.error.description");
+    return { name, kind: "webhook", description: value("description"), credential: reference, effect: false };
+  }
   const preset = connectionKinds[kind];
   if (preset.key === "needed" && !value("key") && !kept) return refuse("key", "connections.error.key");
   const signs = Boolean(value("key") || kept);
@@ -217,12 +236,13 @@ async function tryConnection() {
     return false;
   } finally {
     button.disabled = $("connection-save").disabled = false;
-    button.textContent = t("connections.try");
+    if (connectionForm) button.textContent = connectionTryText();
   }
 }
 
 function connectionErrorText(error) {
   const cause = error?.payload?.message ?? "";
+  if (connectionForm.kind === "webhook" && cause) return t("connections.error.webhook", { cause });
   if (/does not accept the (credential|address)/.test(cause)) return t(connectionForm.kind === "mail" ? "connections.error.sign_in" : "connections.error.refused");
   if (/is not installed/.test(cause)) return t("connections.error.program");
   if (/in time/.test(cause)) return t("connections.error.slow");
@@ -235,7 +255,7 @@ function renderFoundTools() {
   const list = $("connection-tools");
   $("connection-found").hidden = !found;
   if (!found) return;
-  $("connection-found-title").textContent = kind === "mail" ? t("connections.mail_works") : tn("connections.found", { count: found.length });
+  $("connection-found-title").textContent = connectionActs({ kind }) ? t(`connections.${kind}_works`) : tn("connections.found", { count: found.length });
   list.replaceChildren(...found.map((info) => {
     const row = element("label", "connection-tool");
     const box = element("input");
@@ -257,7 +277,8 @@ function renderFoundTools() {
 // saveConnection keeps the key first, so that the published tool can already sign in.
 async function saveConnection(event) {
   event.preventDefault();
-  if (!connectionForm.found && !await tryConnection()) return;
+  // Saving a webhook sends nothing, because its trial is a message that people read.
+  if (connectionForm.kind !== "webhook" && !connectionForm.found && !await tryConnection()) return;
   const definition = readConnection();
   if (!definition) return;
   if (definition.kind === "mcp" && !definition.expose.length) {

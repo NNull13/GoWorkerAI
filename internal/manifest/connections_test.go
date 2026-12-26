@@ -19,6 +19,13 @@ func TestParseTool(t *testing.T) {
 		{"address", `{"kind":"mcp","url":"https://mcp.example.com/mcp","credential":"secret:x"}`, ""},
 		{"address of this computer", `{"kind":"mcp","url":"http://127.0.0.1:3000/mcp"}`, ""},
 		{"mail", `{` + mail + `}`, ""},
+		{"webhook", `{"kind":"webhook","credential":"secret:chat","description":"Tells the team"}`, ""},
+		{"webhook without address", `{"kind":"webhook","description":"Tells the team"}`, "address of the webhook"},
+		{"webhook with its address in the open", `{"kind":"webhook","credential":"https://hooks.example.com/x","description":"Tells the team"}`, "secret:NAME"},
+		{"webhook without words", `{"kind":"webhook","credential":"secret:chat"}`, "what the tool is for"},
+		{"webhook with a url", `{"kind":"webhook","credential":"secret:chat","description":"x","url":"https://hooks.example.com"}`, "only supported on MCP"},
+		{"webhook with a schema", `{"kind":"webhook","credential":"secret:chat","description":"x","input_schema":{"type":"object"}}`, "built-in"},
+		{"mail with words", `{` + mail + `,"description":"x"}`, "only supported on tools of kind code and webhook"},
 		{"missing program", `{"kind":"mcp","command":"nope"}`, "nope is not installed"},
 		{"plain address", `{"kind":"mcp","url":"http://mcp.example.com"}`, "https address"},
 		{"address with a password", `{"kind":"mcp","url":"https://a:b@mcp.example.com"}`, "https address"},
@@ -38,6 +45,9 @@ func TestParseTool(t *testing.T) {
 		}
 		if tt.name == "program" && tool.Command != "/bin/npx" {
 			t.Errorf("command = %q", tool.Command)
+		}
+		if tt.name == "webhook" && (!tool.Acts() || tool.Description != "Tells the team" || len(tool.Inputs) != 1 || tool.Timeout == 0) {
+			t.Errorf("webhook = %+v", tool)
 		}
 	}
 }

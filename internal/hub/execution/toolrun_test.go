@@ -27,6 +27,8 @@ type toolHub struct {
 	*hub.Hub
 	db  *sqlite.Store
 	dir string
+	// kind is the one of the tool that it answers for.
+	kind string
 
 	mu      sync.Mutex
 	inputs  []string
@@ -60,7 +62,7 @@ func (h *toolHub) open(t *testing.T) (stop func()) {
 	h.db = db
 	h.Hub = hub.New(hub.Deps{Store: db, Workspace: hubtest.MemoWorkspace{}, StateDir: h.dir, Specs: hubtest.Adapters(),
 		BrokerFactory: func(c workflows.Catalog, a tools.Auditor, _ tasks.Task) *tools.Broker {
-			return tools.New(c, map[string]tools.Runner{"code": h}, a)
+			return tools.New(c, map[string]tools.Runner{h.kind: h}, a)
 		},
 		NewAgent: func(string, agents.Options) (agents.Agent, error) {
 			return hubtest.AgentFunc(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
@@ -89,7 +91,7 @@ func (h *toolHub) open(t *testing.T) (stop func()) {
 
 func newToolHub(t *testing.T, onFailure string, answer func(context.Context) ([]byte, error)) (h *toolHub, stop func()) {
 	t.Helper()
-	h = &toolHub{dir: t.TempDir(), prompts: map[string]string{}, answer: answer}
+	h = &toolHub{dir: t.TempDir(), kind: "code", prompts: map[string]string{}, answer: answer}
 	stop = h.open(t)
 	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},
 		"profiles":{"dev":{"adapter":"fake","access":"read_only"}},
@@ -168,5 +170,32 @@ func TestToolStepCutByTheDaemonIsNotRepeated(t *testing.T) {
 	hubtest.WaitForStatus(t, h.db, id, tasks.Interrupted)
 	if used := h.used(); len(used) != 1 {
 		t.Errorf("the tool ran %d times", len(used))
+	}
+}
+
+// A webhook that refuses the message fails the step with what it answered.
+func TestToolStepTellsThatAWebhookRefused(t *testing.T) {
+	h := &toolHub{dir: t.TempDir(), kind: "webhook", prompts: map[string]string{}, answer: func(context.Context) ([]byte, error) {
+		return []byte(`{"sent":false,"status":404,"error":"example.com answered 404 Not Found"}`), nil
+	}}
+	h.open(t)
+	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},
+		"profiles":{"dev":{"adapter":"fake","access":"read_only"}},
+		"tools":[{"name":"chat","kind":"webhook","credential":"secret:chat","description":"Tells the team","effect":false}],
+		"workflows":{"demo":{"projects":["repo"],"steps":[
+			{"id":"write","type":"agent","profile":"dev"},
+			{"id":"tell","type":"tool","tool":"chat","with":{"body":{"from":"write"}},"on_failure":"continue"},
+			{"id":"close","type":"agent","profile":"dev"}]}}}`, t.TempDir())
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, h.db, h.submit(t), tasks.Succeeded)
+	if used := h.used(); len(used) != 1 || used[0] != `{"body":"Hello, Ana."}` {
+		t.Errorf("the webhook got %q", used)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if got := h.prompts["close"]; !strings.Contains(got, "answered 404 Not Found") {
+		t.Errorf("the next agent reads %q", got)
 	}
 }

@@ -31,7 +31,8 @@ type Tool struct {
 	Expose          []string          `json:"expose,omitempty"`
 	// URL is the address of a remote MCP server, instead of Command.
 	URL string `json:"url,omitempty"`
-	// Credential signs in to URL or to Server: "secret:NAME" or "env:VAR".
+	// Credential signs in to URL or to Server, or is the address of a webhook,
+	// which is as secret as a key: "secret:NAME" or "env:VAR".
 	Credential string `json:"credential,omitempty"`
 	// Address, Server and Recipients belong to a mail tool.
 	Address    string   `json:"address,omitempty"`
@@ -47,7 +48,7 @@ type Tool struct {
 	// It defaults to 3.
 	MaxChildren *int `json:"max_children,omitempty"`
 	// Language, Source and Examples are the function of a tool made of code, and
-	// Description says what it is for. The code says its inputs, its outputs and
+	// Description says what it is for, which a webhook also needs. The code says its inputs, its outputs and
 	// the keys that it needs.
 	Language    string              `json:"language,omitempty"`
 	Source      string              `json:"source,omitempty"`
@@ -98,6 +99,10 @@ func (t Tool) domain() (workflows.Tool, error) {
 		URL: t.URL, Credential: t.Credential, Address: t.Address, Server: t.Server, Recipients: slices.Clone(t.Recipients)}
 	if t.Kind == "mail" {
 		d.InputSchema, d.Inputs = mailSchema(), slices.Clone(mailFields)
+		d.Timeout = 30 * time.Second
+	}
+	if t.Kind == "webhook" {
+		d.InputSchema, d.Inputs, d.Description = webhookSchema(), slices.Clone(webhookFields), t.Description
 		d.Timeout = 30 * time.Second
 	}
 	if t.Effect != nil {
@@ -172,8 +177,11 @@ func (c configDTO) validateTools(errs *Errors, publishing bool) {
 			c.validateSubmitTool(errs, p, t)
 		}
 		t.validateKind(errs, p)
-		if t.Kind != "code" && (t.Language != "" || t.Source != "" || t.Description != "" || t.Examples != nil || t.Outside != nil) {
-			errs.add(CodeUnsupported, p, "language, source, description, examples and outside are only supported on tools of kind code")
+		if t.Kind != "code" && (t.Language != "" || t.Source != "" || t.Examples != nil || t.Outside != nil) {
+			errs.add(CodeUnsupported, p, "language, source, examples and outside are only supported on tools of kind code")
+		}
+		if t.Kind != "code" && t.Kind != "webhook" && t.Description != "" {
+			errs.add(CodeUnsupported, joinPath(p, "description"), "description is only supported on tools of kind code and webhook")
 		}
 		t.validateEnv(errs, p, publishing)
 	}
@@ -204,13 +212,15 @@ func (t Tool) validateKind(errs *Errors, p string) {
 		}
 	case "mail":
 		t.validateMail(errs, p)
+	case "webhook":
+		t.validateWebhook(errs, p)
 	case "code":
 		t.validateCode(errs, p)
 	default:
 		errs.add(CodeInvalidValue, joinPath(p, "kind"), "unknown tool kind")
 	}
 	t.validateConnection(errs, p)
-	if (t.Kind == "script" || t.Kind == "mcp" || t.Kind == "mail") && t.Effect == nil {
+	if (t.Kind == "script" || t.Kind == "mcp" || t.Kind == "mail" || t.Kind == "webhook") && t.Effect == nil {
 		errs.add(CodeRequired, joinPath(p, "effect"), "effect is required")
 	}
 }
@@ -413,6 +423,12 @@ func (t Tool) describe(d *workflows.Tool) {
 	}
 }
 
+func (t Tool) validateDescription(errs *Errors, p string) {
+	if strings.TrimSpace(t.Description) == "" || len(t.Description) > maxToolDescription {
+		errs.add(CodeRequired, joinPath(p, "description"), "say what the tool is for, in %d bytes at most", maxToolDescription)
+	}
+}
+
 func (t Tool) validateCode(errs *Errors, p string) {
 	if strings.Contains(t.Name, ".") || strings.Contains(t.Name, "-") {
 		errs.add(CodeInvalidValue, joinPath(p, "name"), "the name of a tool made of code has only lowercase letters, digits and _")
@@ -420,9 +436,7 @@ func (t Tool) validateCode(errs *Errors, p string) {
 	if t.Argv != nil || t.InputSchema != nil || t.Env != nil || t.Effect != nil || t.Command != "" || t.Args != nil || t.Mode != "" || t.Expose != nil {
 		errs.add(CodeUnsupported, p, "a tool made of code has only name, kind, language, source, description, examples, outside and timeout")
 	}
-	if text := strings.TrimSpace(t.Description); text == "" || len(t.Description) > maxToolDescription {
-		errs.add(CodeRequired, joinPath(p, "description"), "say what the tool is for, in %d bytes at most", maxToolDescription)
-	}
+	t.validateDescription(errs, p)
 	if t.Timeout != "" {
 		checkDuration(errs, joinPath(p, "timeout"), t.Timeout, 10*time.Minute)
 	}
@@ -493,7 +507,7 @@ const (
 // stepTool returns the tool of a step, or that the step cannot use it.
 func (c configDTO) stepTool(s Step) (workflows.Tool, bool) {
 	i := slices.IndexFunc(c.Tools, func(t Tool) bool { return t.Name == s.Tool })
-	if i < 0 || (c.Tools[i].Kind != "code" && c.Tools[i].Kind != "mail") {
+	if i < 0 || !slices.Contains([]string{"code", "mail", "webhook"}, c.Tools[i].Kind) {
 		return workflows.Tool{}, false
 	}
 	tool, err := c.Tools[i].domain()
@@ -531,7 +545,7 @@ func (c configDTO) validateToolStep(errs *Errors, path string, w Workflow, pos i
 	}
 	tool, ok := c.stepTool(s)
 	if !ok {
-		errs.add(CodeInvalidValue, toolPath, "there is no tool %q made of code or that sends mail", s.Tool)
+		errs.add(CodeInvalidValue, toolPath, "there is no tool %q made of code, or that sends mail or to a webhook", s.Tool)
 		return
 	}
 	if s.OnFailure == onFailureContinue && slices.ContainsFunc(tool.Outputs, func(f functions.Field) bool {

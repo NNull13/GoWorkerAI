@@ -1298,6 +1298,7 @@
             <label class="form-field"><span data-i18n="connections.field.command">Command</span><input id="connection-command" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
             <label class="form-field"><span data-i18n="connections.field.variable">Variable that gets the key</span><input id="connection-variable" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
             <label class="form-field"><span id="connection-key-label"></span><input id="connection-key" type="password" autocomplete="off"><small class="field-hint" data-i18n="connections.key_hint">The daemon keeps it apart from the configuration. Nobody can read it here again.</small></label>
+            <label class="form-field"><span data-i18n="tools.for.title">What it is for</span><textarea id="connection-description" rows="2" maxlength="250" data-i18n-placeholder="connections.description_example"></textarea><small class="field-hint" data-i18n="connections.description_hint">Your team reads this to decide when to use it, and what to send.</small></label>
             <label class="form-field"><span data-i18n="connections.field.recipients">Who it may write to</span><input id="connection-recipients" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.recipients_hint">Addresses, or @company.com for everyone there. A mail to anyone else is refused.</small></label>
             <label class="form-field"><span data-i18n="connections.field.server">Mail server</span><input id="connection-server" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.server_hint">Empty for Gmail, iCloud, Yahoo and Fastmail.</small></label>
             <div id="connection-found" hidden>
@@ -1355,6 +1356,7 @@
             <p id="new-tool-no-team" class="tool-hint" data-i18n="tools.new.no_team">Set up your team first: a connection belongs to its configuration.</p>
             <div id="new-tool-services" class="pick-grid">
               <button type="button" class="pick" data-kind="mail"><strong data-i18n="connections.kind.mail">Send mail</strong></button>
+              <button type="button" class="pick" data-kind="webhook"><strong data-i18n="connections.kind.webhook">Webhook</strong></button>
               <button type="button" class="pick" data-kind="github"><strong data-i18n="connections.kind.github">GitHub</strong></button>
               <button type="button" class="pick" data-kind="linear"><strong data-i18n="connections.kind.linear">Linear</strong></button>
               <button type="button" class="pick" data-kind="notion"><strong data-i18n="connections.kind.notion">Notion</strong></button>

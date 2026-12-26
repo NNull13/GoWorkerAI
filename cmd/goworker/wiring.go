@@ -26,6 +26,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mail"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mcp"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/script"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools/webhook"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/github/gh"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/mail/imap"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -44,11 +45,12 @@ func daemonDeps(stateDir string) serveDeps {
 			return func(c workflows.Catalog, a tools.Auditor, task tasks.Task) *tools.Broker {
 				secrets := func(name string) (string, error) { return getHub().Secret(name) }
 				return tools.New(c, map[string]tools.Runner{
-					"hub":    hubtool.Runner{Tasks: hubTasks{getHub: getHub, taskID: task.ID, attemptID: task.AttemptID}},
-					"mcp":    &mcp.Runner{Secrets: secrets},
-					"mail":   &mail.Runner{Secrets: secrets},
-					"code":   &code.Runner{Workshop: workshop},
-					"script": script.Runner{Secrets: secrets},
+					"hub":     hubtool.Runner{Tasks: hubTasks{getHub: getHub, taskID: task.ID, attemptID: task.AttemptID}},
+					"mcp":     &mcp.Runner{Secrets: secrets},
+					"mail":    &mail.Runner{Secrets: secrets},
+					"webhook": &webhook.Runner{Secrets: secrets},
+					"code":    &code.Runner{Workshop: workshop},
+					"script":  script.Runner{Secrets: secrets},
 				}, a)
 			}
 		},
@@ -71,10 +73,14 @@ func daemonDeps(stateDir string) serveDeps {
 
 // probeTool connects a tool that need not be published and lists what it offers.
 func probeTool(ctx context.Context, def workflows.Tool, secrets process.Secrets) ([]tools.Info, error) {
-	if def.Kind == "mail" {
+	switch def.Kind {
+	case "mail":
 		return nil, (&mail.Runner{Secrets: secrets}).Check(ctx, def)
+	case "webhook":
+		return nil, (&webhook.Runner{Secrets: secrets}).Check(ctx, def)
+	default:
+		return mcp.Probe(ctx, def, secrets)
 	}
-	return mcp.Probe(ctx, def, secrets)
 }
 
 // newRegistry lists every agent the program can run. It is the only agent

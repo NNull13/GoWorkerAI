@@ -43,10 +43,11 @@ func TestAgentReadsWhatItsToolsAreFor(t *testing.T) {
 	t.Parallel()
 	cfg := workflows.Catalog{Tools: []workflows.Tool{
 		{Name: "add_tax", Kind: "code", Description: "Adds the tax\nto an amount."},
+		{Name: "chat", Kind: "webhook", Description: "Tells the team."},
 		{Name: "count_words", Kind: "code", Description: "Counts words."},
 	}}
 	step := StepRun{TaskRun: &TaskRun{Cfg: cfg}}
-	if got, want := step.grantedTools(workflows.Profile{Tools: []string{"add_tax"}}), "\nYou were given these tools:\n- add_tax: Adds the tax to an amount."; got != want {
+	if got, want := step.grantedTools(workflows.Profile{Tools: []string{"add_tax", "chat"}}), "\nYou were given these tools:\n- add_tax: Adds the tax to an amount.\n- chat: Tells the team."; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if got := step.grantedTools(workflows.Profile{}); got != "" {

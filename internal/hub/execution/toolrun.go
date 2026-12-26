@@ -58,7 +58,7 @@ func (s *StepRun) runTool(ctx context.Context) (workflows.StepEvidence, error) {
 	if tool.Acts() && errors.Is(failure, tools.ErrTimeout) {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %s did not end in time, so it may have acted; see %s: %w", step.ID, tool.Name, data.Log, agents.ErrUncertain)
 	}
-	if failure == nil && tool.Kind == "mail" {
+	if failure == nil && (tool.Kind == "mail" || tool.Kind == "webhook") {
 		failure = refused(result.Output)
 	}
 	if failure == nil && result.Truncated {
@@ -80,16 +80,16 @@ func (s *StepRun) runTool(ctx context.Context) (workflows.StepEvidence, error) {
 	return data, err
 }
 
-// refused returns why a mail was not sent. An agent reads it in the answer.
+// refused returns why a mail or a webhook was not sent. An agent reads it in the answer.
 func refused(answer []byte) error {
-	var mail struct {
+	var message struct {
 		Sent  bool   `json:"sent"`
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal(answer, &mail); err != nil || mail.Sent {
+	if err := json.Unmarshal(answer, &message); err != nil || message.Sent {
 		return err
 	}
-	return errors.New(mail.Error)
+	return errors.New(message.Error)
 }
 
 // writeToolLog keeps what the tool received and what it gave back.

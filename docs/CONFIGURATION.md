@@ -256,7 +256,7 @@ The answer comes once the task is stored:
 
 ### Tools
 
-The manifest records tool definitions and profile grants. Granted hub, script, code, mail, and brokered MCP tools are exposed through `goworker agent` and its MCP shim. Supported provider CLIs receive the configuration for granted direct MCP servers. Changes to definitions or grants change workflow authority. A running task stops for a repin before a step whose profile is granted a changed tool.
+The manifest records tool definitions and profile grants. Granted hub, script, code, mail, webhook, and brokered MCP tools are exposed through `goworker agent` and its MCP shim. Supported provider CLIs receive the configuration for granted direct MCP servers. Changes to definitions or grants change workflow authority. A running task stops for a repin before a step whose profile is granted a changed tool.
 
 ```yaml
 tools:
@@ -307,6 +307,19 @@ tools:
 ```
 
 The agent gives `to`, `subject` and `body`. A mail to anyone outside `recipients`, which lists 1 to 50 addresses or `@domain` for all of one, is refused, and a step sends at most 10. The connection is encrypted from the start at port 465, and with STARTTLS at any other. The daemon sends it, so the profile needs no `network`.
+
+A tool of kind `webhook` sends to the address that another program gives you, such as Slack, Discord, n8n or Zapier:
+
+```yaml
+tools:
+  - name: webhook
+    kind: webhook
+    description: Tells the team in Slack that a version is out.
+    credential: secret:webhook
+    effect: false
+```
+
+Whoever has that address can use it, so `credential` references it and the configuration never has it: `goworker secrets set webhook` asks for it. It starts with `https://`, or with `http://` for a program of your own network. The agent reads `description`, of at most 500 bytes, and gives `body`. A JSON object or list travels as it is, and any other text as `{"text": "…"}`, or `{"content": "…"}` for Discord. An answer that is not 2xx is a failure, which the agent reads with what the receiver said. Redirects are not followed, and a step sends at most 10 times. The daemon sends it, so the profile needs no `network`. To receive requests, use a [webhook trigger](#webhooks).
 
 #### Secrets of tools
 

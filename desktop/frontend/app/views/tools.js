@@ -27,7 +27,7 @@ async function loadTools() {
 // toolItems lists every tool of the team by name: the functions, and the connections of the configuration.
 function toolItems() {
   const functions = toolbox.functions.map((fn) => ({ name: fn.name, fn, icon: "code", text: fn.description, outside: fn.outside, on: fn.published, changed: fn.draft && fn.published, unread: fn.unread }));
-  const others = connections().map((tool) => ({ name: tool.name, tool, icon: "", text: connectionText(tool), outside: tool.kind === "mail", on: true }));
+  const others = connections().map((tool) => ({ name: tool.name, tool, icon: "", text: connectionText(tool), outside: connectionActs(tool), on: true }));
   return [...functions, ...others].sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -73,7 +73,7 @@ function openNewTool(opener, wanted = null, forStep = false) {
   toolWanted = wanted;
   for (const button of $("new-tool-services").children) {
     button.disabled = !currentConfig;
-    button.hidden = forStep && button.dataset.kind !== "mail";
+    button.hidden = forStep && !connectionActs(button.dataset);
   }
   $("new-tool-no-team").hidden = Boolean(currentConfig);
   $("new-tool-error").textContent = "";

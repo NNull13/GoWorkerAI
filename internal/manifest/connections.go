@@ -22,8 +22,8 @@ const (
 	secretPrefix  = "secret:"
 )
 
-// ParseTool reads the definition of an MCP server or of a mail tool that need not
-// be published. Its name, what it exposes and its effect may be missing.
+// ParseTool reads the definition of an MCP server, of a mail tool or of a webhook
+// that need not be published. Its name, what it exposes and its effect may be missing.
 // command returns the path of a program from its name.
 func ParseTool(data []byte, command func(string) (string, error)) (workflows.Tool, error) {
 	var t Tool
@@ -32,7 +32,7 @@ func ParseTool(data []byte, command func(string) (string, error)) (workflows.Too
 	if err := decoder.Decode(&t); err != nil {
 		return workflows.Tool{}, err
 	}
-	if t.Kind != "mcp" && t.Kind != "mail" {
+	if t.Kind != "mcp" && t.Kind != "mail" && t.Kind != "webhook" {
 		return workflows.Tool{}, fmt.Errorf("a tool of kind %q cannot be tried", t.Kind)
 	}
 	t.Effect = new(false)
@@ -66,10 +66,10 @@ func ParseTool(data []byte, command func(string) (string, error)) (workflows.Too
 	return t.domain()
 }
 
-// mailSchema is the input schema of a mail tool.
 // mailFields are what a step of a workflow gives to a mail.
 var mailFields = []functions.Field{{Name: "to", Type: functions.Text}, {Name: "subject", Type: functions.Text}, {Name: "body", Type: functions.Text}}
 
+// mailSchema is the input schema of a mail tool.
 func mailSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
@@ -79,6 +79,19 @@ func mailSchema() map[string]any {
 			"body":    map[string]any{"type": "string", "maxLength": 20000},
 		},
 		"required":             []any{"to", "subject", "body"},
+		"additionalProperties": false,
+	}
+}
+
+// webhookFields are what a step of a workflow gives to a webhook.
+var webhookFields = []functions.Field{{Name: "body", Type: functions.Text}}
+
+// webhookSchema is the input schema of a webhook tool.
+func webhookSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{"body": map[string]any{"type": "string", "maxLength": 20000}},
+		"required":             []any{"body"},
 		"additionalProperties": false,
 	}
 }
@@ -103,8 +116,8 @@ func (t Tool) validateConnection(errs *Errors, p string) {
 	if t.Credential == "" {
 		return
 	}
-	if t.Kind != "mail" && t.URL == "" {
-		errs.add(CodeUnsupported, joinPath(p, "credential"), "credential needs a url or a mail tool")
+	if t.Kind != "mail" && t.Kind != "webhook" && t.URL == "" {
+		errs.add(CodeUnsupported, joinPath(p, "credential"), "credential needs a url, a mail tool or a webhook")
 	}
 	if !isReference(t.Credential) {
 		errs.add(CodeInvalidValue, joinPath(p, "credential"), "expected an env:VAR or secret:NAME reference")
@@ -150,6 +163,16 @@ func (t Tool) validateMail(errs *Errors, p string) {
 	}
 	if t.InputSchema != nil {
 		errs.add(CodeConflict, joinPath(p, "input_schema"), "a mail tool has a built-in input schema")
+	}
+}
+
+func (t Tool) validateWebhook(errs *Errors, p string) {
+	if t.Credential == "" {
+		errs.add(CodeRequired, joinPath(p, "credential"), "credential is required: it references the address of the webhook")
+	}
+	t.validateDescription(errs, p)
+	if t.InputSchema != nil {
+		errs.add(CodeConflict, joinPath(p, "input_schema"), "a webhook has a built-in input schema")
 	}
 }
 

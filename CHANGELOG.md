@@ -17,6 +17,7 @@ A new program. Version 1 was a framework of workers that called a language model
 - **Rails.** Rules for protected paths, secrets, size of a change and branches hold for every agent, and a blocked change needs a person and a reason.
 - **It carries on.** After a restart, a crash or a power cut, work continues from the step it was in. A usage limit pauses a task until it lifts, or another account or provider takes over.
 - **A window and a terminal**, in English and Spanish, over the same local API, plus tools for other agents (MCP).
+- **Webhooks, ready to use.** In **Tools**, **Connect a service**, **Webhook** sends to Slack, Discord, n8n, Zapier or any address of yours: paste it, say what it is for and send a test. Members and workflow steps can use it, without code.
 - **Triggers** start tasks on a schedule, when a branch gets commits, when a pull request opens, when a GitHub issue gets a label, when an email arrives, or from a script. You set them up inside each workflow.
 - **Where it runs.** macOS and Linux, amd64 and arm64: as a service of your user, on another machine through SSH, in Docker and, experimental, in Kubernetes.
 

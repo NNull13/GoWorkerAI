@@ -9,11 +9,15 @@ const maxStepAnswer = 65536;
 const taskFacts = ["task.id", "task.project"];
 const mailInputs = ["to", "subject", "body"].map((name) => ({ name, type: "string" }));
 
-// stepTools lists the tools that a step can use: the ones with code that are on, and the mails.
+function connectionInputs({ kind }) {
+  return kind === "mail" ? mailInputs : [{ name: "body", type: "string", description: t("tool_step.webhook_body") }];
+}
+
+// stepTools lists the tools that a step can use: the ones with code that are on, the mails and the webhooks.
 function stepTools() {
   return [
     ...toolbox.functions.filter((fn) => fn.published).map(({ name, inputs, outputs, outside, description }) => ({ name, inputs, outputs, outside, text: description, code: true })),
-    ...connections().filter((tool) => tool.kind === "mail").map((tool) => ({ name: tool.name, inputs: mailInputs, outputs: [], outside: true, text: connectionText(tool), code: false })),
+    ...connections().filter(connectionActs).map((tool) => ({ name: tool.name, inputs: connectionInputs(tool), outputs: [], outside: true, text: connectionText(tool), code: false })),
   ].sort((a, b) => a.name.localeCompare(b.name));
 }
 
