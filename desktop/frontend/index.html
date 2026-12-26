@@ -1203,7 +1203,7 @@
             <button type="button" id="team-drawer-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
           </div>
           <form id="team-drawer-form" class="drawer-form" novalidate>
-            <div class="drawer-body">
+            <div id="team-drawer-body" class="drawer-body">
               <div id="team-drawer-conflict" class="drawer-banner tone-amber" role="alert" hidden>
                 <span data-i18n="team.conflict.message">The configuration changed elsewhere. Reload and try again.</span>
                 <button type="button" id="team-drawer-reload" class="action-button" data-i18n="team.conflict.reload">Reload</button>
@@ -1212,7 +1212,7 @@
 
               <fieldset class="drawer-fieldset">
                 <legend data-i18n="team.field.role">Role</legend>
-                <div id="member-roles" class="choice-grid" role="group" data-i18n-aria-label="team.field.role">
+                <div id="member-roles" class="choice-grid" role="group" data-i18n-aria-label="team.field.role" aria-describedby="member-role-shared">
                   <button type="button" data-role="coordinator" data-i18n="onboarding.role.coordinator">Coordinator</button>
                   <button type="button" data-role="implementer" data-i18n="onboarding.role.implementer">Implementer</button>
                   <button type="button" data-role="designer" data-i18n="onboarding.role.designer">Designer</button>
@@ -1225,6 +1225,7 @@
                   <p id="error-member-role" class="field-error" role="alert" hidden></p>
                 </div>
                 <p id="member-role-note" class="cockpit-note" aria-live="polite"></p>
+                <p id="member-role-shared" class="cockpit-note" role="status"></p>
                 <label id="member-workflow-row" class="role-workflow" hidden>
                   <input id="member-workflow" type="checkbox" checked>
                   <span id="member-workflow-text"></span>
@@ -1409,9 +1410,14 @@
                 </div>
               </details>
             </div>
-            <div class="drawer-footer">
-              <button type="button" id="team-drawer-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
-              <button type="submit" id="team-drawer-save" class="action-button action-primary" data-i18n="team.drawer.save">Save</button>
+            <div class="drawer-footer drawer-footer-split">
+              <div class="drawer-footer-left">
+                <button type="button" id="team-drawer-duplicate" class="action-button" data-i18n="team.drawer.duplicate" hidden>Duplicate</button>
+              </div>
+              <div class="drawer-footer-right">
+                <button type="button" id="team-drawer-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+                <button type="submit" id="team-drawer-save" class="action-button action-primary" data-i18n="team.drawer.save">Save</button>
+              </div>
             </div>
           </form>
         </dialog>

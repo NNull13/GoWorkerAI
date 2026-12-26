@@ -487,56 +487,63 @@ function showDrawerFieldError(fieldKey, message) {
   }
 }
 
-function populateDrawerFromConfig(memberName) {
-  const isNew = !memberName;
-  const memberCfg = !isNew ? currentConfig?.team?.[memberName] : null;
-  const profileId = !isNew ? (memberCfg?.profile || memberName) : "";
-  const profileCfg = !isNew ? (currentConfig?.profiles?.[profileId] ?? {}) : {};
-
-  $("team-drawer-title").textContent = isNew
-    ? t("team.drawer.add_title")
-    : t("team.drawer.edit_title", { name: memberName });
+// titleTeamDrawer says what the form does: add a member, copy one or edit one.
+function titleTeamDrawer() {
+  const { isNew, memberName, source } = teamDrawerState;
+  $("team-drawer-title").textContent = source
+    ? t("team.drawer.duplicate_title", { name: source.name })
+    : isNew ? t("team.drawer.add_title") : t("team.drawer.edit_title", { name: memberName });
   const kicker = $("team-drawer-kicker");
-  if (isNew) {
-    kicker.hidden = true;
-    kicker.textContent = "";
-  } else {
-    kicker.hidden = false;
-    kicker.textContent = t("team.drawer.profile_note", { profile: profileId });
-  }
+  kicker.hidden = isNew;
+  kicker.textContent = isNew ? "" : t("team.drawer.profile_note", { profile: currentConfig?.team?.[memberName]?.profile || memberName });
+}
 
+// memberSource reads what a copy of the member starts from.
+function memberSource(name) {
+  const member = currentConfig.team?.[name] ?? {};
+  return structuredClone({ name, member, profile: currentConfig.profiles?.[member.profile || name] ?? {} });
+}
+
+// populateDrawerFromConfig fills the form with a member, with what a copy takes from its source, or empty.
+function populateDrawerFromConfig() {
+  const { isNew, memberName, source } = teamDrawerState;
+  const from = source ?? (isNew ? null : memberSource(memberName));
+  const memberCfg = from?.member;
+  const profileCfg = from?.profile ?? {};
+
+  titleTeamDrawer();
+  $("team-drawer-duplicate").hidden = isNew;
   $("member-name-wrap").hidden = !isNew;
   $("member-name").disabled = !isNew;
-  $("member-name").value = isNew ? "" : memberName;
-  $("member-description").value = isNew ? "" : (memberCfg?.description ?? "");
+  $("member-name").value = source ? GoWorkerLogic.copyName(currentConfig, source.name) : memberName;
+  $("member-description").value = memberCfg?.description ?? "";
 
-  teamDrawerState.providers = GoWorkerLogic.memberProviders(isNew || !profileCfg.adapter ? { ...profileCfg, adapter: "codex" } : profileCfg);
+  teamDrawerState.providers = GoWorkerLogic.memberProviders(!profileCfg.adapter ? { ...profileCfg, adapter: "codex" } : profileCfg);
   ensureAdapterOption(profileCfg.adapter);
   setRadioValue("adapter-strategy", profileCfg.adapter_strategy, "fallback");
 
-  const access = isNew ? "read_only" : (profileCfg.access || "read_only");
-  setRadioValue("access", access, "read_only");
-  $("member-network").checked = !isNew && Boolean(profileCfg.network);
-  $("member-instructions").value = isNew ? "" : (profileCfg.instructions ?? "");
+  setRadioValue("access", profileCfg.access || "read_only", "read_only");
+  $("member-network").checked = Boolean(profileCfg.network);
+  $("member-instructions").value = profileCfg.instructions ?? "";
 
   $("member-advanced").open = false;
-  $("member-model").disabled = !isNew && Array.isArray(profileCfg.models);
-  $("member-model").value = isNew ? "" : (profileCfg.model ?? "");
+  $("member-model").disabled = Array.isArray(profileCfg.models);
+  $("member-model").value = profileCfg.model ?? "";
   renderProviders();
   // The daemon writes an hour as 1h0m0s.
-  $("member-timeout").value = isNew ? "" : (profileCfg.timeout ?? "").replace(/m0s$/, "m").replace(/h0m$/, "h");
-  populateIsolationOptions(isNew ? "none" : (profileCfg.isolation || "none"));
-  $("member-max-turns").value = !isNew && profileCfg.max_turns !== undefined && profileCfg.max_turns !== null
+  $("member-timeout").value = (profileCfg.timeout ?? "").replace(/m0s$/, "m").replace(/h0m$/, "h");
+  populateIsolationOptions(profileCfg.isolation || "none");
+  $("member-max-turns").value = profileCfg.max_turns !== undefined && profileCfg.max_turns !== null
     ? String(profileCfg.max_turns)
     : "";
 
-  const split = isNew ? { tools: [], mcp: [] } : GoWorkerLogic.splitProfileGrants(currentConfig, profileCfg.tools);
+  const split = GoWorkerLogic.splitProfileGrants(currentConfig, profileCfg.tools);
   $("member-tools").value = split.tools.join(", ");
   $("member-mcp").value = split.mcp.join(", ");
-  $("member-skills").value = isNew ? "" : (profileCfg.skills ?? []).join(", ");
+  $("member-skills").value = (profileCfg.skills ?? []).join(", ");
   refreshDrawerChips();
   $("member-workflow").checked = true;
-  showMemberRole(isNew, isNew ? "" : (memberCfg?.role ?? ""));
+  showMemberRole(isNew, memberCfg?.role ?? "");
   teamDrawerState.saved = memberDraft();
 }
 
@@ -560,11 +567,26 @@ function openTeamDrawer(memberName, triggerEl) {
     memberName: memberName || "",
     savedMemberName: "",
     triggerEl: triggerEl || null,
+    source: null,
   };
-  populateDrawerFromConfig(memberName);
+  populateDrawerFromConfig();
   const drawer = $("team-drawer");
   if (!drawer.open) drawer.showModal();
   focusMemberRole();
+}
+
+// duplicateMember turns the form of a saved member into that of a new one, with all of it but the name.
+// The original stays as it is, and nothing is saved until the person saves the copy.
+function duplicateMember() {
+  setTeamFeedback("");
+  clearDrawerErrors();
+  const { memberName, triggerEl } = teamDrawerState;
+  teamDrawerState = { isNew: true, memberName: "", savedMemberName: "", triggerEl, source: memberSource(memberName) };
+  populateDrawerFromConfig();
+  // From the top, the name shows with the role and who shares it.
+  $("team-drawer-body").scrollTop = 0;
+  $("member-name").focus();
+  $("member-name").select();
 }
 
 function focusMemberRole() {
@@ -627,6 +649,17 @@ async function submitTeamDrawer(event) {
     return;
   }
 
+  if (isNew && Object.hasOwn(currentConfig.team ?? {}, memberName)) {
+    showDrawerFieldError("name", t("team.field.name_taken", { name: memberName }));
+    return;
+  }
+  // The note under the role already says what to change.
+  if (copyRoleShare()?.problem) {
+    syncSharedRole();
+    focusMemberRole();
+    return;
+  }
+
   const toolsList = parseCommaList($("member-tools").value);
   const mcpList = parseCommaList($("member-mcp").value);
   const skillsList = parseCommaList($("member-skills").value);
@@ -636,6 +669,7 @@ async function submitTeamDrawer(event) {
   try {
     nextConfig = GoWorkerLogic.applyMemberEdit(currentConfig, {
       isNew,
+      source: teamDrawerState.source,
       originalName: isNew ? undefined : teamDrawerState.memberName,
       name: memberName,
       role: $("member-role").value.trim(),
@@ -734,7 +768,7 @@ async function reloadConflictedConfig() {
     }
     if (!teamDrawerState.isNew) {
       if (Object.prototype.hasOwnProperty.call(currentConfig.team ?? {}, teamDrawerState.memberName)) {
-        populateDrawerFromConfig(teamDrawerState.memberName);
+        populateDrawerFromConfig();
         focusMemberRole();
       } else {
         $("team-drawer").close();
@@ -742,6 +776,7 @@ async function reloadConflictedConfig() {
       }
     } else {
       refreshDrawerChips();
+      syncMemberRole();
       $("team-drawer-save").focus();
     }
   } finally {
@@ -753,20 +788,13 @@ function refreshTeamLanguage() {
   setTeamFeedback("");
   if (teamConfigLoaded) renderTeam();
   if ($("team-drawer").open && teamDrawerState) {
-    const isNew = teamDrawerState.isNew;
-    const name = teamDrawerState.memberName;
-    $("team-drawer-title").textContent = isNew
-      ? t("team.drawer.add_title")
-      : t("team.drawer.edit_title", { name });
-    if (!isNew) {
-      const profileId = currentConfig?.team?.[name]?.profile || name;
-      $("team-drawer-kicker").textContent = t("team.drawer.profile_note", { profile: profileId });
-    }
+    titleTeamDrawer();
     $("team-drawer-save").textContent = $("team-drawer-save").disabled
       ? t("team.drawer.saving")
       : t("team.drawer.save");
     populateIsolationOptions($("member-isolation").value);
     refreshDrawerChips();
+    syncMemberRole();
   }
 }
 
@@ -776,6 +804,12 @@ function initTeamView() {
   initConnections();
   guardDrawer($("team-drawer"), isMemberChanged, [$("team-drawer-close"), $("team-drawer-cancel")]);
   $("team-drawer-form").addEventListener("submit", submitTeamDrawer);
+  $("team-drawer-duplicate").addEventListener("click", () => {
+    if (isMemberChanged()) askToDiscard(duplicateMember);
+    else duplicateMember();
+  });
+  // The role, the permissions, the providers and the tools all decide whether a copy can share its role.
+  for (const type of ["input", "change", "click"]) $("team-drawer-form").addEventListener(type, syncSharedRole);
   $("team-drawer-reload").addEventListener("click", reloadConflictedConfig);
   $("team-authority-cancel").addEventListener("click", () => $("team-authority-dialog").close());
   $("team-authority-confirm").addEventListener("click", confirmAuthorityPublish);

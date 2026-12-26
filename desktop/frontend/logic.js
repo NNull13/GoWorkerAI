@@ -1073,6 +1073,50 @@
     return { origName, name };
   }
 
+  // copyName proposes the name of a copy: the same one with the next free number. It leaves room for
+  // the number in the 32 characters of a name.
+  function copyName(config, name) {
+    const base = name.replace(/-\d{1,2}$/, "").slice(0, 28).replace(/-+$/, "");
+    return freeId(base, new Set([base, ...Object.keys(config?.team ?? {})]));
+  }
+
+  // sharedRole says who else has the role that a copy would have, and why the copy cannot do the steps
+  // that ask for it. Any free member with the role takes a step, so all of them have to be able to do it.
+  // problem is "read_only", "edits", "submit", "provider", or "" when the role can be shared.
+  function sharedRole(config, { role, access, adapters, tools }) {
+    const team = Object.entries(config?.team ?? {}).map(([name, member]) => ({ name, role: member.role, profile: config.profiles?.[member.profile || name] }));
+    const withRole = (wanted) => team.filter((member) => member.role === wanted);
+    const mayEdit = (value) => ["edit", "edit_and_run"].includes(value);
+    const others = withRole(role);
+    const names = others.map(({ name }) => name).sort();
+    const flows = Object.entries(config?.workflows ?? {}).map(([id, { steps }]) => ({ id, placed: placedSteps(steps) }));
+    const asking = flows.filter(({ placed }) => placed.some(({ step }) => step.role === role)).map(({ id }) => id).sort();
+    if (!names.length || !asking.length) return { names, problem: "", workflows: [] };
+    const edits = mayEdit(access);
+    if (!edits && others.every(({ profile }) => mayEdit(profile?.access))) return { names, problem: "read_only", workflows: asking };
+    if (edits && !others.some(({ profile }) => mayEdit(profile?.access))) return { names, problem: "edits", workflows: asking };
+    if (!tools.includes("task.submit") && others.every(({ profile }) => profile?.tools?.includes("task.submit"))) return { names, problem: "submit", workflows: asking };
+    // A review by another provider looks back at each step that can edit before it in some task, up to
+    // one that runs in every such task. Inside a parallel branch it looks only at that branch.
+    const unreviewed = flows.filter(({ placed }) => placed.some((review, index) => {
+      if (!review.step.cross_provider) return false;
+      const reviewers = withRole(review.step.role).map(({ profile }) => memberProviders(profile).map(({ adapter }) => adapter));
+      if (review.step.role === role) reviewers.push(adapters);
+      if (adapters.every((adapter) => reviewers.flat().some((other) => other !== adapter))) return false;
+      for (const before of placed.slice(0, index).reverse()) {
+        if (before.step.type !== "agent" || branchAround(before) !== branchAround(review) || !canBefore(before, review)) continue;
+        const own = before.step.role === role;
+        if (!(own && edits) && !stepProfiles(config, before.step).some((id) => mayEdit(config.profiles?.[id]?.access))) continue;
+        if (own) return true;
+        if (alwaysBefore(before, review)) return false;
+      }
+      return false;
+    })).map(({ id }) => id).sort();
+    return { names, problem: unreviewed.length ? "provider" : "", workflows: unreviewed };
+  }
+
+  // applyMemberEdit writes what the form of a member says. A copy starts from its source, the member and
+  // the profile that it copies, so it also keeps the settings that the form does not show.
   function applyMemberEdit(config, edit) {
     const { origName, name } = editedName(config, edit, "a team member", "team member");
 
@@ -1097,9 +1141,10 @@
 
     const member = hasExisting && next.team[name] && typeof next.team[name] === "object"
       ? next.team[name]
-      : {};
+      : deepClone(edit.source?.member ?? {});
+    if (edit.source) member.profile = freeId(name, new Set(Object.keys(next.profiles)));
     const requestedProfile = typeof edit.profile === "string" ? edit.profile.trim() : "";
-    const existingProfileId = hasExisting && typeof member.profile === "string" ? member.profile : "";
+    const existingProfileId = (hasExisting || edit.source) && typeof member.profile === "string" ? member.profile : "";
     member.profile = existingProfileId || requestedProfile || name;
     const targetProfileId = member.profile;
 
@@ -1119,7 +1164,7 @@
       && next.profiles[targetProfileId]
       && typeof next.profiles[targetProfileId] === "object"
       && !Array.isArray(next.profiles[targetProfileId]);
-    const profile = hasProfile ? next.profiles[targetProfileId] : {};
+    const profile = hasProfile ? next.profiles[targetProfileId] : deepClone(edit.source?.profile ?? {});
 
     if (edit.alternates !== undefined) {
       applyMemberProviders(next, member, profile, edit);
@@ -4868,6 +4913,8 @@
     memberProviders,
     memberFieldForPath,
     applyMemberEdit,
+    copyName,
+    sharedRole,
     toYAML,
     nextStepId,
     freeId,

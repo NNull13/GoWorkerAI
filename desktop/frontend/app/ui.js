@@ -248,6 +248,18 @@ function storeDrafts(key, drafts) {
   }
 }
 
+// askToDiscard asks before the changes of a form are lost. The button to keep them has the focus.
+function askToDiscard(discard) {
+  openFlowDialog({
+    title: t("leave.title"),
+    text: t("leave.text"),
+    actions: [["action-danger", t("leave.discard"), discard]],
+    stay: t("leave.stay"),
+    opener: document.activeElement,
+  });
+  $("flow-dialog-actions").lastChild.focus();
+}
+
 // guardDrawer closes a drawer with its buttons and with Escape, and asks first when there is work to lose.
 // Escape is taken at the key: a browser may let a page refuse the closing only once.
 function guardDrawer(drawer, changed, closers) {
@@ -257,14 +269,7 @@ function guardDrawer(drawer, changed, closers) {
       drawer.close();
       return;
     }
-    openFlowDialog({
-      title: t("leave.title"),
-      text: t("leave.text"),
-      actions: [["action-danger", t("leave.discard"), () => drawer.close()]],
-      stay: t("leave.stay"),
-      opener: document.activeElement,
-    });
-    $("flow-dialog-actions").lastChild.focus();
+    askToDiscard(() => drawer.close());
   };
   for (const closer of closers) closer.addEventListener("click", leave);
   drawer.addEventListener("cancel", leave);

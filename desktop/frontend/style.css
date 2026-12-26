@@ -1783,7 +1783,8 @@ span.connection-chips { display: contents; }
 .connection-tool-words .connection-changes { margin-left: var(--s-2); color: var(--amber); }
 .workflow-launch { padding: var(--s-2) 20px; border-top: 1px solid var(--line); }
 .role-workflow { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-s); cursor: pointer; }
-#member-role-note { margin: 0; }
+#member-role-note, #member-role-shared { margin: 0; }
+#member-role-shared.tone-amber { color: var(--amber); font-weight: 500; }
 #member-roles + .form-field { margin-top: var(--s-2); }
 .member-dialog .provider-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 
