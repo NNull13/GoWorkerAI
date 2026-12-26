@@ -37,6 +37,10 @@ const (
 func (*Workspace) Snapshot(ctx context.Context, project, path, artifacts, base, ref string) (commit string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	// Better to know before the branches work than when they are joined.
+	if err := checkAttrSource(ctx, project); err != nil {
+		return "", err
+	}
 	if err := checkPrivateRef(ctx, project, ref); err != nil {
 		return "", err
 	}
@@ -108,6 +112,9 @@ func (*Workspace) Combine(ctx context.Context, project, path, artifacts, base st
 	}
 	ctx, cancel := context.WithTimeout(ctx, combineTimeout)
 	defer cancel()
+	if err := checkAttrSource(ctx, project); err != nil {
+		return err
+	}
 	c, err := planCombination(ctx, project, path, artifacts, base, works)
 	if err != nil {
 		return err
@@ -183,6 +190,28 @@ func planCombination(ctx context.Context, project, path, artifacts, base string,
 		return nil, err
 	}
 	return c, nil
+}
+
+// checkAttrSource fails when git is older than GIT_ATTR_SOURCE. That git would
+// ignore it without a word, and the files of a task could then hide a conflict.
+func checkAttrSource(ctx context.Context, dir string) error {
+	out, err := run(ctx, dir, nil, "version")
+	if err != nil {
+		return err
+	}
+	return attrSourceSince(string(out))
+}
+
+func attrSourceSince(version string) error {
+	version = strings.TrimPrefix(strings.TrimSpace(version), "git version ")
+	var major, minor int
+	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err != nil {
+		return fmt.Errorf("unknown Git version %q", version)
+	}
+	if major < 2 || major == 2 && minor < 41 {
+		return fmt.Errorf("branches at the same time need Git 2.41 or later, and this computer has %s: update Git and try again", version)
+	}
+	return nil
 }
 
 // mergeWorks merges works one after the other and returns the tree of the

@@ -1053,7 +1053,7 @@ The join refuses, also with `continue`, in these cases:
 
 If one branch adds a file and another adds a rule to `.gitignore` that covers it, the file stays in the workspace but is not in the evidence, so the review does not show it.
 
-**Limits.** Branches take slots like any other task, so `max_slots`, the `max_parallel` of the project and that of the team members decide how many run at once. `config validate` and `config apply` warn when `max_slots` or the `max_parallel` of the project is 1, because the branches then run one after another. Agents at the same time use more memory: keep `max_slots` low on a small computer.
+**Limits.** Branches take slots like any other task, so `max_slots`, the `max_parallel` of the project and that of the team members decide how many run at once. `config validate` and `config apply` warn when `max_slots` or the `max_parallel` of the project is 1, because the branches then run one after another. Agents at the same time use more memory: keep `max_slots` low on a small computer. They need Git 2.41 or later; with an older one, the step fails before any branch starts.
 
 In the window, the editor of a workflow adds one with **+ At the same time**, and the template **Review from several angles** starts from one.
 

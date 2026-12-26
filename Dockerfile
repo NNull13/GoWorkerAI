@@ -3,7 +3,7 @@
 # agent CLIs, and what the sandboxes need inside a container.
 
 ARG GO_VERSION=1.27.5
-ARG DEBIAN_RELEASE=bookworm
+ARG DEBIAN_RELEASE=trixie
 
 FROM golang:${GO_VERSION}-${DEBIAN_RELEASE} AS build
 WORKDIR /src

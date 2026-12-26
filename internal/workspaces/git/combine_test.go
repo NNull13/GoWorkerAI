@@ -729,3 +729,19 @@ func TestCombineTrustsNoWorkspace(t *testing.T) {
 		t.Errorf("files = %q", got)
 	}
 }
+
+func TestBranchesNeedANewGit(t *testing.T) {
+	t.Parallel()
+	for version, ok := range map[string]bool{
+		"git version 2.41.0\n":                 true,
+		"git version 2.50.1 (Apple Git-155)\n": true,
+		"git version 3.0.0":                    true,
+		"git version 2.39.5 (Apple Git-154)\n": false,
+		"git version 2.4.12":                   false,
+		"git version unknown":                  false,
+	} {
+		if err := attrSourceSince(version); (err == nil) != ok {
+			t.Errorf("%q: error = %v, want accepted %v", version, err, ok)
+		}
+	}
+}

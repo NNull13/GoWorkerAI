@@ -9,7 +9,7 @@
 ARG BASE=goworker:local
 ARG NODE_VERSION=22
 
-FROM node:${NODE_VERSION}-bookworm-slim AS node
+FROM node:${NODE_VERSION}-trixie-slim AS node
 
 FROM ${BASE}
 USER root

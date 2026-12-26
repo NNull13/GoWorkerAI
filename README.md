@@ -17,7 +17,7 @@ Work goes on in the background when you close the window, and after a restart, a
 
 ## Install
 
-You need macOS or Linux (amd64 or arm64) and Git 2.38 or later. For real work you also need at least one of the agent tools, installed and signed in; without any, a simulated agent shows how it works and changes nothing.
+You need macOS or Linux (amd64 or arm64) and Git 2.38 or later, or 2.41 to run branches at the same time. For real work you also need at least one of the agent tools, installed and signed in; without any, a simulated agent shows how it works and changes nothing.
 
 **The window and the command**, built from source with [Go](https://go.dev/dl/) 1.27 or later:
 
