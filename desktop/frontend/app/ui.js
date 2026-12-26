@@ -64,7 +64,11 @@ function addHint(field, hint) {
   hint.hidden = true;
   const button = element("button", "hint-button", "i");
   button.type = "button";
-  button.setAttribute("aria-label", t("field.help", { name: title.textContent }));
+  // The names point at the title, so they follow it when its words change.
+  title.id ||= `${hint.id}-title`;
+  button.id = `${hint.id}-button`;
+  button.setAttribute("aria-label", t("field.help"));
+  button.setAttribute("aria-labelledby", `${button.id} ${title.id}`);
   button.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-controls", hint.id);
   button.onclick = (event) => {
@@ -82,7 +86,7 @@ function addHint(field, hint) {
       // The label would name and press its first control, which is now the "i".
       control.id ||= `${hint.id}-control`;
       field.htmlFor = control.id;
-      control.setAttribute("aria-label", title.textContent);
+      control.setAttribute("aria-labelledby", title.id);
     }
   }
   return button;
@@ -92,7 +96,7 @@ function addHint(field, hint) {
 function initFieldHints() {
   const buttons = [...document.querySelectorAll(".form-field > small.field-hint")].map((hint) => addHint(hint.parentElement, hint));
   onLanguageChange(() => {
-    for (const button of buttons) button.setAttribute("aria-label", t("field.help", { name: button.previousElementSibling.textContent }));
+    for (const button of buttons) button.setAttribute("aria-label", t("field.help"));
   });
 }
 
