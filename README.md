@@ -17,17 +17,27 @@ Work goes on in the background when you close the window, and after a restart, a
 
 ## Install
 
-You need macOS or Linux (amd64 or arm64), Git 2.38 or later, and [Go](https://go.dev/dl/) 1.27 or later. For real work you also need at least one of the agent tools, installed and signed in; without any, a simulated agent shows how it works and changes nothing. There is no published release yet, so build it from source:
+You need macOS or Linux (amd64 or arm64) and Git 2.38 or later. For real work you also need at least one of the agent tools, installed and signed in; without any, a simulated agent shows how it works and changes nothing.
+
+**The window and the command**, built from source with [Go](https://go.dev/dl/) 1.27 or later:
 
 ```sh
-git clone --branch develop https://github.com/NNull13/GoWorkerAI.git
+git clone https://github.com/NNull13/GoWorkerAI.git
 cd GoWorkerAI
 scripts/start.sh
 ```
 
-`start.sh` says what is missing, builds the window and the `goworker` command into `dist/`, and opens the window. Run it again to open the window another day.
+`start.sh` says what is missing, builds both into `dist/`, and opens the window. Run it again to open the window another day.
 
-The commands below are written as `goworker`. After `start.sh` it is `dist/goworker` in the checkout. To have it on your `PATH`, or for the command alone, run `go install ./cmd/goworker` in the checkout. Go puts it in `$(go env GOPATH)/bin`, which must be on your `PATH`.
+The commands below are written as `goworker`. After `start.sh` it is `dist/goworker` in the checkout. To have it on your `PATH`, run `go install ./cmd/goworker` in the checkout.
+
+**The command alone**, from the [releases](https://github.com/NNull13/GoWorkerAI/releases) or with Go:
+
+```sh
+go install github.com/NNull13/GoWorkerAI/v2/cmd/goworker@latest
+```
+
+Go puts it in `$(go env GOPATH)/bin`, which must be on your `PATH`. The released binary is not notarized: on macOS run `xattr -d com.apple.quarantine goworker` once. `goworker version` says which one you have.
 
 ## First task in the window
 
