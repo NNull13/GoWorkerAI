@@ -40,16 +40,17 @@ With no configuration published, the window shows the way of every change on a m
 - `implement` does the work, runs the tests, has the work reviewed and asks for approval. It has a test step only when the window found a test command. The approval expires after 24 hours.
 - **Split a big goal** has the coordinator divide a goal into `implement` tasks and follow them until it is done. The window leaves it out when the coordinator is the simulated agent, because that agent launches no tasks.
 
-## The four tabs
+## The five tabs
 
-- **Cockpit** lists what needs you, with the reason and one button that takes you to the decision, and then the finished work that is ready to deliver. Below are the figures of the team, the agents at work, a timeline, the **Automatic decisions** with their facts, and the providers: green works, amber needs you to sign in, red cannot work now.
-- **Work** is a board of the tasks; the finished ones stay folded until you open them. A card opens its task, and **Back** returns to where you were. A task shows a map of its steps, its live transcript, diff, checks and report. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A task that could not take a decision because a value is missing asks which path to follow, with a button for each one; the map shows where each would go. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
-- **Team** shows what each member does now, and edits its provider, access, model, tools and instructions.
-- **Flows** edits the workflows and publishes them. A map shows the steps and the paths of each one; in the editor, a click on the map opens that step. The line **Starts** opens what starts each one by itself, to add or change it: a schedule, the commits of a branch or a labelled GitHub issue. **+ Decision** splits a workflow into paths, each with its rules, its steps and what comes after them: the steps below, or the end of the task. A path can hold one more decision. **Try it** shows which path some values take, without running anything. **⋯** renames, moves, copies and deletes a path, and moves or copies a step to another one. **View YAML** shows the result.
+- **Cockpit** lists what needs you, with the reason and one button that takes you to the decision, and the finished work that is ready to deliver. Below it shows who worked on what, the **Automatic decisions** with their reasons, and the providers.
+- **Tasks** is a board with four columns: queued, working, needs you and finished. A card opens its task, which reads from top to bottom: your decision, what changed file by file, how it went round by round, and the words of the agent. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
+- **Team** shows what each member does now and how well it works, and edits its provider, access, model, tools, skills and instructions. **Compare** puts two models or two members side by side.
+- **Workflows** edits the workflows as a graph and publishes them. Drag a step from the bar to the line where it goes, and choose a step to see its settings. The cards before the start say what starts it by itself: a schedule, the commits of a branch, a pull request, a labelled GitHub issue, a mail or another program. **+ Decision** splits a workflow into paths, each with its rules and steps. **View YAML** shows the result.
+- **Tools** gives your team something new to use: a tool with code in Go or Python, or a connection such as mail, GitHub or an MCP server.
 
 **Search or do**, or Cmd+K (Ctrl+K on Linux), finds a task, a workflow or a page by any of its words, and starts the usual actions. **?** shows every key.
 
-**New task** sends work: with a coordinator, write a goal in **Ask the team**, or choose a workflow with **Pick a flow**. **Pause all** in the header stops new work. The gear opens the settings: language, notifications, autonomy, connection.
+**New task** sends work: with a coordinator, write a goal in **Ask the team**, or choose a workflow with **Pick a workflow**. **Pause all** in the header stops new work. The gear opens the settings: projects and their commands, language, notifications, autonomy, connection, and sharing the setup.
 
 A change that gives an agent more authority asks for confirmation before it is published. If somebody else published meanwhile, the window asks you to reload first.
 

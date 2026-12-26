@@ -17,7 +17,7 @@ Work goes on in the background when you close the window, and after a restart, a
 
 ## Install
 
-You need macOS or Linux (amd64 or arm64), Git 2.38 or later, and [Go](https://go.dev/dl/) 1.27 or later. There is no published release yet, so build it from source:
+You need macOS or Linux (amd64 or arm64), Git 2.38 or later, and [Go](https://go.dev/dl/) 1.27 or later. For real work you also need at least one of the agent tools, installed and signed in; without any, a simulated agent shows how it works and changes nothing. There is no published release yet, so build it from source:
 
 ```sh
 git clone --branch develop https://github.com/NNull13/GoWorkerAI.git
@@ -27,7 +27,7 @@ scripts/start.sh
 
 `start.sh` says what is missing, builds the window and the `goworker` command into `dist/`, and opens the window. Run it again to open the window another day.
 
-For the command alone, run `go install ./cmd/goworker` in the checkout. Go puts it in `$(go env GOPATH)/bin`, which must be on your `PATH`.
+The commands below are written as `goworker`. After `start.sh` it is `dist/goworker` in the checkout. To have it on your `PATH`, or for the command alone, run `go install ./cmd/goworker` in the checkout. Go puts it in `$(go env GOPATH)/bin`, which must be on your `PATH`.
 
 ## First task in the window
 
