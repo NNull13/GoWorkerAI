@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // editorScript runs the flow editor on the starter team: it builds the editor
@@ -752,4 +753,70 @@ run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
   assert.deepEqual([own.tools, own.profiles], [undefined, config.profiles]);
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/workflows.js")
+}
+
+// The template that divides a task is the split-task workflow of goworker init, apart from who does
+// the split. The daemon says it in its own form.
+func TestSplitTemplateIsTheOneOfInit(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	logic, err := filepath.Abs("frontend/logic.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, dir := buildGoworker(t), t.TempDir()
+	run := func(name string, args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), name, args...)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s %v: %v: %s", name, args, err, out)
+		}
+		return out
+	}
+	run("git", "init", "-q", ".")
+	run("git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
+	run(binary, "init", "--dir", dir, "--template", "starter")
+
+	state := []string{"--state-dir", filepath.Join(t.TempDir(), "state")}
+	serve := exec.CommandContext(t.Context(), binary, append(state, "serve")...)
+	if err := serve.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = serve.Process.Signal(os.Interrupt)
+		_ = serve.Wait()
+	})
+	deadline := time.Now().Add(20 * time.Second)
+	for exec.CommandContext(t.Context(), binary, append(state, "status")...).Run() != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	run(binary, append(state, "config", "apply", filepath.Join(dir, "goworker.yaml"), "--yes")...)
+	shown := run(binary, append(state, "config", "show")...)
+	run(node, "-e", `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const { config } = JSON.parse(process.argv[2]);
+const { role, ...split } = config.workflows["split-task"].steps[0];
+assert.equal(role, "Splitter");
+const { name, ...template } = logic.workflowTemplate("split-task", { ...config, workflows: { implement: config.workflows.implement } });
+assert.equal(name, "split-task");
+const who = template.steps[0].profile;
+assert.equal(who, "reviewer");
+assert.deepEqual(template, { ...config.workflows["split-task"], steps: [{ ...split, profile: who }, config.workflows["split-task"].steps[1]] });
+
+const sample = logic.starterManifest({ projects: [{ root: "/work", name: template.projects[0] }], members: logic.proposeTeam([]) });
+assert.deepEqual(sample.workflows["split-task"], { ...template, steps: [{ ...split, role: "Reviewer" }, template.steps[1]] });
+
+// Without implement, or where it does not run, the person chooses who gets the tasks.
+for (const workflows of [undefined, { implement: { ...config.workflows.implement, projects: ["other"] } }]) {
+  assert.equal(logic.workflowTemplate("split-task", { ...config, workflows }).steps[1].workflow, "");
+}`, logic, string(shown))
 }

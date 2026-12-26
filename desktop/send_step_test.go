@@ -230,3 +230,32 @@ context.addStep("decision", state.steps);
 same(context.ruleSources(state.steps[1]).map(({ field }) => field.name), ["task"]);
 `)
 }
+
+// The template that divides a task publishes as it opens, or once the person says who gets the tasks.
+func TestSplitTemplate(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, `
+const open = (config) => {
+  const page = flowPage(config, "plan");
+  page.state = page.context.workflowEditorState = page.context.buildInitialEditorState("", "split-task", null);
+  page.context.renderEditorSteps();
+  return page;
+};
+const valid = (page) => vm.runInContext("validateWorkflowFormBeforePublish()", page.context);
+let page = open(base([agent("work", "reader")]));
+assert.equal(page.state.steps[0].profile, "reader");
+assert.equal(valid(page), true);
+assert.equal(daemonSays(saved(page)), "");
+
+const other = base([agent("work", "reader")]);
+other.workflows = { build: { ...small, inputs: { task: small.inputs.task } }, plan: other.workflows.plan };
+page = open(other);
+const send = page.state.steps[1];
+same(page.context.sendStepProblem(send).field, "target");
+assert.equal(valid(page), false);
+choose(select(page, send.uid, "send-step-target"), "build");
+assert.equal(valid(page), true);
+same(saved(page).workflows["split-task"].steps[1], { id: "send", type: "workflow", workflow: "build", for_each: "split.tasks", with: { task: { from: "item.task" } } });
+assert.equal(daemonSays(saved(page)), "");
+`)
+}

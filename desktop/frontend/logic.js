@@ -1532,6 +1532,13 @@
         };
       case "review-pr":
         return { name: uniqueWorkflowName("review-pr", catalog), ...pullRequestWorkflow(projects, { profile: readOnlyProfile }) };
+      case "split-task": {
+        // The person chooses another workflow when there is no implement, or it cannot get the work.
+        const name = uniqueWorkflowName("split-task", catalog);
+        const { steps: [split] } = splitWorkflow(projects, { profile: readOnlyProfile });
+        const fits = catalog?.workflows?.implement && !sendRefusal(catalog, { name, target: "implement", others: [split], projects });
+        return { name, ...splitWorkflow(projects, { profile: readOnlyProfile }, fits ? "implement" : "") };
+      }
       case "invoice":
       case "mail":
         return documentTemplate(rawKind, catalog, say);
@@ -2699,6 +2706,31 @@
     };
   }
 
+  // splitWorkflow has someone divide a request into tasks, and sends each one to another workflow.
+  function splitWorkflow(projects, splitter, target) {
+    return {
+      projects: [...projects],
+      inputs: { task: { type: "string", required: true, max_bytes: 8000 } },
+      steps: [
+        {
+          id: "split", type: "agent", ...splitter,
+          prompt: "Split the request into as few independent tasks as make sense. One is fine.\n"
+            + "The tasks must be possible to do at the same time, with no overlap in the files they change.\n"
+            + "Make every task complete on its own because the person or agent doing it sees nothing else.\n"
+            + "Read the project if needed. Do not edit files or launch tasks. The next step sends them.\n",
+          output: {
+            max_bytes: 65536,
+            fields: [{
+              name: "tasks", type: "list", required: true, max_items: 20,
+              fields: [{ name: "title", type: "string", required: true, max_bytes: 200 }, { name: "task", type: "string", required: true, max_bytes: 8000 }],
+            }],
+          },
+        },
+        { id: "send", type: "workflow", workflow: target, for_each: "split.tasks", with: { task: { from: "item.task" }, summary: { from: "item.title" } } },
+      ],
+    };
+  }
+
   // pullRequestWorkflow has someone read the changes of a pull request or of a
   // branch and hands what they found to the person. It changes nothing.
   function pullRequestWorkflow(projects, reader) {
@@ -2735,6 +2767,8 @@
     "review-pr": ({ names, reviewed }) => reviewed ? pullRequestWorkflow(names, { role: STARTER_ROLES.reviewer.name }) : null,
     "big-goal": ({ names, of, workflows }) => of("coordinator")[0].provider !== SIMULATED_PROVIDER
       ? bigGoalWorkflow(names, Object.hasOwn(workflows, "design")) : null,
+    // The reviewer divides the work: whoever launches tasks does not do it.
+    "split-task": ({ names, reviewed }) => reviewed ? splitWorkflow(names, { role: STARTER_ROLES.reviewer.name }, "implement") : null,
     "write-tests": ({ config, checked }) => {
       const { projects, inputs, steps } = workflowTemplate("write-tests", config);
       const [writer, approval] = [steps[0], steps.at(-1)];
