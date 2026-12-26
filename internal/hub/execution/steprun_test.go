@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -857,6 +858,89 @@ func TestBadHandoffFailsTheTask(t *testing.T) {
 				if p := <-asked; !strings.HasPrefix(p, "You ended this step") {
 					t.Fatalf("review step ran after a failed handoff: %s", p)
 				}
+			}
+		})
+	}
+}
+
+func TestPublishDuringContinuation(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	cfg := strings.Replace(hubtest.ContinueConfig(1, ""), `"profiles":{`, `"profiles":{"rev":{"adapter":"fake"},`, 1)
+	cfg = strings.Replace(cfg, `"of":["implement"]}`, `"of":["implement"]},{"id":"last","type":"agent","profile":"rev"}`, 1)
+	c := hubtest.StartContinueHub(t, cfg, func(_ string, n int, _ agents.Step) (fake.Config, error) {
+		if n == 0 {
+			close(started)
+			<-release
+			return hubtest.Reply(hubtest.IncompleteReport, "s", 1), nil
+		}
+		return hubtest.Reply(hubtest.DoneReport, "s", 1), nil
+	})
+	task := c.SubmitTask(t, "repo")
+	select {
+	case <-started:
+	case <-time.After(hubtest.Wait):
+		close(release)
+		t.Fatal("agent did not start")
+	}
+	changed := strings.Replace(cfg, `"rev":{"adapter":"fake"}`, `"rev":{"adapter":"fake","max_turns":5}`, 1)
+	moved, err := c.Apply(t.Context(), []byte(changed), task.Revision, true, true)
+	close(release)
+	if err != nil || len(moved.Repinned) != 1 {
+		t.Fatalf("move = %+v, %v", moved, err)
+	}
+	hubtest.WaitForStatus(t, c.Db, task.ID, tasks.AwaitingApproval)
+	calls := c.Agent.Steps()
+	if len(calls) != 2 || calls[1].Session != "s" {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+func TestPublishLetsTheFixOfACheckFinish(t *testing.T) {
+	for _, during := range []string{"check", "fix"} {
+		t.Run(during, func(t *testing.T) {
+			t.Parallel()
+			started, release := make(chan struct{}), make(chan struct{})
+			cfg := strings.Replace(hubtest.RunConfig, `"profile":"agent"`, `"profile":"agent","max_fix_attempts":1`, 1)
+			changed := strings.Replace(cfg, `{"id":"review","type":"approval"`, `{"id":"review","type":"approval","max_revisions":1`, 1)
+			block := func() {
+				close(started)
+				<-release
+			}
+			var runs, checked atomic.Int32
+			db := hubtest.OpenStore(t)
+			h := hub.New(hub.Deps{Store: db, Workspace: hubtest.DeliveryWorkspace{StubWorkspace: hubtest.StubWorkspace{Diff: []byte("changed")}}, StateDir: t.TempDir(), Specs: hubtest.Adapters(), NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+				if name == checks.Adapter {
+					if checked.Add(1) == 1 {
+						if during == "check" {
+							block()
+						}
+						return fake.New(fake.Config{ExitCode: 1, Message: "failed"}), nil
+					}
+					return fake.New(fake.Config{Message: "ok"}), nil
+				}
+				if runs.Add(1) == 2 && during == "fix" {
+					block()
+				}
+				return fake.New(fake.Config{Message: "done"}), nil
+			}})
+			hubtest.StartHub(t, h)
+			hubtest.PublishConfig(t, h, cfg)
+			task := hubtest.SubmitDemo(t, h)
+			select {
+			case <-started:
+			case <-time.After(hubtest.Wait):
+				close(release)
+				t.Fatal("step did not start")
+			}
+			moved, err := h.Apply(t.Context(), []byte(changed), task.Revision, true, true)
+			close(release)
+			if err != nil || len(moved.Repinned) != 1 {
+				t.Fatalf("move = %+v, %v", moved, err)
+			}
+			got := hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+			fixes, err := db.Events(t.Context(), task.ID, tasks.FixAttemptCompleted)
+			if err != nil || len(fixes) != 1 || runs.Load() != 2 || got.Revision != moved.ID {
+				t.Fatalf("task = %+v, fixes = %d, runs = %d, %v", got, len(fixes), runs.Load(), err)
 			}
 		})
 	}

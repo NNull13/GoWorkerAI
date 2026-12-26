@@ -277,8 +277,10 @@ type Approval struct {
 // Revision identifies an immutable configuration snapshot.
 // Data contains the canonical JSON bytes.
 type Revision struct {
-	ID   string
-	Data []byte
+	Repinned       []string
+	RepinConflicts map[string]string
+	ID             string
+	Data           []byte
 }
 
 // Event is an audit record associated with a task and ordered by Seq.

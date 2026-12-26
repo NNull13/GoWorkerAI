@@ -8,7 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -69,6 +71,7 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog 
 	flags := flag.NewFlagSet("config apply", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	expect := flags.String("expect", "current", "expected revision, none or current")
+	repin := flags.Bool("repin", false, "move affected tasks to this revision")
 	yes := flags.Bool("yes", false, "confirm reviewed authority changes")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage(Usage("config"))
@@ -83,7 +86,7 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog 
 		*expect = current
 		AfterCurrentRevision()
 	}
-	req := client.PublishConfigRequest{Config: payload, Expected: *expect, Confirm: *yes}
+	req := client.PublishConfigRequest{Config: payload, Expected: *expect, Confirm: *yes, Repin: *repin}
 	rev, err := c.PublishConfig(ctx, req)
 	if failure, ok := errors.AsType[*client.APIError](err); ok && failure.Code == "AUTHORITY_CONFIRMATION" && promptIsTTY() {
 		if !confirmAuthority(failure) {
@@ -99,7 +102,20 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog 
 	if len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
-	return say(ctx, result, "Published the configuration "+rev.ID+".\n")
+	message := "Published the configuration " + rev.ID + ".\n"
+	if len(rev.Repinned) > 0 {
+		result["repinned"] = rev.Repinned
+		message += "Repinned tasks: " + strings.Join(rev.Repinned, ", ") + "\n"
+	}
+	if len(rev.RepinConflicts) > 0 {
+		result["repin_conflicts"] = rev.RepinConflicts
+		var lines strings.Builder
+		for _, id := range slices.Sorted(maps.Keys(rev.RepinConflicts)) {
+			fmt.Fprintf(&lines, "Could not repin %s: %s\n", id, rev.RepinConflicts[id])
+		}
+		message += lines.String()
+	}
+	return say(ctx, result, message)
 }
 
 // stranded warns about the unfinished tasks whose workflow the configuration
@@ -130,7 +146,7 @@ func confirmAuthority(failure *client.APIError) bool {
 		fmt.Fprintln(promptOut, "  "+authorityWords(change))
 	}
 	if len(failure.Stops) > 0 {
-		fmt.Fprintf(promptOut, "These tasks stop before their next changed step until you run goworker repin TASK: %s\n", strings.Join(failure.Stops, ", "))
+		fmt.Fprintf(promptOut, "These tasks stop before their next changed step unless moved with --repin or goworker repin TASK: %s\n", strings.Join(failure.Stops, ", "))
 	}
 	fmt.Fprint(promptOut, "Publish it? [y/N] ")
 	answer, _ := bufio.NewReader(promptIn).ReadString('\n')

@@ -176,7 +176,7 @@ func (s *server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req, client.MaxPublishConfigBytes) {
 		return
 	}
-	value, err := s.hub.Publish(r.Context(), req.Config, req.Expected, req.Confirm)
+	value, err := s.hub.Apply(r.Context(), req.Config, req.Expected, req.Confirm, req.Repin)
 	respond(w, wireRevision(value), err)
 }
 

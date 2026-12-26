@@ -548,3 +548,292 @@ func TestTaskWaitsWhenEveryAlternateRanOut(t *testing.T) {
 		t.Fatalf("pause events = %+v, %v", events, err)
 	}
 }
+
+func TestApplyRepinsQuotaPauseAcrossRestart(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		role bool
+	}{{"models", false}, {"members", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			initial := hubtest.ContinueConfig(1, `,"model":"a"`)
+			heldConfig := hubtest.ContinueConfig(1, `,"model":"a","max_turns":5`)
+			next := hubtest.ContinueConfig(1, `,"models":["a","b"]`)
+			if tt.role {
+				initial = strings.Replace(initial, `"profile":"dev"`, `"role":"developer"`, 1)
+				initial = strings.Replace(initial, `"profiles":{`, `"team":{"lin":{"profile":"dev","role":"developer","description":"Builds."}},"profiles":{"other":{"adapter":"fake","model":"b","access":"edit","max_continues":1},`, 1)
+				heldConfig = strings.Replace(initial, `"team":{`, `"team":{"sam":{"profile":"other","role":"developer","description":"Builds too."},`, 1)
+				heldConfig = strings.Replace(heldConfig, `"model":"a"`, `"model":"a","max_turns":5`, 1)
+				next = strings.Replace(heldConfig, `"lin":`, `"alex":`, 1)
+				next = strings.Replace(next, `"max_turns":5`, `"max_turns":6`, 1)
+			}
+
+			db := hubtest.OpenStore(t)
+			reset := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+			agent := &hubtest.ContinueAgent{Counts: map[string]int{}, Script: hubtest.Sequence(
+				fake.Config{QuotaByModel: map[string]agents.QuotaError{"a": {ResumeAt: reset}}},
+				hubtest.Reply(hubtest.DoneReport, "b-session", 10),
+			)}
+			deps := hub.Deps{Store: db, StateDir: t.TempDir(), Workspace: &hubtest.AcceptanceWorkspace{Diff: []byte("changed")}, Specs: manifest.Adapters{{Name: agents.Fake, StepContinuation: true, MaxTurns: true}},
+				NewAgent: func(string, agents.Options) (agents.Agent, error) { return agent, nil }}
+			first := hub.New(deps)
+			var task tasks.Task
+			t.Run("publish", func(t *testing.T) {
+				hubtest.StartHub(t, first)
+				if _, err := first.Publish(ctx, []byte(initial), "none", true); err != nil {
+					t.Fatal(err)
+				}
+				task = hubtest.SubmitDemo(t, first)
+				hubtest.WaitForStatus(t, db, task.ID, tasks.Paused)
+				held, err := first.Apply(ctx, []byte(heldConfig), task.Revision, true, true)
+				if err != nil || !slices.Equal(held.Repinned, []string{task.ID}) {
+					t.Fatalf("held = %+v, %v", held, err)
+				}
+				paused, err := db.Get(ctx, task.ID)
+				if err != nil || paused.Revision != held.ID || paused.Reason != tasks.PauseProviderLimit || !paused.ResumeAt.Equal(reset) {
+					t.Fatalf("pause = %+v, %v", paused, err)
+				}
+				if err := first.Pause(ctx, "restart"); err != nil {
+					t.Fatal(err)
+				}
+				moved, err := first.Apply(ctx, []byte(next), held.ID, true, true)
+				if err != nil || !slices.Equal(moved.Repinned, []string{task.ID}) {
+					t.Fatalf("move = %+v, %v", moved, err)
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			restarted := hub.New(deps)
+			hubtest.StartHub(t, restarted)
+			if err := restarted.Resume(ctx); err != nil {
+				t.Fatal(err)
+			}
+			hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+			if calls := agent.Steps(); len(calls) != 2 || calls[1].Model != "b" {
+				t.Fatalf("calls = %+v", calls)
+			}
+		})
+	}
+}
+
+func TestApplyKeepsEverySpentModelClosedAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	initial := hubtest.ContinueConfig(1, `,"models":["a","b"]`)
+	next := hubtest.ContinueConfig(1, `,"models":["a","b","c"],"max_turns":5`)
+	reset := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	db := hubtest.OpenStore(t)
+	agent := &hubtest.ContinueAgent{Counts: map[string]int{}, Script: hubtest.Sequence(
+		fake.Config{QuotaByModel: map[string]agents.QuotaError{"a": {ResumeAt: reset}}},
+		fake.Config{QuotaByModel: map[string]agents.QuotaError{"b": {ResumeAt: reset}}},
+		hubtest.Reply(hubtest.DoneReport, "c-session", 10),
+	)}
+	deps := hub.Deps{Store: db, StateDir: t.TempDir(), Workspace: &hubtest.AcceptanceWorkspace{Diff: []byte("changed")}, Specs: manifest.Adapters{{Name: agents.Fake, StepContinuation: true, MaxTurns: true}},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) { return agent, nil }}
+	var task tasks.Task
+	t.Run("pause", func(t *testing.T) {
+		first := hub.New(deps)
+		hubtest.StartHub(t, first)
+		if _, err := first.Publish(ctx, []byte(initial), "none", true); err != nil {
+			t.Fatal(err)
+		}
+		task = hubtest.SubmitDemo(t, first)
+		hubtest.WaitForStatus(t, db, task.ID, tasks.Paused)
+	})
+	if t.Failed() {
+		return
+	}
+	restarted := hub.New(deps)
+	hubtest.StartHub(t, restarted)
+	moved, err := restarted.Apply(ctx, []byte(next), task.Revision, true, true)
+	if err != nil || !slices.Equal(moved.Repinned, []string{task.ID}) {
+		t.Fatalf("move = %+v, %v", moved, err)
+	}
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	if calls := agent.Steps(); len(calls) != 3 || calls[2].Model != "c" {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+func TestApplyLetsAModelFallbackFinishTheStep(t *testing.T) {
+	cfg := strings.Replace(hubtest.ContinueConfig(1, `,"models":["a","b"]`), `"profiles":{`, `"profiles":{"rev":{"adapter":"fake"},`, 1)
+	cfg = strings.Replace(cfg, `"of":["implement"]}`, `"of":["implement"]},{"id":"last","type":"agent","profile":"rev"}`, 1)
+	changed := strings.Replace(cfg, `"rev":{"adapter":"fake"}`, `"rev":{"adapter":"fake","max_turns":5}`, 1)
+	started, release := make(chan struct{}), make(chan struct{})
+	c := hubtest.StartContinueHub(t, cfg, func(_ string, n int, _ agents.Step) (fake.Config, error) {
+		if n == 0 {
+			close(started)
+			<-release
+			return fake.Config{QuotaByModel: map[string]agents.QuotaError{"a": {}}}, nil
+		}
+		return hubtest.Reply(hubtest.DoneReport, "s", 1), nil
+	})
+	task := c.SubmitTask(t, "repo")
+	select {
+	case <-started:
+	case <-time.After(hubtest.Wait):
+		close(release)
+		t.Fatal("agent did not start")
+	}
+	moved, err := c.Apply(t.Context(), []byte(changed), task.Revision, true, true)
+	close(release)
+	if err != nil || len(moved.Repinned) != 1 {
+		t.Fatalf("move = %+v, %v", moved, err)
+	}
+	hubtest.WaitForStatus(t, c.Db, task.ID, tasks.AwaitingApproval)
+	// The second model ran in the attempt that the publication found running.
+	readied, err := c.Db.Events(t.Context(), task.ID, tasks.EventKind(tasks.Ready))
+	if calls := c.Agent.Steps(); err != nil || len(readied) != 1 || readied[0].Step != 1 || len(calls) != 2 || calls[1].Model != "b" {
+		t.Fatalf("calls = %+v, ready = %+v, %v", calls, readied, err)
+	}
+}
+
+func TestApplyKeepsASingleModelClosedAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	config := func(implement string, turns string) string {
+		cfg := strings.Replace(hubtest.ContinueConfig(1, `,"model":"`+implement+`"`), `"profiles":{`, `"profiles":{"rev":{"adapter":"fake","model":"a"`+turns+`},`, 1)
+		return strings.Replace(cfg, `{"id":"review","type":"approval"`, `{"id":"last","type":"agent","profile":"rev"},{"id":"review","type":"approval"`, 1)
+	}
+	reset := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	db := hubtest.OpenStore(t)
+	agent := &hubtest.ContinueAgent{Counts: map[string]int{}, Script: hubtest.Sequence(
+		fake.Config{QuotaByModel: map[string]agents.QuotaError{"a": {ResumeAt: reset}}},
+		hubtest.Reply(hubtest.DoneReport, "b-session", 10),
+	)}
+	deps := hub.Deps{Store: db, StateDir: t.TempDir(), Workspace: &hubtest.AcceptanceWorkspace{Diff: []byte("changed")}, Specs: manifest.Adapters{{Name: agents.Fake, StepContinuation: true, MaxTurns: true}},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) { return agent, nil }}
+	var task tasks.Task
+	t.Run("publish", func(t *testing.T) {
+		first := hub.New(deps)
+		hubtest.StartHub(t, first)
+		if _, err := first.Publish(ctx, []byte(config("a", "")), "none", true); err != nil {
+			t.Fatal(err)
+		}
+		task = hubtest.SubmitDemo(t, first)
+		hubtest.WaitForStatus(t, db, task.ID, tasks.Paused)
+		if err := first.Pause(ctx, "restart"); err != nil {
+			t.Fatal(err)
+		}
+		// The first step gets a model with quota; the next one keeps the spent one.
+		next := strings.Replace(config("b", `,"max_turns":5`), `"model":"b"`, `"model":"b","max_turns":5`, 1)
+		if moved, err := first.Apply(ctx, []byte(next), task.Revision, true, true); err != nil || len(moved.Repinned) != 1 {
+			t.Fatalf("move = %+v, %v", moved, err)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	restarted := hub.New(deps)
+	hubtest.StartHub(t, restarted)
+	if err := restarted.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(hubtest.Wait); ; time.Sleep(10 * time.Millisecond) {
+		got, err := db.Get(ctx, task.ID)
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("task = %+v, %v", got, err)
+		}
+		if got.Status == tasks.Paused && got.Step == 1 {
+			if !got.ResumeAt.Equal(reset) || len(agent.Steps()) != 2 {
+				t.Fatalf("task = %+v, calls = %d", got, len(agent.Steps()))
+			}
+			return
+		}
+	}
+}
+
+func TestLimitAfterAMoveDuringTheStep(t *testing.T) {
+	config := func(implement, turns string) string {
+		cfg := strings.Replace(hubtest.ContinueConfig(1, implement), `"profiles":{`, `"profiles":{"rev":{"adapter":"fake"`+turns+`},`, 1)
+		return strings.Replace(cfg, `"of":["implement"]}`, `"of":["implement"]},{"id":"last","type":"agent","profile":"rev"}`, 1)
+	}
+	const turns = `,"max_turns":5`
+	for _, tt := range []struct {
+		name, implement, next string
+		// later changes the authority of a later step only, so the attempt
+		// finishes this one on the old profile.
+		later  bool
+		goesOn string
+		// after lists the models called once the daemon restarts.
+		after []string
+	}{
+		{"another model", `,"model":"a"`, `,"model":"b"` + turns, false, "b", []string{"b"}},
+		{"new alternate", `,"model":"a"`, `,"models":["a","b"]` + turns, false, "b", []string{"b"}},
+		{"new alternate, step unchanged", `,"model":"a"`, `,"models":["a","b"]`, true, "b", []string{"b"}},
+		{"every old model spent", `,"models":["a","b"]`, `,"models":["a","b","c"]`, true, "c", []string{"c"}},
+		{"fallback cut by the move", `,"models":["a","b"]`, `,"models":["a","b","c"]` + turns, false, "c", []string{"b", "c"}},
+		{"nothing with quota", `,"model":"a"`, `,"model":"a"` + turns, false, "", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			initial, next := config(tt.implement, ""), config(tt.next, "")
+			if tt.later {
+				next = config(tt.next, turns)
+			}
+			reset := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+			started, release := make(chan struct{}), make(chan struct{})
+			db := hubtest.OpenStore(t)
+			agent := &hubtest.ContinueAgent{Counts: map[string]int{}, Script: func(_ string, n int, step agents.Step) (fake.Config, error) {
+				if n == 0 {
+					close(started)
+					<-release
+				}
+				if step.Model == tt.goesOn {
+					return hubtest.Reply(hubtest.DoneReport, "s", 1), nil
+				}
+				return fake.Config{QuotaByModel: map[string]agents.QuotaError{step.Model: {ResumeAt: reset}}}, nil
+			}}
+			deps := hub.Deps{Store: db, StateDir: t.TempDir(), Workspace: &hubtest.AcceptanceWorkspace{Diff: []byte("changed")}, Specs: manifest.Adapters{{Name: agents.Fake, StepContinuation: true, MaxTurns: true}},
+				NewAgent: func(string, agents.Options) (agents.Agent, error) { return agent, nil }}
+			var task tasks.Task
+			t.Run("publish", func(t *testing.T) {
+				first := hub.New(deps)
+				hubtest.StartHub(t, first)
+				if _, err := first.Publish(ctx, []byte(initial), "none", true); err != nil {
+					t.Fatal(err)
+				}
+				task = hubtest.SubmitDemo(t, first)
+				select {
+				case <-started:
+				case <-time.After(hubtest.Wait):
+					close(release)
+					t.Fatal("agent did not start")
+				}
+				moved, err := first.Apply(ctx, []byte(next), task.Revision, true, true)
+				// Nothing is dispatched again until the restart.
+				pauseErr := first.Pause(ctx, "restart")
+				close(release)
+				if err != nil || pauseErr != nil || len(moved.Repinned) != 1 {
+					t.Fatalf("move = %v, %v, %v", moved.Repinned, err, pauseErr)
+				}
+				if tt.goesOn == "" {
+					paused := hubtest.WaitForStatus(t, db, task.ID, tasks.Paused)
+					if paused.Reason != tasks.PauseProviderLimit || !paused.ResumeAt.Equal(reset) || paused.Revision != moved.ID {
+						t.Fatalf("pause = %+v", paused)
+					}
+					return
+				}
+				hubtest.WaitForStatus(t, db, task.ID, tasks.Ready)
+			})
+			if t.Failed() || tt.goesOn == "" {
+				return
+			}
+			before := len(agent.Steps())
+			restarted := hub.New(deps)
+			hubtest.StartHub(t, restarted)
+			if err := restarted.Resume(ctx); err != nil {
+				t.Fatal(err)
+			}
+			hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+			var called []string
+			for _, step := range agent.Steps()[before:] {
+				called = append(called, step.Model)
+			}
+			if !slices.Equal(called, tt.after) {
+				t.Fatalf("models after the restart = %v, want %v", called, tt.after)
+			}
+		})
+	}
+}

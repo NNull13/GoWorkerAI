@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/budget"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/models"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/output"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/guard"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 func (h *Runner) recordPendingUsage(task tasks.Task, ledger *output.Ledger) {
@@ -41,7 +44,7 @@ func (h *Runner) pauseTask(task tasks.Task, ledger *output.Ledger, cause error) 
 	case errors.As(cause, &spent):
 		resumeAt, reason, notice = spent.ResumeAt, tasks.PauseBudget, storage.QuotaNotice{}
 	case errors.As(cause, new(*guard.ChangedError)):
-		resumeAt, reason, notice = time.Time{}, tasks.PauseConfigChanged, storage.QuotaNotice{}
+		resumeAt, reason, notice = time.Time{}, tasks.PauseConfigChanged, storage.QuotaNotice{AttemptRevision: task.Revision}
 	case errors.Is(cause, agents.ErrLoginRequired):
 		resumeAt, reason = time.Time{}, tasks.PauseLoginRequired
 	case errors.As(cause, &quota) && quota.ResumeAt.After(h.Now()):
@@ -73,7 +76,32 @@ func (h *Runner) pauseTask(task tasks.Task, ledger *output.Ledger, cause error) 
 		if choosing {
 			return h.Store.PauseDecision(ctx, task.ID, task.AttemptID, session, open.question)
 		}
-		return h.Store.PauseTask(ctx, task.ID, task.AttemptID, resumeAt, session, reason, notice)
+		if reason == tasks.PauseConfigChanged {
+			// If a publication moved the task, the limits this attempt hit stay closed.
+			windows, err := h.Monitor.QuotaWindows(ctx, h.Now())
+			if err != nil {
+				log.Printf("list the limits of task %s: %v", task.ID, err)
+			}
+			notice.Skip = storedQuotas(windows)
+		}
+		if reason != tasks.PauseProviderLimit && reason != tasks.PauseRetryWindow {
+			return h.Store.PauseTask(ctx, task.ID, task.AttemptID, resumeAt, session, reason, notice)
+		}
+		for {
+			if err := h.planLimit(ctx, task, &notice, resumeAt, reason); err != nil {
+				log.Printf("check the limit of task %s against its configuration: %v", task.ID, err)
+			}
+			err := h.Store.PauseTask(ctx, task.ID, task.AttemptID, resumeAt, session, reason, notice)
+			// A publication moved the task after the check, which runs again.
+			if errors.Is(err, storage.ErrRepinStale) {
+				continue
+			}
+			// The pause that would have told the other tasks is not stored.
+			if err == nil && len(notice.Skip) > 0 && len(notice.Exhausted) == 0 && notice.Provider != "" {
+				h.Monitor.MarkQuota(notice.Provider, notice.Model, &agents.QuotaError{ResumeAt: resumeAt})
+			}
+			return err
+		}
 	}
 	if err := pause(); err != nil {
 		log.Printf("pause task %s (%s): %v", task.ID, reason, err)
@@ -104,4 +132,148 @@ func (h *Runner) ResumeQuota(ctx context.Context) {
 		}
 		h.Notify.Signal()
 	}
+}
+
+// PlanQuotaMove says whether next can run the current step of a task now, and
+// which limits stay closed for it. It considers only choices execution can
+// actually assign. closeSpent adds the limits that only the caller knows.
+func (h *Runner) PlanQuotaMove(ctx context.Context, move *storage.Repin, next workflows.Catalog, taken workflows.Taken, closeSpent func(map[providers.QuotaKey]providers.QuotaWindow, int, string) error) error {
+	task := move.Task
+	workflow := next.TaskWorkflow(task.Project, task.Workflow)
+	index := task.Step
+	if index < len(workflow.Steps) && workflow.Steps[index].Kind == workflows.StepCheck && index > 0 && workflow.Steps[index-1].MaxFixAttempts > 0 && workflow.Steps[index-1].In == workflow.Steps[index].In {
+		index--
+	}
+	if index >= len(workflow.Steps) || workflow.Steps[index].Kind != workflows.StepAgent {
+		move.Wake = true
+		return nil
+	}
+	step := workflow.Steps[index]
+	var chosen models.Run
+	if err := chosen.Restore(ctx, h.Store, task); err != nil {
+		return err
+	}
+	run, err := h.Assigner.NewRun(ctx, task, next, workflow, taken, &chosen)
+	if err != nil {
+		return err
+	}
+	profiles := []string{step.Profile}
+	if step.Role != "" {
+		candidates, candidateErr := run.Candidates(step, index)
+		if candidateErr != nil {
+			return nil
+		}
+		profiles = nil
+		for _, candidate := range candidates {
+			profiles = append(profiles, next.Team[candidate.Name].Profile)
+		}
+	}
+	excluded := ""
+	if step.CrossProvider {
+		excluded, err = run.EditorAdapter(index)
+		if err != nil {
+			return nil
+		}
+	}
+	now := h.Now()
+	windows, err := h.Monitor.QuotaWindows(ctx, now)
+	if err != nil {
+		return err
+	}
+	chosen.MergeQuotas(windows, now)
+	if err := closeSpent(windows, index, run.Assigned[index]); err != nil {
+		return err
+	}
+	for _, id := range profiles {
+		for _, choice := range next.Profiles[id].Choices() {
+			if choice.Adapter == excluded {
+				continue
+			}
+			if providers.QuotaFor(windows, choice.Adapter, choice.Model).End.IsZero() {
+				move.Wake = true
+			}
+		}
+	}
+	move.Quotas = append(move.Quotas, storedQuotas(windows)...)
+	return nil
+}
+
+func storedQuotas(windows map[providers.QuotaKey]providers.QuotaWindow) []storage.ProviderQuota {
+	var quotas []storage.ProviderQuota
+	for key, window := range windows {
+		quotas = append(quotas, storage.ProviderQuota{Provider: key.Adapter, Model: key.Model, RenewsAt: window.End, Reason: window.Reason})
+	}
+	return quotas
+}
+
+// CloseChoices closes until a time the choices of a step that a pause found all
+// spent. member is who runs a step that names a role.
+func CloseChoices(windows map[providers.QuotaKey]providers.QuotaWindow, cfg workflows.Catalog, step workflows.Step, member string, exhausted []string, until time.Time, reason string) {
+	id := step.Profile
+	if step.Role != "" {
+		id = cfg.Team[member].Profile
+	}
+	profile := cfg.Profiles[id]
+	for _, choice := range profile.Choices() {
+		key := providers.QuotaKey{Adapter: choice.Adapter, Model: choice.Model}
+		if slices.Contains(exhausted, models.ChoiceName(profile, choice)) && until.After(windows[key].End) {
+			windows[key] = providers.QuotaWindow{End: until, Reason: reason}
+		}
+	}
+}
+
+// planLimit checks a limit against the revision that the task has now. A
+// publication may have moved it while the attempt ran on attempt.Revision: it
+// then goes on at once if that revision has another choice with quota. It fills
+// in notice the revision it read and the limits to keep closed.
+func (h *Runner) planLimit(ctx context.Context, attempt tasks.Task, notice *storage.QuotaNotice, until time.Time, reason string) error {
+	notice.Revision, notice.Skip = "", nil
+	task, err := h.Store.Get(ctx, attempt.ID)
+	if err != nil {
+		return err
+	}
+	if task.Revision == attempt.Revision {
+		notice.Revision = task.Revision
+		return nil
+	}
+	ran, err := h.catalogOf(ctx, attempt.Revision)
+	if err != nil {
+		return err
+	}
+	next, err := h.catalogOf(ctx, task.Revision)
+	if err != nil {
+		return err
+	}
+	taken, err := h.History.Taken(ctx, task.ID, next.TaskWorkflow(task.Project, task.Workflow))
+	if err != nil {
+		return err
+	}
+	move := storage.Repin{Task: task}
+	err = h.PlanQuotaMove(ctx, &move, next, taken, func(windows map[providers.QuotaKey]providers.QuotaWindow, index int, member string) error {
+		steps := ran.TaskWorkflow(task.Project, task.Workflow).Steps
+		if len(notice.Exhausted) > 0 {
+			if index < len(steps) {
+				CloseChoices(windows, ran, steps[index], member, notice.Exhausted, until, reason)
+			}
+		} else if key := (providers.QuotaKey{Adapter: notice.Provider, Model: notice.Model}); until.After(windows[key].End) {
+			windows[key] = providers.QuotaWindow{End: until, Reason: reason}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	notice.Revision = task.Revision
+	if move.Wake {
+		notice.Skip = move.Quotas
+	}
+	return nil
+}
+
+func (h *Runner) catalogOf(ctx context.Context, id string) (workflows.Catalog, error) {
+	revision, err := h.Store.Revision(ctx, id)
+	if err != nil {
+		return workflows.Catalog{}, err
+	}
+	return h.Catalogs.Catalog(revision)
 }

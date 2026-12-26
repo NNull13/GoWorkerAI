@@ -145,7 +145,7 @@ func (r *Run) Hold(ctx context.Context, step workflows.Step, index int) (string,
 		return "", err
 	}
 	// Authority may have changed while the task waited.
-	if err := r.Assigner.Guard.RequireStep(ctx, r.task, r.Cfg, step.ID); err != nil {
+	if err := r.Assigner.Guard.ContinueStep(ctx, r.task, r.Cfg, step.ID); err != nil {
 		return "", err
 	}
 	return member, nil
@@ -162,6 +162,7 @@ func (r *Run) SkipExhausted(ctx context.Context, candidates []slots.Candidate) (
 	if err != nil {
 		return candidates, nil
 	}
+	r.Models.MergeQuotas(windows, r.Assigner.Now())
 	var open []slots.Candidate
 	var skipped []Skip
 	for _, candidate := range candidates {

@@ -19,6 +19,7 @@ type stepProfile struct {
 
 // Run is what a task has chosen to run its steps, across attempts.
 type Run struct {
+	quotas []storage.ProviderQuota
 	chosen map[stepProfile]providers.QuotaKey
 	// refusedBefore marks steps that already changed models in an earlier
 	// attempt, until the first invocation of this run consumes the mark.
@@ -27,13 +28,21 @@ type Run struct {
 
 // Restore reads the choices of earlier attempts.
 func (r *Run) Restore(ctx context.Context, db storage.Reader, task tasks.Task) error {
-	events, err := db.Events(ctx, task.ID, tasks.ModelSelected, tasks.ModelFallback)
+	events, err := db.Events(ctx, task.ID, tasks.ModelSelected, tasks.ModelFallback, tasks.TaskRepinned)
 	if err != nil {
 		return err
 	}
 	r.chosen = make(map[stepProfile]providers.QuotaKey)
 	r.refusedBefore = make(map[stepProfile]bool)
 	for _, event := range events {
+		if event.Kind == tasks.TaskRepinned {
+			var move struct{ Quotas []storage.ProviderQuota }
+			if err := json.Unmarshal(event.Data, &move); err != nil {
+				return err
+			}
+			r.quotas = append(r.quotas, move.Quotas...)
+			continue
+		}
 		var choice struct {
 			Profile, Provider, Model, To string
 			ToProvider                   string `json:"to_provider"`

@@ -19,6 +19,7 @@ func TestApplyAsksForConfirmation(t *testing.T) {
 		wantExit int
 	}{
 		{"accepted", true, "y\n", nil, 2, 0},
+		{"accepted with repin", true, "y\n", []string{"--repin"}, 2, 0},
 		{"refused", true, "\n", nil, 1, 1},
 		{"no answer", true, "", nil, 1, 1},
 		{"without a terminal", false, "", nil, 1, 4},
@@ -39,6 +40,9 @@ func TestApplyAsksForConfirmation(t *testing.T) {
 			for _, r := range seen() {
 				if r.Method != http.MethodGet {
 					bodies = append(bodies, r.Body)
+					if strings.Contains(r.Body, `"repin":true`) != (len(tt.args) > 0) {
+						t.Errorf("unexpected repin choice in %s", r.Body)
+					}
 				}
 			}
 			if len(bodies) != tt.wantPuts || strings.Contains(bodies[0], `"confirm":true`) {
@@ -47,7 +51,7 @@ func TestApplyAsksForConfirmation(t *testing.T) {
 			if tt.wantPuts == 2 && !strings.Contains(bodies[1], `"confirm":true`) {
 				t.Errorf("second request = %s, want it confirmed", bodies[1])
 			}
-			for _, want := range []string{"more tasks at once (max_slots)", "project shop: more tasks at once", "profile dev: ", "flow implement in project shop: ", "the rule diff.max_lines allows more", "t_0007", "[y/N]"} {
+			for _, want := range []string{"more tasks at once (max_slots)", "project shop: more tasks at once", "profile dev: ", "flow implement in project shop: ", "the rule diff.max_lines allows more", "t_0007", "--repin", "[y/N]"} {
 				if strings.Contains(prompt.String(), want) != tt.tty {
 					t.Errorf("prompt = %q, want %q in it = %t", prompt.String(), want, tt.tty)
 				}

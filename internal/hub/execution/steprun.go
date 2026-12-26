@@ -362,7 +362,7 @@ func (s *StepRun) incomplete(ctx context.Context, profile workflows.Profile, log
 // recordContinuation stores that the agent goes on with unfinished work. It
 // fails when the authority of the step changed or its continuations are spent.
 func (s *StepRun) recordContinuation(ctx context.Context, done invocation, profile workflows.Profile) error {
-	if err := s.require(ctx, s.Step.ID); err != nil {
+	if err := s.Runner.Guard.ContinueStep(ctx, s.task, s.Cfg, s.Step.ID); err != nil {
 		return err
 	}
 	next := storage.Continuation{StepID: s.Step.ID, Profile: s.Step.Profile, Provider: profile.Adapter, PreviousLog: done.evidence.Log, FixAttempt: s.fixAttempt}

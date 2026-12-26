@@ -2,10 +2,14 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
+
+// ErrRepinStale asks the publisher to recompute moves after a task advanced.
+var ErrRepinStale = errors.New("task changed during publication")
 
 // MaxTaskInputsBytes bounds the canonical inputs stored for a task.
 const MaxTaskInputsBytes = 128 << 10
@@ -44,9 +48,10 @@ type Request struct {
 
 // Gate describes an approval a task pauses on.
 type Gate struct {
-	Hash    string
-	Subject json.RawMessage
-	Expires time.Time
+	Revision string
+	Hash     string
+	Subject  json.RawMessage
+	Expires  time.Time
 	// Session is the provider session of the last agent before the gate.
 	// An unnamed revision may resume it. It may be empty.
 	Session string
@@ -271,10 +276,26 @@ type TaskAudit struct {
 	Approvals []tasks.Approval
 }
 
-// QuotaNotice attributes a quota pause to its provider and deadline type.
+// Repin identifies a task checked against the proposed revision.
+type Repin struct {
+	Conflict string
+	Task     tasks.Task
+	Wake     bool
+	Quotas   []ProviderQuota
+}
+
+// QuotaNotice attributes a pause to a provider or to the revision of the
+// attempt that saw an authority change.
 type QuotaNotice struct {
+	AttemptRevision         string
 	Provider, Reason, Model string
 	Exhausted               []string
+	// Revision is the one a limit was checked against. The pause fails with
+	// ErrRepinStale if the task has another one by then.
+	Revision string
+	// Skip holds the limits to keep closed when the task is queued at once: after
+	// a limit that another choice gets around, or after a move cut the attempt.
+	Skip []ProviderQuota
 }
 
 // ProviderModel names an adapter and one of its models, or its default model
@@ -291,6 +312,7 @@ type ProviderQuota struct {
 // DispatchLimits sets the global slot limit and the project reservation limits.
 // Projects absent from MaxParallel use a limit of one.
 type DispatchLimits struct {
+	Repins      []Repin
 	MaxSlots    int
 	MaxParallel map[string]int
 	// Triggers maps active trigger IDs to their source identity.

@@ -94,7 +94,7 @@ func wireUsage(report reading.UsageReport) client.UsageReport {
 }
 
 func wireRevision(value tasks.Revision) client.Revision {
-	return client.Revision{ID: value.ID, Data: value.Data}
+	return client.Revision{ID: value.ID, Data: value.Data, Repinned: value.Repinned, RepinConflicts: value.RepinConflicts}
 }
 
 func wireEvent(value tasks.Event, taskID *string) client.Event {

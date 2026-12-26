@@ -170,7 +170,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | Method and path | Purpose | Token |
 | --- | --- | --- |
 | `GET /config` | Active revision. 404 when none. | `operate` |
-| `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required |
+| `POST /config` | Publish `{expected, config, confirm?, repin?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required |
 | `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | `operate` |
 | `GET /hub` | Read the hub's dispatch state and active revision. | `operate` |
 | `GET /whoami` | The `{actor, scope, expires_at?}` of the token the request carries. `scope` is `all` or `operate`. `expires_at` is set for a scoped token. | `operate` |
@@ -280,6 +280,8 @@ The response is `{"accepted":true}` with `task_id` for a retry and `branch` and 
 `POST /resume` returns `CONFLICT` naming the unresolved task and its commands until every interruption that paused dispatch is reconciled. `POST /resume?force=true` overrides that check and records `resume_forced`. Neither releases a held project. The answer lists the projects still held in `held`, as `GET /hub` does.
 
 ### Repin
+
+Only a person can publish with `POST /config`. Set `repin: true` to move the unfinished tasks whose remaining steps would lose authority, plus tasks already held for `config_changed`. The usual `expected` and `confirm` checks still apply. The choice covers only this publication. The revision response includes `repinned` (task IDs) and `repin_conflicts` (task ID to reason), omitting empty fields. A conflict leaves that task on its old revision and does not fail publication. Running tasks finish their current step, including its continuations, fix attempts and model fallbacks, and switch at the next one. The exception is a running step whose own authority changed: it gets no further continuation, fix attempt or fallback under the old permissions, and goes on under the new revision without waiting for a person. A pending approval or one approved but still queued is superseded and reopened under the new policy. Quota pauses retain their deadline unless a new choice can run sooner.
 
 Before each step, and before each continuation, fix attempt, and model fallback within a step, the executor compares that step's authority in the task's revision with the active revision. The authority covers:
 

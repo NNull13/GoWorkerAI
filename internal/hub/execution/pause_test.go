@@ -441,6 +441,15 @@ func TestQuotaDuringFixAttributesAgent(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Provider != "fake" || rows[0].Reason != "retry_window" || paused.Step == 0 {
 		t.Fatalf("fix pause = %+v, quota = %+v, %v", paused, rows, err)
 	}
+	changed := strings.Replace(cfg, "fake-check", "updated-check", 1)
+	moved, moveErr := h.Apply(t.Context(), []byte(changed), task.Revision, true, true)
+	if moveErr != nil || len(moved.Repinned) != 1 {
+		t.Fatalf("move = %+v, %v", moved, moveErr)
+	}
+	held, readErr := db.Get(t.Context(), task.ID)
+	if readErr != nil || held.Status != tasks.Paused || !held.ResumeAt.Equal(paused.ResumeAt) {
+		t.Fatalf("held = %+v, %v", held, readErr)
+	}
 }
 
 func TestQuotaResetInThePastWaitsFifteenMinutes(t *testing.T) {

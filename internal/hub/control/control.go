@@ -355,7 +355,7 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	if err := continues(pinned, next, task, taken); err != nil {
+	if err := Continues(pinned, next, task, taken); err != nil {
 		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s cannot move to the published configuration: %v", id, err)
 	}
 	// The step must not try again the provider whose limit paused it.
@@ -369,8 +369,8 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	return task, err
 }
 
-// continues reports why next cannot continue task where pinned left it.
-func continues(pinned, next workflows.Catalog, task tasks.Task, taken workflows.Taken) error {
+// Continues reports why next cannot continue task where pinned left it.
+func Continues(pinned, next workflows.Catalog, task tasks.Task, taken workflows.Taken) error {
 	if name, _ := task.Branch(); name != "" {
 		if _, ok := next.FindWorkflow(task.Workflow); !ok {
 			return fmt.Errorf("it no longer has branch %s; publish one that does, or cancel task %s and submit it again", name, task.ParentID)

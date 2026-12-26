@@ -2,12 +2,16 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/control"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/triggering"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -18,6 +22,11 @@ import (
 
 // Publish validates and activates an immutable revision after checking authority.
 func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm bool) (tasks.Revision, error) {
+	return h.Apply(ctx, data, expect, confirm, false)
+}
+
+// Apply publishes a revision and optionally moves affected tasks with it.
+func (h *Hub) Apply(ctx context.Context, data []byte, expect string, confirm, repin bool) (tasks.Revision, error) {
 	if expect == "" {
 		return tasks.Revision{}, &fault.Error{Kind: fault.ExpectRequired, Err: errors.New("provide the expected active revision or none")}
 	}
@@ -75,12 +84,25 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 			}
 			message := "authority changed in " + strings.Join(changed, ", ")
 			if len(stops) > 0 {
-				message += "; tasks " + strings.Join(stops, ", ") + " stop before their changed steps until repinned"
+				message += "; tasks " + strings.Join(stops, ", ") + " stop before their changed steps unless moved with --repin or goworker repin TASK"
 			}
 			return tasks.Revision{}, &fault.Error{Kind: fault.AuthorityConfirmation, Err: fmt.Errorf("%s; review the manifest and apply with --yes", message), Changes: changed, Stops: stops}
 		}
 	}
-	revision, err := h.PublishCatalog(ctx, expect, data, next)
+	var revision tasks.Revision
+	for {
+		var moves []storage.Repin
+		if repin {
+			moves, err = h.planRepins(ctx, next)
+			if err != nil {
+				return tasks.Revision{}, err
+			}
+		}
+		revision, err = h.PublishCatalog(ctx, expect, data, next, moves...)
+		if !errors.Is(err, storage.ErrRepinStale) {
+			break
+		}
+	}
 	if errors.Is(err, storage.ErrConflict) {
 		return tasks.Revision{}, &fault.Error{Kind: fault.RevisionConflict, Err: err}
 	}
@@ -92,6 +114,52 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		h.notify.Signal()
 	}
 	return revision, err
+}
+
+func (h *Hub) planRepins(ctx context.Context, next workflows.Catalog) ([]storage.Repin, error) {
+	if err := h.KeepQuotas(ctx); err != nil {
+		return nil, err
+	}
+	var moves []storage.Repin
+	var planErr error
+	_, err := h.affected(ctx, next, func(task tasks.Task, pinned workflows.Catalog, taken workflows.Taken) {
+		if planErr != nil {
+			return
+		}
+		check := task
+		if check.Status == tasks.Running {
+			check.Step++
+		}
+		move := storage.Repin{Task: task}
+		if why := control.Continues(pinned, next, check, taken); why != nil {
+			move.Conflict = why.Error()
+		} else if task.CanRepin() && task.Reason != tasks.PauseConfigChanged {
+			planErr = h.PlanQuotaMove(ctx, &move, next, taken, func(windows map[providers.QuotaKey]providers.QuotaWindow, index int, member string) error {
+				return h.addExhausted(ctx, windows, task, pinned, index, member)
+			})
+		}
+		moves = append(moves, move)
+	})
+	return moves, errors.Join(err, planErr)
+}
+
+// addExhausted closes the choices that a pause found all spent. Stored quota
+// windows leave such a pause out, so a restart forgets them.
+func (h *Hub) addExhausted(ctx context.Context, windows map[providers.QuotaKey]providers.QuotaWindow, task tasks.Task, pinned workflows.Catalog, index int, member string) error {
+	steps := pinned.TaskWorkflow(task.Project, task.Workflow).Steps
+	if !task.ResumeAt.After(h.now()) || index >= len(steps) {
+		return nil
+	}
+	events, err := h.db.Events(ctx, task.ID, tasks.EventKind(tasks.Paused))
+	if err != nil || len(events) == 0 {
+		return err
+	}
+	var pause struct{ Exhausted []string }
+	if err := json.Unmarshal(events[len(events)-1].Data, &pause); err != nil {
+		return err
+	}
+	execution.CloseChoices(windows, pinned, steps[index], member, pause.Exhausted, task.ResumeAt, task.Reason)
+	return nil
 }
 
 // PublishFunction turns a draft on: it goes into the configuration, for the team
@@ -140,13 +208,18 @@ func (h *Hub) DiscardFunction(ctx context.Context, name string) error {
 // those with a step left to run whose authority differs in next. A step that
 // waits on a decision may still run.
 func (h *Hub) StoppedTasks(ctx context.Context, next workflows.Catalog) ([]string, error) {
+	return h.affected(ctx, next, nil)
+}
+
+// affected also visits existing configuration holds when planning moves.
+func (h *Hub) affected(ctx context.Context, next workflows.Catalog, visit func(tasks.Task, workflows.Catalog, workflows.Taken)) ([]string, error) {
 	list, err := h.db.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var stops []string
 	for _, task := range list {
-		if task.Status.Terminal() || task.Status == tasks.Cancelling || task.Reason == tasks.PauseConfigChanged {
+		if task.Status.Terminal() || task.Status == tasks.Cancelling || visit == nil && task.Reason == tasks.PauseConfigChanged {
 			continue
 		}
 		revision, err := h.db.Revision(ctx, task.Revision)
@@ -162,6 +235,10 @@ func (h *Hub) StoppedTasks(ctx context.Context, next workflows.Catalog) ([]strin
 		if err != nil {
 			return nil, err
 		}
+		if task.Reason == tasks.PauseConfigChanged {
+			visit(task, pinned, taken)
+			continue
+		}
 		for i := task.Step; i < len(workflow.Steps); i++ {
 			step := workflow.Steps[i]
 			if _, decided := taken[step.ID]; decided || workflow.Route(i, taken) == workflows.RouteSkips {
@@ -169,6 +246,9 @@ func (h *Hub) StoppedTasks(ctx context.Context, next workflows.Catalog) ([]strin
 			}
 			if !authority.SameStep(pinned, next, task.Project, task.Workflow, step.ID) {
 				stops = append(stops, task.ID)
+				if visit != nil {
+					visit(task, pinned, taken)
+				}
 				break
 			}
 		}

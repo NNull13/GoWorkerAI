@@ -214,18 +214,22 @@ func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time
 			fields["exhausted"] = notice[0].Exhausted
 		}
 	}
-	return s.pause(ctx, id, attempt, resumeAt, session, reason, fields)
+	var moved storage.QuotaNotice
+	if len(notice) > 0 {
+		moved = notice[0]
+	}
+	return s.pause(ctx, id, attempt, resumeAt, session, reason, moved, fields)
 }
 
 // PauseDecision closes the attempt and holds the task until a person chooses
 // the path of its current step.
 func (s *Store) PauseDecision(ctx context.Context, id, attempt, session string, question json.RawMessage) error {
-	return s.pause(ctx, id, attempt, time.Time{}, session, tasks.PauseDecisionNeeded, map[string]any{"decision": question})
+	return s.pause(ctx, id, attempt, time.Time{}, session, tasks.PauseDecisionNeeded, storage.QuotaNotice{}, map[string]any{"decision": question})
 }
 
 // pause closes the attempt and records why its task is held. fields are the
 // rest of the data of the paused event.
-func (s *Store) pause(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, fields map[string]any) error {
+func (s *Store) pause(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, moved storage.QuotaNotice, fields map[string]any) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -252,6 +256,9 @@ func (s *Store) pause(ctx context.Context, id, attempt string, resumeAt time.Tim
 		if task.Status == tasks.Cancelling {
 			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{}, storage.HoldAll)
 		}
+		if moved.Revision != "" && moved.Revision != task.Revision {
+			return storage.ErrRepinStale
+		}
 		now := s.nowMillis()
 		if _, err := tx.ExecContext(ctx, "DELETE FROM slots WHERE task_id = ?", taskNum); err != nil {
 			return err
@@ -263,6 +270,29 @@ func (s *Store) pause(ctx context.Context, id, attempt string, resumeAt time.Tim
 			SET status = 'paused', reason = ?, resume_at = ?, provider_session = NULLIF(?, '')
 			WHERE id = ?`, reason, resumeMillis, session, taskNum); err != nil {
 			return err
+		}
+		ready := ""
+		switch {
+		case reason == tasks.PauseConfigChanged:
+			// Publication moved the pin while this attempt was using its old catalog.
+			if moved.AttemptRevision != "" && task.Revision != moved.AttemptRevision {
+				ready = "repinned"
+			}
+		case len(moved.Skip) > 0:
+			ready = tasks.ReadyLimitSkipped
+		}
+		if ready != "" {
+			if len(moved.Skip) > 0 {
+				// Saved like the limits of a publication, so no restart forgets them.
+				skip, err := json.Marshal(map[string]any{"from": task.Revision, "to": task.Revision, "quotas": moved.Skip})
+				if err != nil {
+					return err
+				}
+				if err := record(ctx, tx, taskNum, attemptNum, task.Step, tasks.TaskRepinned, skip, now); err != nil {
+					return err
+				}
+			}
+			return readyRepinned(ctx, tx, task, ready, now)
 		}
 		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.Paused), data, now)
 	})
@@ -373,24 +403,42 @@ func (s *Store) Repin(ctx context.Context, id, revision string) (tasks.Task, err
 		if !held.CanRepin() {
 			return storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, held.Status)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET revision_id = ?, status = 'ready', reason = '', resume_at = NULL WHERE id = ?", revision, taskNum); err != nil {
-			return err
-		}
-		reason := "repinned"
-		if held.Reason != tasks.PauseConfigChanged {
-			reason = tasks.ReadyLimitSkipped
-		}
-		now := s.nowMillis()
-		if err := recordFields(ctx, tx, taskNum, 0, held.Step, tasks.TaskRepinned, map[string]string{"from": held.Revision, "to": revision}, now); err != nil {
-			return err
-		}
-		if err := recordFields(ctx, tx, taskNum, 0, held.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": reason}, now); err != nil {
+		if err := repinTask(ctx, tx, held, revision, true, nil, s.nowMillis()); err != nil {
 			return err
 		}
 		task, err = getTask(ctx, tx, taskNum)
 		return err
 	})
 	return task, err
+}
+
+func repinTask(ctx context.Context, tx *sql.Tx, task tasks.Task, revision string, wake bool, quotas []storage.ProviderQuota, now int64) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET revision_id = ? WHERE id = ?", revision, task.Seq); err != nil {
+		return err
+	}
+	fields := map[string]any{"from": task.Revision, "to": revision}
+	if len(quotas) > 0 {
+		fields["quotas"] = quotas
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	if err := record(ctx, tx, task.Seq, 0, task.Step, tasks.TaskRepinned, data, now); err != nil || !wake {
+		return err
+	}
+	reason := "repinned"
+	if task.Reason != tasks.PauseConfigChanged {
+		reason = tasks.ReadyLimitSkipped
+	}
+	return readyRepinned(ctx, tx, task, reason, now)
+}
+
+func readyRepinned(ctx context.Context, tx *sql.Tx, task tasks.Task, reason string, now int64) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", task.Seq); err != nil {
+		return err
+	}
+	return recordFields(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": reason}, now)
 }
 
 // ActiveProviderQuotas returns active single-model profile pauses for status reporting.

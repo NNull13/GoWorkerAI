@@ -33,9 +33,28 @@ func (h *Guard) CheckCancellation(ctx context.Context, id string) error {
 // RequireStep refuses to run a step whose authority in the active revision
 // differs from the task's own revision, so the task stops for a repin.
 func (h *Guard) RequireStep(ctx context.Context, task tasks.Task, pinned workflows.Catalog, step string) error {
+	current, err := h.Store.Get(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	if current.Status == tasks.Cancelling {
+		return storage.ErrCancelRequested
+	}
+	if current.Revision != task.Revision {
+		return &ChangedError{step: step}
+	}
+	return h.checkAuthority(ctx, task, pinned, step)
+}
+
+// ContinueStep checks cancellation and authority without switching attempts mid-step.
+func (h *Guard) ContinueStep(ctx context.Context, task tasks.Task, pinned workflows.Catalog, step string) error {
 	if err := h.CheckCancellation(ctx, task.ID); err != nil {
 		return err
 	}
+	return h.checkAuthority(ctx, task, pinned, step)
+}
+
+func (h *Guard) checkAuthority(ctx context.Context, task tasks.Task, pinned workflows.Catalog, step string) error {
 	ok, err := h.SameStepAuthority(ctx, task, pinned, step)
 	if err != nil {
 		return err

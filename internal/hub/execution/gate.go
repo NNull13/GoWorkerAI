@@ -50,10 +50,13 @@ func (r *TaskRun) gate(ctx context.Context, index int) error {
 	h.Approvals.Gates.RLock()
 	defer h.Approvals.Gates.RUnlock()
 	err = h.Store.PauseApproval(ctx, r.task.ID, r.task.AttemptID, storage.Gate{
-		Hash: evidence.Digest(subject), Subject: value,
+		Revision: r.task.Revision, Hash: evidence.Digest(subject), Subject: value,
 		Expires: h.Now().Add(workflows.EffectiveRails(r.Cfg, r.task.Project, r.task.Workflow).Approval.Timeout),
 		Session: r.output.SessionToKeep(), MaxRevisions: step.RevisionLimit(),
 	})
+	if errors.Is(err, storage.ErrRepinStale) {
+		return r.require(ctx, step.ID)
+	}
 	if err != nil {
 		return err
 	}

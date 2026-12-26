@@ -44,14 +44,14 @@ On a terminal the commands answer with text and name the command to run next. In
 
 No branch moves until you run `goworker deliver NEWTASK`, also under `rails.git.integrate`: a resolution is never delivered automatically. Its work has the history of the target, so it lands with `--merge` and with `--squash`. With `--merge` the history also has the intermediate commit with the markers.
 
-- Running the command again returns the same task while that task can still be delivered.
-- When the work merges cleanly, or was already delivered, the command says so and creates nothing.
-- If the new task fails, or is rejected or cancelled, run `goworker resolve TASK` again for a fresh one. It cannot be resubmitted or retried, because the copy would lack the merge. Recover an interrupted one with `goworker recover keep` or `discard`, then run `goworker resolve TASK`.
-- If the branch moves again, the new task goes on with the merge it started with. When its own delivery conflicts, run `goworker resolve NEWTASK`.
+- Running the command again returns the same task while that task can still be delivered. When the work merges cleanly, or was already delivered, the command says so and creates nothing.
+- If the new task fails, or is rejected or cancelled, run `goworker resolve TASK` again for a fresh one. It cannot be resubmitted or retried, because the copy would lack the merge. Recover an interrupted one with `goworker recover keep` or `discard`, then run `goworker resolve TASK`. If the branch moves again, the new task goes on with the merge it started with. When its own delivery conflicts, run `goworker resolve NEWTASK`.
 - An approval of a change that still has conflict markers is blocked, so approving it needs a reason. Work with markers is never delivered: run `goworker resolve TASK` again.
 - A file that was deleted or renamed on one side, or is binary, has no markers. The agents decide what it becomes, and the approval asks a person to check it. A workflow without an approval asks nobody, so read `goworker diff` before you deliver.
 
 ## Paused tasks
+
+After reviewing permissions, run `goworker config apply goworker.yaml --repin` to move tasks this revision would stop and those already paused for `config_changed`. Running tasks finish their step first. Review any reopened approval under the new policy, even if you approved it before the task resumed. Tasks waiting for quota keep their reset time unless another provider or model is available sooner. The choice survives a daemon restart and applies only to this revision. The command lists moved tasks and explains any conflicts. Conflicts leave those tasks stopped but allow publication to succeed. Without `--repin`, use `goworker repin TASK` for each stopped task.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |

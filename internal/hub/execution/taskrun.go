@@ -249,7 +249,7 @@ func (r *TaskRun) repair(ctx context.Context, step workflows.Step, index int, fa
 		if err := r.fix(ctx, fixStep, index-1, attempt, failed); err != nil {
 			return workflows.StepEvidence{}, err
 		}
-		if err := r.require(ctx, step.ID); err != nil {
+		if err := r.Runner.Guard.ContinueStep(ctx, r.task, r.Cfg, step.ID); err != nil {
 			return workflows.StepEvidence{}, err
 		}
 		data, _, err := r.runStep(ctx, step, index, attempt, nil)
@@ -262,7 +262,8 @@ func (r *TaskRun) repair(ctx context.Context, step workflows.Step, index int, fa
 
 // fix runs the agent step at position index again to repair a failed check.
 func (r *TaskRun) fix(ctx context.Context, step workflows.Step, index, attempt int, failed *CheckError) error {
-	if err := r.require(ctx, step.ID); err != nil {
+	// The repair is part of the check step, which a move lets finish.
+	if err := r.Runner.Guard.ContinueStep(ctx, r.task, r.Cfg, step.ID); err != nil {
 		return err
 	}
 	started := struct {
@@ -332,6 +333,12 @@ func (r *TaskRun) runStep(ctx context.Context, step workflows.Step, index, fixAt
 	}
 	if step.Kind == workflows.StepAgent && len(profile.Choices()) > 1 {
 		return r.runWithFallback(ctx, run, profile, checkpoint, newStream)
+	}
+	if step.Kind == workflows.StepAgent {
+		if limit := r.models.SavedLimit(profile, r.Runner.Now()); !limit.End.IsZero() {
+			r.output.Quota = storage.QuotaNotice{Provider: profile.Adapter, Model: profile.Model, Reason: limit.Reason}
+			return workflows.StepEvidence{}, "", &agents.QuotaError{ResumeAt: limit.End, Message: "provider quota is exhausted"}
+		}
 	}
 	run.Stream = newStream()
 	run.Stream.ResumeRevision = output.RevisionSession(checkpoint, step.Profile, run.Stream.Seat())
@@ -403,7 +410,7 @@ func (r *TaskRun) runWithFallback(ctx context.Context, run StepRun, profile work
 			}
 			r.output.Pending = r.output.Pending[1:]
 		}
-		if err := r.require(ctx, run.Step.ID); err != nil {
+		if err := r.Runner.Guard.ContinueStep(ctx, r.task, r.Cfg, run.Step.ID); err != nil {
 			return workflows.StepEvidence{}, "", err
 		}
 	}

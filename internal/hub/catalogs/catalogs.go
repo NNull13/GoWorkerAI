@@ -95,13 +95,13 @@ func (m *Memo) remember(id string, cat workflows.Catalog) {
 
 // PublishCatalog stores data as the active revision when expected still is the active
 // one.
-func (h *Catalogs) PublishCatalog(ctx context.Context, expected string, data []byte, cat workflows.Catalog) (tasks.Revision, error) {
+func (h *Catalogs) PublishCatalog(ctx context.Context, expected string, data []byte, cat workflows.Catalog, repins ...storage.Repin) (tasks.Revision, error) {
 	// Hold the memo lock across publication so readers of the new revision
 	// reuse the catalog already validated by the publish request.
 	m := &h.Memo
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	limits := storage.DispatchLimits{
+	limits := storage.DispatchLimits{Repins: repins,
 		MaxSlots:    cat.MaxSlots,
 		MaxParallel: make(map[string]int, len(cat.Projects)),
 		Triggers:    make(map[string]string, len(cat.Triggers)),

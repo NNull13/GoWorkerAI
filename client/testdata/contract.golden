@@ -404,6 +404,7 @@ type PublishConfigRequest struct
 type PublishConfigRequest.Config json.RawMessage json:"config"
 type PublishConfigRequest.Confirm bool json:"confirm"
 type PublishConfigRequest.Expected string json:"expected"
+type PublishConfigRequest.Repin bool json:"repin,omitempty"
 type PublishFunctionRequest struct
 type PublishFunctionRequest.Confirm bool json:"confirm,omitempty"
 type Recovery struct
@@ -507,6 +508,8 @@ type ResumeResult.Resumed bool json:"resumed"
 type Revision struct
 type Revision.Data []byte json:"data"
 type Revision.ID string json:"id"
+type Revision.RepinConflicts map[string]string json:"repin_conflicts,omitempty"
+type Revision.Repinned []string json:"repinned,omitempty"
 type SecretList struct
 type SecretList.Names []string json:"names"
 type SecretRequest struct

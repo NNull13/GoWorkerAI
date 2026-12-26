@@ -47,6 +47,9 @@ func (s *Store) PauseApproval(ctx context.Context, id, attempt string, gate stor
 		if task.Status == tasks.Cancelling {
 			return storage.ErrCancelRequested
 		}
+		if gate.Revision != "" && gate.Revision != task.Revision {
+			return storage.ErrRepinStale
+		}
 		now := s.nowMillis()
 		var approvalNum int64
 		if err := tx.QueryRowContext(ctx, `INSERT INTO approvals
@@ -258,20 +261,44 @@ func (s *Store) Supersede(ctx context.Context, id, hash string) error {
 		if hash != approval.Hash || (!atPendingGate && !atApprovedGate) {
 			return fmt.Errorf("%w: approval %s cannot be superseded", storage.ErrConflict, id)
 		}
-		now := s.nowMillis()
-		result, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'superseded', decided_at = ?
-			WHERE id = ? AND state = ? AND subject_hash = ?`, now, approvalNum, approval.State, hash)
-		if err != nil {
-			return err
-		}
-		if err := requireChange(result); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = ? WHERE id = ?", approval.Step, taskNum); err != nil {
-			return err
-		}
-		return recordFields(ctx, tx, taskNum, attemptNum, approval.Step, tasks.ApprovalSuperseded, map[string]string{"approval_id": id}, now)
+		return supersede(ctx, tx, approval, approvalNum, taskNum, attemptNum, s.nowMillis())
 	})
+}
+
+// reopenGate invalidates only the latest unconsumed approval.
+func reopenGate(ctx context.Context, tx *sql.Tx, task tasks.Task, now int64) error {
+	var num int64
+	err := tx.QueryRowContext(ctx, "SELECT id FROM approvals WHERE task_id = ? ORDER BY id DESC LIMIT 1", task.Seq).Scan(&num)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	approval, taskNum, attemptNum, err := getApproval(ctx, tx, num)
+	if err != nil {
+		return err
+	}
+	if (approval.State == tasks.Pending && task.Status == tasks.AwaitingApproval && task.Step == approval.Step) ||
+		(approval.State == tasks.Approved && task.Status == tasks.Ready && task.Step == approval.Step+1) {
+		return supersede(ctx, tx, approval, num, taskNum, attemptNum, now)
+	}
+	return nil
+}
+
+func supersede(ctx context.Context, tx *sql.Tx, approval tasks.Approval, approvalNum, taskNum, attemptNum, now int64) error {
+	result, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'superseded', decided_at = ?
+			WHERE id = ? AND state = ? AND subject_hash = ?`, now, approvalNum, approval.State, approval.Hash)
+	if err != nil {
+		return err
+	}
+	if err := requireChange(result); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = ? WHERE id = ?", approval.Step, taskNum); err != nil {
+		return err
+	}
+	return recordFields(ctx, tx, taskNum, attemptNum, approval.Step, tasks.ApprovalSuperseded, map[string]string{"approval_id": approval.ID}, now)
 }
 
 // Expire marks a pending approval expired once its deadline is reached.

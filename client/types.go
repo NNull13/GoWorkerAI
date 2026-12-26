@@ -7,12 +7,19 @@ import (
 
 // Revision is an immutable configuration revision.
 type Revision struct {
-	ID   string `json:"id"`
-	Data []byte `json:"data"` // The daemon sends the canonical JSON bytes as a base64 string.
+	// Repinned lists the unfinished tasks that moved to this revision, and
+	// RepinConflicts says why the others could not. Only a publication with
+	// Repin sets them.
+	Repinned       []string          `json:"repinned,omitempty"`
+	RepinConflicts map[string]string `json:"repin_conflicts,omitempty"`
+	ID             string            `json:"id"`
+	Data           []byte            `json:"data"` // The daemon sends the canonical JSON bytes as a base64 string.
 }
 
 // PublishConfigRequest contains the configuration and its publication condition.
 type PublishConfigRequest struct {
+	// Repin moves the tasks that the publication would stop to the new revision.
+	Repin    bool            `json:"repin,omitempty"`
 	Expected string          `json:"expected"` // The active revision ID or "none" if there is no active revision.
 	Config   json.RawMessage `json:"config"`
 	Confirm  bool            `json:"confirm"` // Confirms reviewed authority changes.

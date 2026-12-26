@@ -49,7 +49,39 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte, limit
 		if _, err := tx.ExecContext(ctx, "UPDATE hub_state SET active_revision_id = ?, max_slots = ?, updated_at = ?", revision.ID, limits.MaxSlots, now); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, 0, 0, 0, tasks.ConfigPublished, map[string]string{"revision": revision.ID}, now)
+		if err := recordFields(ctx, tx, 0, 0, 0, tasks.ConfigPublished, map[string]string{"revision": revision.ID}, now); err != nil {
+			return err
+		}
+		for _, move := range limits.Repins {
+			task, readErr := getTask(ctx, tx, move.Task.Seq)
+			if readErr != nil {
+				return readErr
+			}
+			if task.Status.Terminal() || task.Status == tasks.Cancelling {
+				continue
+			}
+			if task.Revision != move.Task.Revision || task.Step != move.Task.Step || task.Status != move.Task.Status || task.Reason != move.Task.Reason {
+				return storage.ErrRepinStale
+			}
+			if move.Conflict != "" {
+				if revision.RepinConflicts == nil {
+					revision.RepinConflicts = map[string]string{}
+				}
+				revision.RepinConflicts[task.ID] = move.Conflict
+				continue
+			}
+			if task.Status == tasks.AwaitingApproval || task.Status == tasks.Ready {
+				if err := reopenGate(ctx, tx, task, now); err != nil {
+					return err
+				}
+			}
+			wake := task.CanRepin() && (move.Wake || task.Reason == tasks.PauseConfigChanged)
+			if err := repinTask(ctx, tx, task, revision.ID, wake, move.Quotas, now); err != nil {
+				return err
+			}
+			revision.Repinned = append(revision.Repinned, task.ID)
+		}
+		return nil
 	})
 	if err != nil {
 		return tasks.Revision{}, err

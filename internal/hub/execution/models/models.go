@@ -72,6 +72,7 @@ func (h *Chooser) ChooseModel(ctx context.Context, task tasks.Task, profile work
 	if err != nil {
 		return err
 	}
+	run.MergeQuotas(windows, now)
 	for key, window := range refused {
 		if window.End.After(windows[key].End) || window.Login != nil {
 			windows[key] = window
@@ -164,4 +165,27 @@ func (h *Chooser) pick(ctx context.Context, profile workflows.Profile, available
 	default:
 		return available[0], "list_order", nil
 	}
+}
+
+// MergeQuotas restores active limits saved when a publication lifted a pause.
+func (r *Run) MergeQuotas(windows map[providers.QuotaKey]providers.QuotaWindow, now time.Time) {
+	if r == nil {
+		return
+	}
+	for _, quota := range r.quotas {
+		key := providers.QuotaKey{Adapter: quota.Provider, Model: quota.Model}
+		if quota.RenewsAt.After(now) && quota.RenewsAt.After(windows[key].End) {
+			windows[key] = providers.QuotaWindow{End: quota.RenewsAt, Reason: quota.Reason}
+		}
+	}
+}
+
+// SavedLimit reports whether a single choice is still closed after a move.
+func (r *Run) SavedLimit(profile workflows.Profile, now time.Time) providers.QuotaWindow {
+	if len(r.quotas) == 0 {
+		return providers.QuotaWindow{}
+	}
+	windows := map[providers.QuotaKey]providers.QuotaWindow{}
+	r.MergeQuotas(windows, now)
+	return providers.QuotaFor(windows, profile.Adapter, profile.Model)
 }
