@@ -521,6 +521,17 @@ var sendLaunch = launch{
 	rounds: [2][]string{{"job-first", "job-second"}, {"job-third", "job-second", "job-fourth"}},
 }
 
+// Its branches start from a change that the parent has not committed.
+var parallelLaunch = launch{
+	workflow: `{"projects":["repo"],"inputs":{"note":{"type":"string","max_bytes":8}},"steps":[
+    {"id":"plan","type":"agent","profile":"writer","allow_empty":true,"prompt":"Split the request."},
+    {"id":"work","type":"parallel"%s,"branches":[
+     {"name":"job-first","steps":[{"id":"first","type":"agent","profile":"writer","prompt":"Do job-first."}]},
+     {"name":"job-second","steps":[{"id":"second","type":"agent","profile":"writer","prompt":"Do job-second."}]}]}%s]}`,
+	rounds: [2][]string{{"job-first", "job-second"}, {"job-first", "job-second"}},
+	joins:  true,
+}
+
 // killCase is what happens around the kill, besides the restart.
 type killCase struct {
 	name, options string
@@ -531,6 +542,7 @@ type killCase struct {
 	breaks        bool // the second task fails
 	again         bool // the daemon dies in the second round of the step
 	leaves        bool // the parent does not wait
+	clashes       bool // both tasks change the same place
 	cutCancel     bool // the daemon dies when the cancel reached one child
 	// publish changes the configuration between the two daemons.
 	publish *strings.Replacer
@@ -554,6 +566,28 @@ func TestWorkflowSendRecoversFromAKill(t *testing.T) {
 	testKills(t, sendLaunch, append(slices.Clone(killCases), leaves))
 }
 
+// The kill before sending comes after the snapshot of the parent, and the one
+// before the result is recorded comes after the join.
+func TestParallelRecoversFromAKill(t *testing.T) {
+	clash := killCase{name: "conflict", options: `,"on_failure":"continue"`, want: tasks.Failed, clashes: true}
+	testKills(t, parallelLaunch, append(slices.Clone(killCases), clash))
+}
+
+// A branch belongs to its parent, so a person has to be able to go on from there.
+func TestParallelKeepsItsBranches(t *testing.T) {
+	early := []killPoint{sending, firstSent, allSent, parked}
+	testKills(t, parallelLaunch, []killCase{
+		{name: "a branch has other words", want: tasks.Succeeded, only: early, publish: strings.NewReplacer("Do job-second.", "Do job-second with care.")},
+		{name: "repinned to another access", want: tasks.Succeeded, only: early, repins: true, publish: strings.NewReplacer(`"access":"edit"`, `"access":"edit_and_run"`)},
+		{name: "the budget is smaller than the batch", want: tasks.Succeeded, only: []killPoint{sending, firstSent},
+			publish: strings.NewReplacer(`"workflows":`, `"rails":{"budgets":{"children_per_objective":1}},"workflows":`)},
+	})
+}
+
+func TestParallelRecoversFromAKillDuringACancel(t *testing.T) {
+	testKills(t, parallelLaunch, cancelledAgain)
+}
+
 // What the step sends is settled when it starts to send.
 func TestWorkflowSendKeepsItsBatch(t *testing.T) {
 	const jobInputs, with = `"inputs":{"summary":`, `{"from":"item.text"}`
@@ -569,9 +603,11 @@ func TestWorkflowSendKeepsItsBatch(t *testing.T) {
 }
 
 func TestWorkflowSendRecoversFromAKillDuringACancel(t *testing.T) {
-	testKills(t, sendLaunch, []killCase{{name: "cancelled again", want: tasks.Cancelled, cancelBefore: true, cutCancel: true, cancelAfter: true,
-		only: []killPoint{allSent, batchKept, parked}}})
+	testKills(t, sendLaunch, cancelledAgain)
 }
+
+var cancelledAgain = []killCase{{name: "cancelled again", want: tasks.Cancelled, cancelBefore: true, cutCancel: true, cancelAfter: true,
+	only: []killPoint{allSent, batchKept, parked}}}
 
 // testKills kills the daemon at each point in each case, over a database file
 // and a Git project, and starts another one. No task may be lost or repeated.
@@ -624,7 +660,7 @@ func newKillTest(t *testing.T, l launch, tt killCase) *killTest {
 	k := &killTest{T: t, launch: l, tt: tt, root: hubtest.ParallelRepo(t), state: t.TempDir(), started: make(chan struct{}, 2)}
 	k.open()
 	gate := ""
-	if tt.again {
+	if tt.again || l.joins {
 		gate = `,{"id":"gate","type":"approval","of":["work"],"revise":"plan","policy":"always"}`
 	}
 	k.config = fmt.Sprintf(`{"apiVersion":"goworker/v1","max_slots":3,"projects":{"repo":{"root":%q,"max_parallel":3}},
@@ -693,12 +729,16 @@ func (k *killTest) agent(db *daemonStore) hubtest.FuncAgent {
 			}
 		}
 		if file != "" {
+			line := file
+			if k.tt.clashes && file != "seed" {
+				file = "collision"
+			}
 			// A job adds a line, so doing it twice shows.
 			f, err := os.OpenFile(filepath.Join(step.Workspace, file), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 			if err != nil {
 				return agents.Result{}, err
 			}
-			_, err = fmt.Fprintln(f, file)
+			_, err = fmt.Fprintln(f, line)
 			if err := errors.Join(err, f.Close()); err != nil {
 				return agents.Result{}, err
 			}
@@ -769,12 +809,7 @@ func (k *killTest) restart() {
 	}
 	hubtest.StartHub(k.T, k.hub)
 	if k.tt.repins {
-		if held := hubtest.WaitForStatus(k.T, k.db, k.parent, tasks.Paused); held.Reason != tasks.PauseConfigChanged {
-			k.Fatalf("parent = %+v", held)
-		}
-		if _, err := k.hub.Repin(k.Context(), k.parent); err != nil {
-			k.Fatal(err)
-		}
+		k.repin()
 	}
 	if k.tt.cancelAfter {
 		if err := k.hub.Cancel(k.Context(), k.parent); err != nil {
@@ -794,11 +829,38 @@ func (k *killTest) restart() {
 			k.Fatal(err)
 		}
 	}
-	if k.tt.again {
+	if (k.tt.again || k.joins) && k.tt.want == tasks.Succeeded {
 		hubtest.WaitForStatus(k.T, k.db, k.parent, tasks.AwaitingApproval)
 		k.decide(tasks.Approve)
 	}
 	hubtest.WaitForStatus(k.T, k.db, k.parent, k.tt.want)
+}
+
+// repin does what a person does until the parent is done: it moves each task
+// that stops for the new configuration to it.
+func (k *killTest) repin() {
+	k.Helper()
+	repinned := 0
+	for deadline := time.Now().Add(hubtest.Wait); ; time.Sleep(5 * time.Millisecond) {
+		parent := k.get(k.parent)
+		if parent.Status == tasks.AwaitingApproval || parent.Status.Terminal() {
+			break
+		}
+		if time.Now().After(deadline) {
+			k.Fatalf("parent = %+v after %d repins", parent, repinned)
+		}
+		for _, id := range append(sentChildren(k.T, k.db, k.parent, -1), k.parent) {
+			if task := k.get(id); task.Status == tasks.Paused && task.Reason == tasks.PauseConfigChanged {
+				if _, err := k.hub.Repin(k.Context(), id); err != nil {
+					k.Fatalf("task %s stays paused: %v", id, err)
+				}
+				repinned++
+			}
+		}
+	}
+	if repinned == 0 {
+		k.Error("no task stopped for the new configuration")
+	}
 }
 
 // check looks at everything that the parent left. sent are the children that
@@ -834,8 +896,12 @@ func (k *killTest) check(sent []string, at killPoint) {
 		if status == tasks.Succeeded {
 			runs = 1
 			branches = append(branches, "refs/heads/"+child.Delivery.Branch)
-			if got := k.file(child, jobOf(child)); !k.joins && got != jobOf(child) {
-				k.Errorf("file of %s = %q", id, got)
+			file := jobOf(child)
+			if k.tt.clashes {
+				file = "collision"
+			}
+			if got := k.file(child, file); !k.tt.again && got != jobOf(child) {
+				k.Errorf("%s of %s = %q", file, id, got)
 			}
 		}
 		if events, err := k.db.Events(ctx, id, tasks.StepCompleted); err != nil || len(events) != runs {
@@ -855,8 +921,19 @@ func (k *killTest) check(sent []string, at killPoint) {
 	if refs := strings.Fields(hubtest.RecoveryGit(k.T, k.root, "for-each-ref", "--format=%(refname)", "refs/goworker", "refs/heads/goworker")); !slices.Equal(refs, branches) {
 		k.Errorf("refs = %v, want %v", refs, branches)
 	}
+	if k.joins && k.tt.want == tasks.Succeeded {
+		k.checkJoined(parent)
+	}
 	switch k.tt.want {
 	case tasks.Failed:
+		if k.tt.clashes {
+			for _, part := range []string{"branch_conflict:", "collision", byTitle["job-first"].Delivery.Branch, byTitle["job-second"].Delivery.Branch} {
+				if !strings.Contains(parent.Reason, part) {
+					k.Errorf("reason = %q, want %q in it", parent.Reason, part)
+				}
+			}
+			break
+		}
 		if reason := "sent_task_failed: 1 of 2 tasks failed (" + byTitle["job-second"].ID + ")"; parent.Reason != reason {
 			k.Errorf("reason = %q, want %q", parent.Reason, reason)
 		}
@@ -873,6 +950,25 @@ func (k *killTest) get(id string) tasks.Task {
 		k.Fatal(err)
 	}
 	return task
+}
+
+// checkJoined looks for the work of each round, once, in the work of the parent.
+func (k *killTest) checkJoined(parent tasks.Task) {
+	k.Helper()
+	times := 1
+	if k.tt.again {
+		times = 2
+	}
+	for _, name := range []string{"seed", "job-first", "job-second"} {
+		want := strings.TrimSpace(strings.Repeat(name+"\n", times))
+		if k.tt.breaks && name == "job-second" {
+			if files := hubtest.RecoveryGit(k.T, k.root, "ls-tree", "--name-only", parent.Delivery.Branch); strings.Contains(files, name) {
+				k.Errorf("the parent has the work of a failed branch: %s", files)
+			}
+		} else if got := k.file(parent, name); got != want {
+			k.Errorf("%s = %q in the work of the parent, want %q", name, got, want)
+		}
+	}
 }
 
 // jobOf names the job of a child.
