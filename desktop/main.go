@@ -5,9 +5,9 @@ import (
 	"embed"
 	"io/fs"
 	"log"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/NNull13/GoWorkerAI/desktop/internal/app"
 	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
@@ -61,6 +61,8 @@ func main() {
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		// On Linux the window manager groups windows and finds the icon by this name.
 		Linux: application.LinuxOptions{ProgramName: "goworkerai"},
+		// In a build for the browser, trying a tool can take 90 seconds to answer.
+		Server: application.ServerOptions{WriteTimeout: 2 * time.Minute},
 	})
 	window := desktopApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "GoWorkerAI",
@@ -72,10 +74,7 @@ func main() {
 		BackgroundColour: application.NewRGB(12, 16, 22),
 	})
 	system.openOnClick(window)
-	// The feed starts once the app runs, so the notification services are ready.
-	desktopApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		go data.RunFeed(ctx)
-	})
+	startFeed(desktopApp, func() { data.RunFeed(ctx) })
 	err = desktopApp.Run()
 	cancel()
 	if err != nil {
