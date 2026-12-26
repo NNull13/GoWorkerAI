@@ -448,7 +448,7 @@ func (c configDTO) validateRailsCeilings(errs *Errors) {
 					}
 				}
 			}
-			for _, s := range w.flat(wpath) {
+			for _, s := range w.withBranches(wpath) {
 				spath := s.path
 				if s.Type == StepApproval && s.in != (workflows.Branch{}) && s.Policy != "" &&
 					workflows.StricterPolicy(r.Approval.Policy, s.Policy) != s.Policy {

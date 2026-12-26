@@ -66,11 +66,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		if w.Rails, err = c.Workflows[id].Rails.catalog(joinPath(joinPath("workflows", id), "rails")); err != nil {
 			return workflows.Catalog{}, err
 		}
-		for i, step := range w.Steps {
-			if tool, ok := cat.ToolByName(step.Tool); ok && step.Tool != "" {
-				w.Steps[i].Output = workflows.ToolOutput(tool, step.GoOn)
-			}
-		}
+		setToolOutputs(cat, w.Steps)
 		cat.Workflows[id] = w
 	}
 	if len(c.Triggers) > 0 {
@@ -95,6 +91,17 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		}
 	}
 	return cat, nil
+}
+
+func setToolOutputs(cat workflows.Catalog, steps []workflows.Step) {
+	for i, step := range steps {
+		if tool, ok := cat.ToolByName(step.Tool); ok && step.Tool != "" {
+			steps[i].Output = workflows.ToolOutput(tool, step.GoOn)
+		}
+		for _, branch := range step.Parallel {
+			setToolOutputs(cat, branch.Steps)
+		}
+	}
 }
 
 func (p Project) domain(id string) (workflows.Project, error) {
@@ -249,6 +256,10 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	for _, s := range flat {
 		step := s.domain(profiles[s.Profile])
 		step.In = s.in
+		for _, branch := range s.Branches {
+			local := Workflow{Steps: branch.Steps}
+			step.Parallel = append(step.Parallel, workflows.ParallelBranch{Name: branch.Name, Label: branch.Label, Steps: local.domain("", profiles).Steps})
+		}
 		for _, ref := range s.Of {
 			step.Of = append(step.Of, ref)
 			if checkID, ok := implicitChecks[ref]; ok {
@@ -275,6 +286,10 @@ func (s Step) domain(profile workflows.Profile) workflows.Step {
 		Check:         s.hasImplicitCheck(),
 		Prompt:        s.Prompt,
 		From:          cloneStrings(s.From),
+	}
+	if s.Type == StepParallel {
+		step.Send = &workflows.Send{ForEach: s.ID, OnFailure: s.OnFailure}
+		step.Output = step.Send.Output()
 	}
 	step.CompletionStatus = s.Type == StepAgent && profile.MaxContinues > 0
 	if s.FreshSession != nil {

@@ -90,7 +90,8 @@ func (h *Reader) stepKinds(ctx context.Context, revisionID, workflow string) (ma
 		return nil, fmt.Errorf("read the pinned configuration: %w", err)
 	}
 	kinds := map[string]workflows.StepKind{}
-	for _, step := range pinned.Workflows[workflow].Steps {
+	flow, _ := pinned.FindWorkflow(workflow)
+	for _, step := range flow.Steps {
 		kinds[step.ID] = step.Kind
 	}
 	return kinds, nil

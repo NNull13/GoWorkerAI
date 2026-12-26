@@ -54,8 +54,8 @@ func (h *Coordinator) wakeCoordinator(ctx context.Context, w storage.WaitingTask
 	if err != nil {
 		return err
 	}
-	workflow := cfg.Workflows[w.Workflow]
-	if w.Step < len(workflow.Steps) && workflow.Steps[w.Step].Kind == workflows.StepWorkflow {
+	workflow, _ := cfg.FindWorkflow(w.Workflow)
+	if w.Step < len(workflow.Steps) && workflow.Steps[w.Step].Send != nil {
 		return h.wakeSend(ctx, w.Task)
 	}
 	if w.Step >= len(workflow.Steps) || workflow.Steps[w.Step].Wake == nil {

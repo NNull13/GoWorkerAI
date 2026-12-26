@@ -19,7 +19,7 @@ func Of(cat workflows.Catalog, project, workflow string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	w, ok := cat.Workflows[workflow]
+	w, ok := cat.FindWorkflow(workflow)
 	if !ok || !w.AllowsProject(project) {
 		return "", false
 	}
@@ -50,7 +50,7 @@ func Of(cat workflows.Catalog, project, workflow string) (string, bool) {
 // pinned to prior never runs as, leave it unchanged. Rails stay out, as in
 // Authority.
 func SameStep(prior, next workflows.Catalog, project, workflow, step string) bool {
-	w := prior.Workflows[workflow]
+	w, _ := prior.FindWorkflow(workflow)
 	i := slices.IndexFunc(w.Steps, func(s workflows.Step) bool { return s.ID == step })
 	if i < 0 {
 		return false
@@ -71,7 +71,7 @@ func stepDigest(cat workflows.Catalog, project, workflow, id string, members []s
 	if !ok {
 		return "", false
 	}
-	w, ok := cat.Workflows[workflow]
+	w, ok := cat.FindWorkflow(workflow)
 	if !ok || !w.AllowsProject(project) {
 		return "", false
 	}
@@ -157,8 +157,27 @@ func stepAuthority(cat workflows.Catalog, step workflows.Step, members []string)
 	if step.Decision != nil {
 		fields = append(fields, step.Decision.Canonical())
 	}
+	if len(step.Parallel) > 0 {
+		for _, branch := range step.Parallel {
+			flow := workflows.Workflow{Steps: branch.Steps}
+			fields = append(fields, branch.Name, grantedTools(cat, workflowProfiles(cat, flow), stepTools(branch.Steps...)))
+			for _, child := range branch.Steps {
+				authority, ok := stepAuthority(cat, child, roleMembers(cat, child.Role))
+				if !ok {
+					return nil, false
+				}
+				fields = append(fields, authority)
+			}
+		}
+	}
 	if step.Send != nil {
-		fields = append(fields, step.Send, step.With)
+		if step.Kind != workflows.StepParallel {
+			fields = append(fields, step.Send, step.With)
+		} else if step.Send.OnFailure != "" {
+			fields = append(fields, struct {
+				OnFailure string `json:"on_failure"`
+			}{step.Send.OnFailure})
+		}
 	}
 	if step.Tool != "" {
 		// JSON tags define the canonical bytes of a tool step; changing them changes the workflow authority hash.

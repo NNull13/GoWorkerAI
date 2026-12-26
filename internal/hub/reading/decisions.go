@@ -29,7 +29,7 @@ func (h *Reader) Decisions(ctx context.Context, task tasks.Task) ([]client.TaskD
 	var workflow workflows.Workflow
 	if revision, err := h.Store.Revision(ctx, task.Revision); err == nil {
 		if cfg, err := h.Catalogs.Catalog(revision); err == nil {
-			workflow = cfg.Workflows[task.Workflow]
+			workflow, _ = cfg.FindWorkflow(task.Workflow)
 		}
 	}
 	taken := make([]client.TaskDecision, 0, len(events))

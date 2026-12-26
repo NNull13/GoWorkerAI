@@ -120,6 +120,18 @@ func (w Workflow) flat(path string) []flatStep {
 	return flat
 }
 
+// withBranches visits the public steps and their independently scheduled branches.
+func (w Workflow) withBranches(path string) []flatStep {
+	flat := w.flat(path)
+	all := slices.Clone(flat)
+	for _, step := range flat {
+		for i, branch := range step.Branches {
+			all = append(all, (Workflow{Steps: branch.Steps}).flat(indexPath(joinPath(step.path, "branches"), i))...)
+		}
+	}
+	return all
+}
+
 // decision maps a normalized decision step.
 func (s Step) decision() *workflows.Decision {
 	decision := &workflows.Decision{Unknown: s.Unknown}
@@ -132,9 +144,8 @@ func (s Step) decision() *workflows.Decision {
 	return decision
 }
 
-// ways answers how the steps of a workflow with decisions follow each other. The
-// zero value knows none, so it finds no fault: a workflow without decisions
-// runs every step in order, and one whose steps have other errors has no ways.
+// ways answers how workflow steps follow each other. The zero value leaves
+// faults in duplicate step and path names to their own validation.
 type ways struct{ flow workflows.Workflow }
 
 // sure reports whether every task that runs the step later has run earlier.
@@ -147,10 +158,10 @@ func (w ways) can(earlier, later string) bool {
 	return w.ask(earlier, later, w.flow.CanPrecede)
 }
 
-// waysOf returns the ways of a workflow that has decisions, unless its step IDs
+// waysOf returns the ways of a workflow, unless its step IDs
 // or path names are not unique, which other checks report.
 func waysOf(flow workflows.Workflow) ways {
-	if !flow.Decides() || !distinct(flow) {
+	if !distinct(flow) {
 		return ways{}
 	}
 	return ways{flow}
@@ -311,7 +322,11 @@ func validateRule(errs *Errors, path string, w Workflow, decision string, rule r
 		i, known := first[step]
 		switch {
 		case !known:
-			errs.add(CodeUnknownStep, fieldPath, "unknown step %q", step)
+			if join := parallelJoinFor(w, step); join != "" {
+				errs.add(CodeUnknownStep, fieldPath, "step %q belongs to a parallel branch; use %q after the join", step, join)
+			} else {
+				errs.add(CodeUnknownStep, fieldPath, "unknown step %q", step)
+			}
 			return
 		case i >= first[decision]:
 			errs.add(CodeForwardRef, fieldPath, "step %q is not declared before this decision", step)

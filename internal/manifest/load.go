@@ -209,6 +209,20 @@ func Warnings(c workflows.Catalog) []string {
 			}
 		}
 	}
+	for _, name := range sortedKeys(c.Workflows) {
+		flow := c.Workflows[name]
+		if !slices.ContainsFunc(flow.Steps, func(step workflows.Step) bool { return len(step.Parallel) > 0 }) {
+			continue
+		}
+		if c.MaxSlots == 1 {
+			warnings = append(warnings, fmt.Sprintf("workflow %s runs parallel branches one at a time; raise max_slots to run them together", name))
+		}
+		for _, project := range flow.Projects {
+			if c.Projects[project].MaxParallel == 1 {
+				warnings = append(warnings, fmt.Sprintf("workflow %s runs parallel branches one at a time on project %s; raise the project's max_parallel", name, project))
+			}
+		}
+	}
 	return append(append(warnings, uncheckedWarnings(c)...), memberSizingWarnings(c)...)
 }
 
@@ -219,7 +233,11 @@ func uncheckedWarnings(c workflows.Catalog) []string {
 	for _, name := range sortedKeys(c.Workflows) {
 		for _, id := range sortedKeys(c.Projects) {
 			w := c.Workflows[name]
-			if len(c.Projects[id].Check.Argv) == 0 && w.AllowsProject(id) && slices.ContainsFunc(w.Steps, func(s workflows.Step) bool { return s.Kind == workflows.StepCheck }) {
+			if len(c.Projects[id].Check.Argv) == 0 && w.AllowsProject(id) && slices.ContainsFunc(w.Steps, func(s workflows.Step) bool {
+				return s.Kind == workflows.StepCheck || slices.ContainsFunc(s.Parallel, func(branch workflows.ParallelBranch) bool {
+					return slices.ContainsFunc(branch.Steps, func(step workflows.Step) bool { return step.Kind == workflows.StepCheck })
+				})
+			}) {
 				warnings = append(warnings, fmt.Sprintf("workflow %s checks nothing on project %s, which has no check command", name, id))
 			}
 		}

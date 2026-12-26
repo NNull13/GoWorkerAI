@@ -232,6 +232,9 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
+	if tasks.IsParallelWorkflow(task.Workflow) {
+		return tasks.Task{}, storage.Describe(storage.ErrConflict, "parallel branches use the revision of their parent")
+	}
 	if task.Status != tasks.Paused || task.Reason != tasks.PauseConfigChanged {
 		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, task.Status)
 	}

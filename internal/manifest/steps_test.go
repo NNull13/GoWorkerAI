@@ -129,3 +129,85 @@ func TestSplitTaskExamplePublishes(t *testing.T) {
 		t.Fatalf("example send = %+v", step.Send)
 	}
 }
+
+func TestParallelManifest(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		edit    func(*Workflow)
+		problem string
+	}{
+		{"valid", func(*Workflow) {}, ""},
+		{"one branch", func(w *Workflow) { w.Steps[0].Branches = w.Steps[0].Branches[:1] }, "2 to 8 branches"},
+		{"duplicate step", func(w *Workflow) { w.Steps[0].Branches[1].Steps[0].ID = "left" }, "already used"},
+		{"cross branch", func(w *Workflow) { w.Steps[0].Branches[1].Steps[0].From = []string{"left"} }, "unknown step"},
+		{"reference after join", func(w *Workflow) { w.Steps[1].Of = []string{"left"} }, "use \"join\" after the join"},
+		{"no approval", func(w *Workflow) { w.Steps = w.Steps[:1] }, "needs an approval"},
+		{"nested parallel", func(w *Workflow) { w.Steps[0].Branches[1].Steps[0].Type = StepParallel }, "cannot be nested"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := sendConfig(t.TempDir())
+			cfg.Profiles["reader"] = Profile{Adapter: "fake", Access: AccessEdit}
+			cfg.Workflows = map[string]Workflow{}
+			flow := Workflow{Projects: []string{"repo"}, Steps: []Step{
+				{ID: "join", Type: StepParallel, Branches: []ParallelBranch{
+					{Name: "first", Steps: []Step{{ID: "left", Type: StepAgent, Profile: "reader"}}},
+					{Name: "second", Steps: []Step{{ID: "right", Type: StepAgent, Profile: "reader"}}},
+				}},
+				{ID: "approval", Type: StepApproval, Of: []string{"join"}},
+			}}
+			tt.edit(&flow)
+			cfg.Workflows["flow"] = flow
+			data, err := cfg.Canonical(testAdapters)
+			if tt.problem != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.problem) {
+					t.Fatalf("error = %v, want %q", err, tt.problem)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			catalog, err := Parse(data, testAdapters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(catalog.Workflows) != 1 {
+				t.Fatalf("public catalog = %+v", catalog.Workflows)
+			}
+			child, ok := catalog.FindWorkflow("parallel/flow/join/first/First")
+			if !ok || len(child.Steps) != 1 || child.Steps[0].ID != "left" {
+				t.Fatalf("branch = %+v, %v", child, ok)
+			}
+		})
+	}
+}
+
+func TestParallelReviewExamplePublishes(t *testing.T) {
+	t.Parallel()
+	raw, err := examples.Manifests.ReadFile("parallel-review.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	quoted, err := json.Marshal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "parallel-review.yaml")
+	if err := os.WriteFile(file, []byte(strings.Replace(string(raw), "/absolute/path/to/project", string(quoted), 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := LoadSnapshot(file, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := Parse(data, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := Warnings(catalog); len(warnings) > 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+}

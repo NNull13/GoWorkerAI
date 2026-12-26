@@ -33,7 +33,7 @@ func sendHub(t *testing.T, store storage.Store, list, settings, rails string) (*
    "child":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":8,"required":true}},
      "steps":[{"id":"read","type":"agent","profile":"reader","prompt":"Read the task."}]}
   }%s}`, settings, rails)
-	h := hub.New(hub.Deps{Store: store, Workspace: hubtest.StubWorkspace{}, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
+	h := hub.New(hub.Deps{Store: store, Workspace: hubtest.MemoWorkspace{}, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
 		NewAgent: func(string, agents.Options) (agents.Agent, error) {
 			return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
 				message := "Child finished."
@@ -195,7 +195,7 @@ type pauseAfterFirstSend struct {
 func (p *pauseAfterFirstSend) Submit(ctx context.Context, rev string, req storage.Request) (tasks.Task, error) {
 	child, err := p.Store.Submit(ctx, rev, req)
 	if err == nil && child.Source == tasks.SourceWorkflow {
-		p.once.Do(func() { err = p.Store.SetAutonomy(ctx, true, storage.Autonomy{By: "test"}) })
+		p.once.Do(func() { err = p.SetAutonomy(ctx, true, storage.Autonomy{By: "test"}) })
 	}
 	return child, err
 }

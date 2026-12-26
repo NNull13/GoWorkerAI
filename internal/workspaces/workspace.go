@@ -2,6 +2,7 @@ package workspaces
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -34,6 +35,11 @@ type WorkConflictError struct {
 
 func (e *WorkConflictError) Error() string {
 	return fmt.Sprintf("the works %d and %d conflict in %s", e.First, e.Second, strings.Join(e.Files, ", "))
+}
+
+// ParallelRefs is the private Git namespace of the snapshots of a workspace.
+func ParallelRefs(path string) string {
+	return fmt.Sprintf("refs/goworker/parallel/%x", sha256.Sum256([]byte(path)))
 }
 
 // Work is a change that someone already made: the commit where it started and

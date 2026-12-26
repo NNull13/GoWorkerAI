@@ -3,6 +3,7 @@ package workflows
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -168,7 +169,14 @@ func BudgetLimits(cat Catalog, project, workflow string) []BudgetLimit {
 	}
 	add(cat.Rails.Budgets, BudgetLevelAll, "", "")
 	add(cat.Projects[project].Rails.Budgets, "project/"+project, project, "")
-	add(cat.Workflows[workflow].Rails.Budgets, "workflow/"+workflow, "", workflow)
+	flow, _ := cat.FindWorkflow(workflow)
+	if strings.HasPrefix(workflow, "parallel/") {
+		parts := strings.SplitN(workflow, "/", 5)
+		if len(parts) == 5 {
+			workflow = parts[1]
+		}
+	}
+	add(flow.Rails.Budgets, "workflow/"+workflow, "", workflow)
 	return limits
 }
 
@@ -200,7 +208,8 @@ func DefaultRails() Rails {
 // EffectiveRails merges the top, project and workflow rails of cat with
 // ResolveRails.
 func EffectiveRails(cat Catalog, project, workflow string) Rails {
-	return ResolveRails(cat.Rails, cat.Projects[project].Rails, cat.Workflows[workflow].Rails)
+	flow, _ := cat.FindWorkflow(workflow)
+	return ResolveRails(cat.Rails, cat.Projects[project].Rails, flow.Rails)
 }
 
 // ResolveRails merges rails levels ordered from the top to the lowest level

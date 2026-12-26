@@ -1,6 +1,6 @@
 # Example workflows
 
-Five example manifests. Each file is a complete manifest that passes `goworker config validate`. `goworker init` writes the first three into a manifest for your own repository, so most people never copy these files by hand. To begin with real agents, use a [ready-made team](../README.md#ready-made-teams) instead.
+Six example manifests. Each file is a complete manifest that passes `goworker config validate`. `goworker init` writes the first three into a manifest for your own repository, so most people never copy these files by hand. To begin with real agents, use a [ready-made team](../README.md#ready-made-teams) instead.
 
 | File | Workflow | Inputs | Steps |
 | --- | --- | --- | --- |
@@ -9,6 +9,7 @@ Five example manifests. Each file is a complete manifest that passes `goworker c
 | [review-only.yaml](review-only.yaml) | `review-only` | `focus` | read-only agent, approval |
 | [check-invoice.yaml](check-invoice.yaml) | `check-invoice` | `invoice` | read-only agent, [decision](../docs/CONFIGURATION.md#decisions), approval |
 | [split-task.yaml](split-task.yaml) | `split-task` | `task` | read-only agent, [workflow send](../docs/CONFIGURATION.md#sending-work-to-another-workflow), read-only child workflow |
+| [parallel-review.yaml](parallel-review.yaml) | `parallel-review` | `task` | two read-only branches, approval |
 
 To try one:
 

@@ -44,6 +44,7 @@ const (
 	StepDecision StepKind = "decision"
 	StepTool     StepKind = "tool"
 	StepWorkflow StepKind = "workflow"
+	StepParallel StepKind = "parallel"
 )
 
 // InputType is the primitive type of a task input field.
@@ -211,10 +212,11 @@ type Step struct {
 	Decision *Decision
 	// Tool is the tool that a tool step uses once, With what each of its inputs
 	// receives, and GoOn lets the task follow when it fails.
-	Tool string
-	With map[string]Value
-	GoOn bool
-	Send *Send
+	Tool     string
+	With     map[string]Value
+	GoOn     bool
+	Send     *Send
+	Parallel []ParallelBranch
 	// CompletionStatus enables the completion protocol for an agent step
 	// whose profile permits continuation.
 	CompletionStatus bool

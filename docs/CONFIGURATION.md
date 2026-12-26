@@ -994,6 +994,32 @@ The waiting step hands over `total`, `succeeded`, `failed`, `ok` and a `tasks` l
 
 A workflow step may run inside a decision path. Launch routes can have at most three sends in succession and cannot cycle through workflow steps or `task.submit` grants. A workflow named in a `task.submit` grant cannot contain a workflow step. Only agent steps can be named by `revise`, `rework` or `judge`.
 
+### Parallel branches
+
+Use a `parallel` step for independent work inside one workflow. Use a [workflow step](#sending-work-to-another-workflow) to invoke a published workflow with its own input contract.
+
+```yaml
+- id: review
+  type: parallel
+  branches:
+    - name: correctness
+      label: Correctness
+      steps:
+        - {id: review-code, type: agent, profile: reader}
+    - name: tests
+      steps:
+        - {id: review-tests, type: agent, profile: reader}
+- {id: gate, type: approval, of: [review]}
+```
+
+A parallel step needs two to eight named branches with unique names and at least one step each. Step IDs are unique across the workflow, and branches count toward the 64-step limit. Branches can use decisions and send work to other workflows. Parallel steps can appear in decision paths and cannot be nested inside another parallel step.
+
+Each branch runs as a child on the parent's revision with the same inputs, acceptance criteria, and current workspace contents. Branches can read their own earlier steps and steps that always run before the split. After the join, reference the parallel step to read its results. The handoff includes the child outcomes and their `branch_name`, with titles taken from labels when present.
+
+The parent frees its execution place while it waits. The daemon combines changes from successful branches in declaration order. A conflict fails the parent with `branch_conflict` and leaves the parent workspace as it was before joining. Work from the conflicting branches stays on their Git branches. `on_failure: continue` lets the parent continue when individual children fail.
+
+Existing slot, project, and team member limits determine how many branches can run at once. Simultaneous agents use more memory. Keep `max_slots` low on smaller computers.
+
 ### Typed handoffs
 
 An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on other steps; a [tool step](#tool-steps) hands over what its tool returns. Its fields and limit are part of the workflow authority.
@@ -1322,13 +1348,13 @@ The default, `--template basic`, uses a `fake` profile for all three workflows. 
 
 ### Starter template
 
-`--template starter` writes a coordinator, a split coordinator, an implementer and a reviewer. The split coordinator uses the reviewer's read-only profile. The coordinator for `big-goal` has the `task.submit` grant. The window adds a designer with a `design` flow, and lets you add and remove members. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
+`--template starter` writes a coordinator, an implementer and a reviewer. The reviewer splits work with a read-only profile. The coordinator for `big-goal` has the `task.submit` grant. The window adds a designer with a `design` flow, and lets you add and remove members. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
 
 | Workflow | Input | Steps |
 | --- | --- | --- |
 | `implement` | `task`, and an optional `summary` as its title | Implementer with the project check, reviewer, approval. The reviewer can send the work back twice, and [judges](#risk-based-approval) the approval. |
 | `review-pr` | `pull_request`, and an optional `summary` | The reviewer reads the changes of a [pull request or a branch](#starting-from-a-branch-or-a-pull-request), and you get what it found. |
-| `split-task` | `task` | The coordinator writes independent tasks, then a workflow step sends each one to `implement` and waits for its result. |
+| `split-task` | `task` | The reviewer writes independent tasks, then a workflow step sends each one to `implement` and waits for its result. |
 | `big-goal` | `goal` | The coordinator launches up to three `implement` tasks and [wakes](#coordinator-wakes) as they finish, until it returns `next: done`. |
 
 ### Coordinator template

@@ -1,14 +1,17 @@
 package execution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -20,12 +23,16 @@ func (r *TaskRun) sendWork(ctx context.Context, step workflows.Step, index int) 
 		return 0, "", err
 	}
 	if sent == nil {
-		if !started {
+		if !started && step.Kind != workflows.StepParallel {
 			if err := r.record(ctx, tasks.WorkflowSending, index, map[string]string{"step": step.ID}); err != nil {
 				return 0, "", err
 			}
 		}
-		sent, err = r.Runner.Intake.SubmitSend(ctx, r.task, r.Cfg, step, r.evidence.Latest)
+		if step.Kind == workflows.StepParallel {
+			sent, err = r.startParallel(ctx, step, index)
+		} else {
+			sent, err = r.Runner.Intake.SubmitSend(ctx, r.task, r.Cfg, step, r.evidence.Latest)
+		}
 		if errors.Is(err, storage.ErrAutonomyPaused) {
 			return r.parkSend(ctx, nil)
 		}
@@ -47,15 +54,30 @@ func (r *TaskRun) sendWork(ctx context.Context, step workflows.Step, index int) 
 		}
 		children = append(children, child)
 	}
-	answer, err := r.sendAnswer(ctx, *step.Send, children)
+	if step.Kind == workflows.StepParallel {
+		if err := r.joinParallel(ctx, step, index, children); err != nil {
+			return 0, "", err
+		}
+	}
+	answer, err := r.sendAnswer(ctx, step, children)
 	if err != nil {
 		return 0, "", err
 	}
-	snapshot, _, err := r.Tree.Snapshot(ctx)
+	snapshot, diff, err := r.Tree.Snapshot(ctx)
 	if err != nil {
 		return 0, "", fmt.Errorf("capture workspace: %w", err)
 	}
-	next, err := r.complete(ctx, step, index, workflows.StepEvidence{Step: step.ID, Snapshot: snapshot, Output: string(answer), Handoff: true}, "")
+	data := workflows.StepEvidence{Step: step.ID, Snapshot: snapshot, Output: string(answer), Handoff: true}
+	if step.Kind == workflows.StepParallel {
+		report := filepath.Join(r.Tree.Artifacts, step.ID+"-"+snapshot+".diff")
+		if err := statedir.WriteFile(report, diff); err != nil {
+			return 0, "", err
+		}
+		if data.Report, err = r.Runner.Files.Relative(report); err != nil {
+			return 0, "", err
+		}
+	}
+	next, err := r.complete(ctx, step, index, data, "")
 	return next, "", err
 }
 
@@ -97,7 +119,8 @@ func (r *TaskRun) sentTasks(ctx context.Context, step string, index int) ([]stri
 	return nil, false, nil
 }
 
-func (r *TaskRun) sendAnswer(ctx context.Context, send workflows.Send, children []tasks.Task) ([]byte, error) {
+func (r *TaskRun) sendAnswer(ctx context.Context, step workflows.Step, children []tasks.Task) ([]byte, error) {
+	send := step.Send
 	rows := make([]map[string]string, 0, len(children))
 	answer := map[string]any{"total": len(children), "tasks": rows}
 	if !send.Waits() {
@@ -116,10 +139,15 @@ func (r *TaskRun) sendAnswer(ctx context.Context, send workflows.Send, children 
 	if len(failed) > 0 && send.OnFailure != "continue" {
 		return nil, fmt.Errorf("sent_task_failed: %d of %d tasks failed (%s)", len(failed), len(children), strings.Join(failed, ", "))
 	}
-	for _, child := range children {
+	for i, child := range children {
 		row := map[string]string{"id": child.ID, "title": child.Title(), "status": string(child.Status), "branch": "", "reason": clipSendText(child.Reason, 128), "result": ""}
 		if child.Delivery != nil {
 			row["branch"] = clipSendText(child.Delivery.Branch, 128)
+		}
+		if step.Kind == workflows.StepParallel {
+			branch := step.Parallel[i]
+			row["title"] = cmp.Or(branch.Label, branch.Name)
+			row["branch_name"] = branch.Name
 		}
 		rows = append(rows, row)
 	}
@@ -189,13 +217,17 @@ func (r *TaskRun) childAnswer(ctx context.Context, child tasks.Task) (string, er
 	if err != nil {
 		return "", err
 	}
-	flow := catalog.Workflows[child.Workflow]
+	flow, _ := catalog.FindWorkflow(child.Workflow)
 	events, err := r.Runner.Store.Events(ctx, child.ID, tasks.StepCompleted, tasks.FixAttemptCompleted, tasks.AgentMessage)
 	if err != nil {
 		return "", err
 	}
 	for _, event := range slices.Backward(events) {
-		if event.Step >= len(flow.Steps) || flow.Steps[event.Step].Kind != workflows.StepAgent {
+		if event.Step >= len(flow.Steps) {
+			continue
+		}
+		kind := flow.Steps[event.Step].Kind
+		if kind != workflows.StepAgent && !(tasks.IsParallelWorkflow(child.Workflow) && (kind == workflows.StepWorkflow || kind == workflows.StepTool)) {
 			continue
 		}
 		var data struct {

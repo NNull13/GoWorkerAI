@@ -122,7 +122,11 @@ func (*Workspace) Remove(ctx context.Context, project, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	// The ref goes first: while it exists, so do files that lead back here.
-	for _, ref := range []string{pinRef(path), workRef(path)} {
+	private, err := run(ctx, project, nil, "for-each-ref", "--format=%(refname)", workspaces.ParallelRefs(path)+"/")
+	if err != nil {
+		return err
+	}
+	for _, ref := range append([]string{pinRef(path), workRef(path)}, strings.Fields(string(private))...) {
 		if _, err := run(ctx, project, nil, "update-ref", "--no-deref", "-d", ref); err != nil {
 			return err
 		}

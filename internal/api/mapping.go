@@ -37,12 +37,12 @@ func wireHeld(held []storage.HeldProject) []client.HeldProject {
 func wireTask(value tasks.Task) client.Task {
 	result := client.Task{
 		ID: value.ID, Seq: value.Seq, Revision: value.Revision,
-		Workflow: value.Workflow, Project: value.Project, Inputs: value.Inputs,
+		Workflow: value.WorkflowTitle(), Project: value.Project, Inputs: value.Inputs,
 		Status: client.TaskStatus(value.Status), Step: value.Step,
 		AttemptID: value.AttemptID, Reason: value.Reason, Deduplicated: value.Deduplicated,
 		Source: value.Source, ParentID: value.ParentID, BaseTask: value.BaseTaskID, Acceptance: value.Acceptance,
 	}
-	if value.Delivery != nil {
+	if value.Delivery != nil && !tasks.IsParallelWorkflow(value.Workflow) {
 		result.Delivery = &client.Delivery{Branch: value.Delivery.Branch, Commit: value.Delivery.Commit}
 	}
 	if !value.HandledAt.IsZero() {

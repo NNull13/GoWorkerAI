@@ -77,6 +77,9 @@ func (p *pendingDeliveries) wait(ctx context.Context, root string) error {
 // returns work with the target of that delivery, which the store records with
 // the success: a daemon that dies before the delivery starts finds it again.
 func (h *Deliverer) HoldDelivery(task tasks.Task, root string, work tasks.Delivery) tasks.Delivery {
+	if tasks.IsParallelWorkflow(task.Workflow) {
+		return work
+	}
 	ctx := context.Background()
 	_, rails, err := h.Catalogs.TaskRails(ctx, task)
 	if err != nil || rails.Git.Integrate == nil {

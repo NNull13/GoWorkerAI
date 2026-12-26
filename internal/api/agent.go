@@ -163,7 +163,7 @@ func (s *server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request, s
 	}
 	writeJSON(w, http.StatusOK, agentTaskResponse{
 		ID:       task.ID,
-		Workflow: task.Workflow,
+		Workflow: task.WorkflowTitle(),
 		Project:  task.Project,
 		Status:   string(task.Status),
 		Step:     task.Step,

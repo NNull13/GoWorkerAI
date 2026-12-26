@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Parallel workflow steps run two to eight branches in separate workspaces and combine successful changes before continuing. A merge conflict leaves each branch available for review.
+
 - Workflow steps can send one task or a list of tasks to another workflow, wait for the results, and pass them to later steps. The starter template includes a `split-task` workflow.
 
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.
