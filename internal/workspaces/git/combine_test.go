@@ -702,6 +702,9 @@ func TestCombineTrustsNoWorkspace(t *testing.T) {
 		armRepository(t, dir, program)
 	}
 	put(".gitattributes", "* filter=evil merge=union\n")(t, w.path)
+	// A repository inside the workspace is a submodule for git.
+	gitIn(t, w.path, "clone", "-q", repo(t), "lib")
+	armRepository(t, filepath.Join(w.path, "lib"), program)
 	arm(t, w.path)
 	_ = os.Remove(mark)
 	works := w.split(t,
@@ -722,7 +725,7 @@ func TestCombineTrustsNoWorkspace(t *testing.T) {
 	if !missing(mark) {
 		t.Fatal("the daemon ran a program of a workspace")
 	}
-	if got := contents(t, w.path); got["lines.txt"] != "x\n" || got["dir/one.txt"] != "y\n" {
+	if got := contents(t, w.path); got["lines.txt"] != "x\n" || got["dir/one.txt"] != "y\n" || got["lib/a.txt"] != "two\n" {
 		t.Errorf("files = %q", got)
 	}
 }
