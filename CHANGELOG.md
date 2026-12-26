@@ -21,6 +21,8 @@ User-visible changes on `develop`.
 - `goworker config apply` warns about unfinished tasks whose workflow is not in the new file, because they cannot go on without it.
 - When the team can launch tasks, the box **Let NAME launch this workflow** is in the editor of every workflow that its coordinator can launch, and unticking it takes the permission out.
 - The editor of a workflow refuses to send a value that may be missing where the other workflow always needs one, as the daemon does.
+- A step of Claude Code fails, and says why, when its command sandbox starts none of the commands that the agent tried, as in a container that does not allow it. Before, it could end well without running anything.
+- The [Docker guide](docs/DOCKER.md#commands-inside-a-container) says what a container needs for agents that run commands, with Claude Code or Codex.
 - A team where nobody can launch tasks is valid, so whoever starts Empty adds members, workflows and projects in any order from the window. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow. The editor of a workflow offers to let the coordinator launch it.
 - The templates **Fix a problem** and **Write tests** leave out the check step when no project has a test command. Before, the workflow could not be published until you removed it.
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.

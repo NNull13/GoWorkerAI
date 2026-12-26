@@ -53,7 +53,7 @@ Use an image with the agent CLI, such as the one for [Claude Code](DOCKER.md#age
 
 Sign in once with `kubectl exec -it goworker-0 -- claude`. Anyone who can run `kubectl exec` in the namespace, or read the volume, can use that sign-in.
 
-Give the agents `access: edit`, as in [any container](DOCKER.md#commands-inside-a-container).
+Give the agents `access: edit`, as in [any container](DOCKER.md#commands-inside-a-container). That section also says what `edit_and_run` and Codex need.
 
 ## Not supported
 

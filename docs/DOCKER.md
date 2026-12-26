@@ -56,9 +56,20 @@ The last command opens Claude Code to sign in once.
 
 Give the agents `access: edit`. They edit files, and the daemon runs the check.
 
-`edit_and_run` fails in a default container. The command sandbox of Claude Code needs user namespaces, and a default container does not grant them. Codex always needs its sandbox, and it was not tried in a container.
+`edit_and_run` fails in a default container, and so does every step of Codex, which always uses its sandbox. Both sandboxes create namespaces and mounts inside the container, and the default seccomp filter of Docker refuses that. When Claude Code cannot start any command, the step fails and says why.
 
-Do not widen the privileges of the container to get around this unless you know what it exposes.
+To allow it, change two things, and only for a container that you keep for GoWorkerAI:
+
+1. **Seccomp filter.** Copy [Docker's default profile](https://docs.docker.com/engine/security/seccomp/), allow also `clone`, `unshare`, `mount`, `umount2` and `pivot_root`, and start the container with `--security-opt seccomp=FILE`. In Kubernetes, put the file in the seccomp folder of the kubelet on the node and use a `seccompProfile` of type `Localhost`. Keep the rest of the filter: do not use `unconfined`, `--privileged` or `SYS_ADMIN`.
+2. **Claude Code only.** Its sandbox also mounts a new `/proc`, which a container refuses with `bwrap: Can't mount proc`. Put this in `/etc/claude-code/managed-settings.json`, in the image or in a read-only mount:
+
+   ```json
+   {"sandbox": {"enableWeakerNestedSandbox": true}}
+   ```
+
+   In `~/.claude/settings.json` it has no effect, because GoWorkerAI runs Claude Code with `--restricted`, which leaves out the settings of the user.
+
+This has a cost. The new calls give the agents more of the kernel of the host to attack, and with the weaker sandbox a command sees the processes of the container, the daemon among them. The container is then the wall between the agents and the host, so mount in it only what they may reach. It was tried on one arm64 machine with k3s. Another host can refuse it for other reasons, such as AppArmor.
 
 ## From the host
 
