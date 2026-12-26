@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,11 +34,16 @@ var faultChance = []struct {
 	percent int
 }{{faultQuota, 3}, {faultLogin, 1}, {faultNetwork, 3}, {faultCut, 2}}
 
-var jobInPrompt = regexp.MustCompile(`endurance job (p\d+-\d{6})`)
+var (
+	jobInPrompt  = regexp.MustCompile(`endurance job (p\d+-\d{6}(?:-\d)?)`)
+	partInPrompt = regexp.MustCompile(`Do part (\d) of the job\.`)
+)
+
+const splitPrompt = "Split the job into its parts."
 
 // standIn answers as the provider's CLI does: it reads a prompt, writes the
-// file that the job asks for in the workspace, and prints its events. dir is
-// where it records what it did.
+// file that the job asks for in the workspace, or splits the job, and prints its
+// events. dir is where it records what it did.
 func standIn(dir string, args []string, in io.Reader, out io.Writer) int {
 	switch {
 	case slices.Contains(args, "--version"):
@@ -52,10 +58,17 @@ func standIn(dir string, args []string, in io.Reader, out io.Writer) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	job := jobInPrompt.FindSubmatch(prompt)
-	if job == nil {
+	found := jobInPrompt.FindSubmatch(prompt)
+	if found == nil {
 		fmt.Fprintln(os.Stderr, "the prompt names no job")
 		return 1
+	}
+	job, answer := string(found[1]), "Wrote the file of the job."
+	split := bytes.Contains(prompt, []byte(splitPrompt))
+	if split {
+		answer = splitJob(job)
+	} else if part := partInPrompt.FindSubmatch(prompt); part != nil {
+		job += "-" + string(part[1])
 	}
 	workspace, err := os.Getwd()
 	if err != nil {
@@ -74,9 +87,11 @@ func standIn(dir string, args []string, in io.Reader, out io.Writer) int {
 	time.Sleep(time.Duration(200+rand.IntN(2800)) * time.Millisecond)
 	// The path is relative: an agent that outlives its daemon must not bring
 	// back a workspace that was removed meanwhile.
-	if err := writeJob(string(job[1])); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	if !split {
+		if err := writeJob(job); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	}
 	switch fault {
 	case faultQuota:
@@ -93,10 +108,21 @@ func standIn(dir string, args []string, in io.Reader, out io.Writer) int {
 		return 0
 	}
 	emit(out, map[string]any{
-		"type": "result", "subtype": "success", "result": "Wrote the file of the job.", "total_cost_usd": 0.001,
+		"type": "result", "subtype": "success", "result": answer, "total_cost_usd": 0.001,
 		"usage": map[string]int{"input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 50},
 	})
 	return 0
+}
+
+// splitJob answers with the inputs of a job for each part of job.
+func splitJob(job string) string {
+	var list []map[string]string
+	for _, part := range partsOf(job) {
+		list = append(list, jobInputs(part))
+	}
+	// Marshalling strings cannot fail.
+	answer, _ := json.Marshal(map[string]any{"parts": list})
+	return string(answer)
 }
 
 // pickFault maps roll, from 0 to 99, to a fault or to "".

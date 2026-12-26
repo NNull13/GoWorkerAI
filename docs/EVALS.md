@@ -179,9 +179,10 @@ The hidden tests are never copied into the scratch repository, the workspace, th
 go run ./evals/endurance -duration 4h -jobs 300 -kills 50 -out endurance.json
 ```
 
-It submits work to three projects with automatic delivery. It plays the person: it approves, resumes after a login failure, resubmits what an injected failure ended, and repeats a delivery that a crash cut. The command shown uses the default values of `-duration`, `-jobs` and `-kills`. `-out` writes the report as JSON. At the end it checks that:
+It submits work to three projects with automatic delivery. Some jobs have two parts: an agent splits the job and a workflow step sends each part to another workflow, or a parallel step does each part in a branch. Two of the kills come while a task waits for the ones it started, one for each kind of step. It plays the person: it approves, resumes after a login failure, resubmits what an injected failure ended, and repeats a delivery that a crash cut. The command shown uses the default values of `-duration`, `-jobs` and `-kills`. `-out` writes the report as JSON. At the end it checks that:
 
 - the work of every job is in its branch, and arrived once;
+- every task with parts started each of them, and none twice;
 - no task is open, no slot is taken, and every task on record belongs to a job;
 - no task changed nothing for longer than `-stall`, failed without an injected fault, or needed a person after a crash;
 - no workspace, delivery directory or project ref stays, and the database and the repositories are intact.
@@ -190,6 +191,6 @@ It prints each problem as a finding and exits with an error if there is one.
 
 - With a finding, or after an error, it keeps its directory under `/tmp`. The directory holds the state, the repositories and the log of the daemon. Without one, it removes the directory.
 - It works only in that directory, with a home directory of its own. It signals only the daemons that it started.
-- A crash can leave a branch `goworker/TASK` of a task that another one replaced. These are counted and are not a finding.
+- A crash can leave a branch `goworker/TASK` of a task that another one replaced. It can also leave the branches of a parallel step whose parent did not succeed. Both are counted and are not a finding.
 - An agent that was running when the daemon died goes on until it ends by itself, as with a real CLI.
 - `-goworker FILE` tests a binary that is already built. Without it, the program builds one from the checkout, so `go` must be installed.

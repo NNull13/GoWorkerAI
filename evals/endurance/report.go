@@ -19,10 +19,14 @@ type report struct {
 	WorkMS    int64     `json:"duration_ms"`
 	Machine   string    `json:"machine"`
 	Kills     int       `json:"kills"`
+	// KillsWaiting are the ones that came while a task waited for its children.
+	KillsWaiting int `json:"kills_waiting"`
 	// Jobs were asked for, Tasks is what they took, and Delivered counts the
-	// ones whose work is in the branch once.
+	// ones whose work is in the branch once. Children were started by a task: a
+	// sent one is also a job, and a branch is not.
 	Jobs      int            `json:"jobs"`
 	Tasks     int            `json:"tasks"`
+	Children  int            `json:"children"`
 	Delivered int            `json:"delivered"`
 	Faults    map[string]int `json:"faults"`
 
@@ -56,11 +60,11 @@ func (r *report) countFaults(dir string) error {
 }
 
 func (r *report) print(out io.Writer) {
-	fmt.Fprintf(out, "duration   %s\nkills      %d\njobs       %d, delivered once: %d\ntasks      %d\n", time.Duration(r.WorkMS)*time.Millisecond, r.Kills, r.Jobs, r.Delivered, r.Tasks)
+	fmt.Fprintf(out, "duration   %s\nkills      %d, %d while a task waited for others\njobs       %d, delivered once: %d\ntasks      %d, %d started by another task\n", time.Duration(r.WorkMS)*time.Millisecond, r.Kills, r.KillsWaiting, r.Jobs, r.Delivered, r.Tasks, r.Children)
 	for _, fault := range slices.Sorted(maps.Keys(r.Faults)) {
 		fmt.Fprintf(out, "fault      %s: %d\n", fault, r.Faults[fault])
 	}
-	fmt.Fprintf(out, "branches   %d left by a crash before the success was recorded\n", r.StrayBranches)
+	fmt.Fprintf(out, "branches   %d of tasks that others replaced\n", r.StrayBranches)
 	fmt.Fprintf(out, "by hand    %d approvals, %d recovered, %d resubmitted, %d repeated submissions, %d deliveries\n", r.Approvals, r.Recovered, r.Resubmitted, r.Deduplicated, r.DeliveredByHand)
 	fmt.Fprintf(out, "daemon     %d MiB of memory at most, database of %d KiB\n", r.MaxMemoryKiB>>10, r.DatabaseBytes>>10)
 	for _, finding := range r.Findings {
