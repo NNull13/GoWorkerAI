@@ -1,0 +1,4 @@
+name: feature-with-tests
+input: issue
+check: go test ./...
+timeout: 20m

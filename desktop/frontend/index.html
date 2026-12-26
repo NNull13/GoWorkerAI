@@ -1,0 +1,1337 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <title data-i18n="doc.title">GoWorkerAI</title>
+    <link rel="stylesheet" href="./style.css">
+    <script defer src="./logic.js"></script>
+    <script defer src="./i18n.js"></script>
+    <script defer src="./app/state.js"></script>
+    <script defer src="./app/ui.js"></script>
+    <script defer src="./app/flow_map.js"></script>
+    <script defer src="./app/flow_graph.js"></script>
+    <script defer src="./app/member_picker.js"></script>
+    <script defer src="./app/api.js"></script>
+    <script defer src="./app/code_editor.js"></script>
+    <script defer src="./app/tool_templates.js"></script>
+    <script defer src="./app/views/hub.js"></script>
+    <script defer src="./app/views/relay.js"></script>
+    <script defer src="./app/views/decisions_log.js"></script>
+    <script defer src="./app/views/cockpit.js"></script>
+    <script defer src="./app/views/recovery.js"></script>
+    <script defer src="./app/views/task_story.js"></script>
+    <script defer src="./app/views/approval.js"></script>
+    <script defer src="./app/views/task.js"></script>
+    <script defer src="./app/views/report.js"></script>
+    <script defer src="./app/views/board.js"></script>
+    <script defer src="./app/views/submit.js"></script>
+    <script defer src="./app/views/member_role.js"></script>
+    <script defer src="./app/views/connections.js"></script>
+    <script defer src="./app/views/tools.js"></script>
+    <script defer src="./app/views/tool_editor.js"></script>
+    <script defer src="./app/views/skills.js"></script>
+    <script defer src="./app/views/team.js"></script>
+    <script defer src="./app/views/team_work.js"></script>
+    <script defer src="./app/views/decisions.js"></script>
+    <script defer src="./app/views/start_approval.js"></script>
+    <script defer src="./app/views/decision_editor.js"></script>
+    <script defer src="./app/views/tool_step.js"></script>
+    <script defer src="./app/views/workflows.js"></script>
+    <script defer src="./app/views/triggers.js"></script>
+    <script defer src="./app/views/trigger_drafts.js"></script>
+    <script defer src="./app/views/trigger_form.js"></script>
+    <script defer src="./app/views/trigger_trial.js"></script>
+    <script defer src="./app/views/webhooks.js"></script>
+    <script defer src="./app/views/project_picker.js"></script>
+    <script defer src="./app/views/project_commands.js"></script>
+    <script defer src="./app/views/onboarding.js"></script>
+    <script defer src="./app/views/setup.js"></script>
+    <script defer src="./app/views/notifications.js"></script>
+    <script defer src="./app/palette.js"></script>
+    <script defer src="./app/main.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="masthead-state">
+        <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
+        <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span></span>
+        <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Automatic actions paused</span></span>
+      </div>
+      <button type="button" id="palette-button" class="palette-button" data-i18n-aria-label="palette.open" aria-keyshortcuts="Meta+K Control+K"><span class="palette-word" data-i18n="palette.open">Search or do</span><kbd id="palette-key"></kbd></button>
+      <div class="masthead-tools">
+        <button type="button" id="hub-toggle-button" class="action-button action-danger" aria-pressed="false">
+          <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
+        </button>
+        <button id="new-task-button" type="button" class="action-button action-primary" data-i18n="new.button">+ New task</button>
+        <button type="button" id="settings-button" class="icon-button" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><span aria-hidden="true">⚙</span></button>
+      </div>
+    </header>
+    <main>
+      <section class="load-notice" id="load-notice">
+        <p id="load-status" role="status" data-i18n="load.connecting">Connecting…</p>
+        <p id="load-note" class="load-note" hidden></p>
+        <div id="load-recovery" class="load-recovery" hidden>
+          <p data-i18n="load.start_daemon">To start it, run this in a terminal:</p>
+          <div><code id="load-command" translate="no"></code> <button type="button" id="load-copy" class="action-button" data-i18n="settings.copy">Copy</button></div>
+        </div>
+      </section>
+      <div id="workspace" hidden>
+        <section id="recovery-banner" class="recovery-banner panel" role="alert" hidden>
+          <div class="recovery-header">
+            <div>
+              <h2 id="recovery-title" data-i18n="recovery.title">An agent could not be stopped</h2>
+              <p id="recovery-subtitle" class="recovery-subtitle" data-i18n="recovery.subtitle">It could still change files. Nothing new starts until you decide what to do with each task and resume.</p>
+              <p class="recovery-subtitle" data-i18n="recovery.choices">Retry starts the task again from its first step. Keep saves what it had done in a branch. Discard deletes it.</p>
+            </div>
+            <div id="recovery-hub-actions" class="recovery-hub-actions">
+              <button type="button" id="recovery-force-button" class="action-button" data-i18n="recovery.force_resume">Resume without deciding</button>
+            </div>
+          </div>
+          <div id="recovery-confirm-force" class="recovery-confirm" hidden></div>
+          <ul id="recovery-list" class="recovery-list"></ul>
+        </section>
+
+        <p id="action-feedback" class="action-feedback" popover="manual" role="status" aria-live="polite" hidden></p>
+
+        <section id="onboarding-card" class="panel onboarding-card" aria-labelledby="onboarding-title" hidden>
+          <div class="onboarding-header">
+            <div>
+              <h2 id="onboarding-title"></h2>
+              <p id="onboarding-subtitle" class="onboarding-subtitle"></p>
+            </div>
+            <p id="onboarding-kicker" class="onboarding-kicker"></p>
+          </div>
+          <div id="onboarding-map" class="onboarding-map"></div>
+
+          <form id="onboarding-form" class="onboarding-form" novalidate>
+            <div id="onboarding-step-1" class="onboarding-step">
+              <div class="form-field">
+                <label for="onboarding-folder"><span data-i18n="projects.folder">Project folders</span></label>
+                <div class="onboarding-folder">
+                  <button type="button" id="onboarding-choose" class="action-button" data-i18n="projects.choose">Choose folders…</button>
+                  <input id="onboarding-folder" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
+                </div>
+                <small data-i18n="projects.folder_hint">Local Git repositories with at least one commit. Choose one or more, or type a full path and press Enter.</small>
+                <p id="onboarding-folder-error" class="field-error" role="alert" hidden></p>
+              </div>
+              <ul id="onboarding-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
+              <div class="onboarding-actions">
+                <button type="button" id="onboarding-next" class="action-button action-primary" data-i18n="onboarding.continue">Continue</button>
+                <label class="text-button file-button"><span data-i18n="setup.start">Start from the file of a teammate</span><input id="onboarding-setup" type="file" accept=".json" class="sr-only"></label>
+              </div>
+            </div>
+
+            <div id="onboarding-step-2" class="onboarding-step" hidden>
+              <section aria-labelledby="onboarding-providers-heading" class="onboarding-block">
+                <div class="onboarding-tools-head">
+                  <h3 id="onboarding-providers-heading" data-i18n="onboarding.providers_heading">Agent tools on this computer</h3>
+                  <button type="button" id="onboarding-refresh" class="text-button" data-i18n="onboarding.refresh">Check again</button>
+                </div>
+                <ul id="onboarding-providers" class="onboarding-providers" aria-live="polite"></ul>
+              </section>
+              <fieldset id="onboarding-team" class="drawer-fieldset">
+                <legend data-i18n="onboarding.team_legend">Your team</legend>
+                <ul id="onboarding-members" class="onboarding-members"></ul>
+                <div class="onboarding-add">
+                  <span id="onboarding-add" class="onboarding-add-roles"></span>
+                  <button type="button" id="onboarding-recommended" class="text-button" data-i18n="onboarding.recommended" hidden>Back to the recommended team</button>
+                </div>
+                <small id="onboarding-parallel"></small>
+              </fieldset>
+              <p id="onboarding-trial" class="drawer-banner tone-amber" role="status" hidden></p>
+              <p id="onboarding-error" class="drawer-banner tone-red" role="alert" hidden></p>
+              <div class="onboarding-actions">
+                <button type="button" id="onboarding-back" class="action-button" data-i18n="onboarding.back">Back</button>
+                <button type="submit" id="onboarding-publish" class="action-button action-primary" data-i18n="onboarding.publish">Start</button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <nav class="view-tabs" role="tablist" data-i18n-aria-label="tabs.label">
+          <button type="button" id="tab-cockpit" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-cockpit" data-i18n="tabs.cockpit">Cockpit</button>
+          <button type="button" id="tab-work" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-work"><span data-i18n="tabs.work">Tasks</span><span id="tab-work-count" class="tab-count numeric" aria-hidden="true" hidden></span><span id="tab-work-words" class="sr-only"></span></button>
+          <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
+          <button type="button" id="tab-workflows" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-workflows" data-i18n="tabs.workflows">Workflows</button>
+          <button type="button" id="tab-tools" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-tools" data-i18n="tabs.tools">Tools</button>
+        </nav>
+        <div id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit">
+        <section id="cockpit" class="cockpit" aria-labelledby="cockpit-heading" hidden>
+          <h2 id="cockpit-heading" class="sr-only" data-i18n="cockpit.heading">Cockpit</h2>
+          <section id="cockpit-hub" class="panel cockpit-hub" aria-labelledby="cockpit-hub-heading">
+            <div class="cockpit-hub-text">
+              <h3 id="cockpit-hub-heading" class="cockpit-label" data-i18n="hub.heading">Paused</h3>
+              <p id="cockpit-hub-state" role="status"></p>
+            </div>
+            <div class="cockpit-hub-actions">
+              <button type="button" id="cockpit-hub-button" class="action-button"></button>
+            </div>
+          </section>
+          <section id="first-steps" class="panel first-steps" aria-labelledby="first-steps-heading" hidden>
+            <div class="cockpit-card-head">
+              <h3 id="first-steps-heading" class="cockpit-label" data-i18n="first.heading">First steps</h3>
+              <button type="button" id="first-steps-hide" class="text-button" data-i18n="first.hide">Hide</button>
+            </div>
+            <ol id="first-steps-list"></ol>
+          </section>
+          <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
+            <div class="cockpit-card-head">
+              <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
+              <small id="cockpit-alerts-oldest" class="cockpit-note"></small>
+            </div>
+            <ul id="cockpit-alert-list" class="cockpit-alert-list"></ul>
+            <p id="cockpit-alerts-clear" class="cockpit-clear" data-i18n="cockpit.alerts.clear">Nothing needs you right now.</p>
+          </div>
+          <div id="cockpit-kpis" class="panel cockpit-kpis" role="group" data-i18n-aria-label="cockpit.kpi.label"></div>
+          <div class="cockpit-grid">
+            <div class="cockpit-column">
+              <section id="cockpit-relays-card" class="panel cockpit-card" aria-labelledby="cockpit-relays-heading">
+                <div class="cockpit-card-head">
+                  <h3 id="cockpit-relays-heading" class="cockpit-label" data-i18n="relay.heading">Who worked on what</h3>
+                  <div id="cockpit-window" class="segmented" role="group" data-i18n-aria-label="cockpit.window"></div>
+                </div>
+                <div id="cockpit-agents" class="agent-chips" role="group" data-i18n-aria-label="cockpit.kpi.agents" hidden></div>
+                <p id="cockpit-relays-empty" class="empty" hidden></p>
+                <ol id="cockpit-relays" class="relay-list"></ol>
+                <button type="button" id="cockpit-relays-more" class="text-button" aria-controls="cockpit-relays" hidden></button>
+              </section>
+              <section class="panel cockpit-card" aria-labelledby="cockpit-log-heading">
+                <div class="cockpit-card-head">
+                  <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Automatic decisions</h3>
+                  <span class="cockpit-note" data-i18n="decisions.subtitle">What was decided without you</span>
+                </div>
+                <div id="cockpit-log-types" class="agent-chips" role="group" data-i18n-aria-label="decisions.filter" hidden></div>
+                <p id="cockpit-log-empty" class="empty" data-i18n="cockpit.log.empty" hidden>Nothing was decided without you yet.</p>
+                <ol id="cockpit-log" class="row-list"></ol>
+                <button type="button" id="cockpit-log-more" class="text-button" aria-controls="cockpit-log" hidden></button>
+              </section>
+            </div>
+            <div class="cockpit-column">
+              <section id="cockpit-providers-card" class="panel cockpit-card" aria-labelledby="cockpit-providers-heading" hidden>
+                <div class="cockpit-card-head">
+                  <h3 id="cockpit-providers-heading" class="cockpit-label" data-i18n="cockpit.providers.heading">Providers</h3>
+                  <small id="cockpit-providers-checked" class="cockpit-note"></small>
+                </div>
+                <ul id="cockpit-providers" class="row-list"></ul>
+              </section>
+              <section class="panel cockpit-card" aria-labelledby="cockpit-intake-heading">
+                <h3 id="cockpit-intake-heading" class="cockpit-label"></h3>
+                <p id="cockpit-intake-empty" class="empty" data-i18n="cockpit.intake.empty" hidden>Nothing started in this window.</p>
+                <ul id="cockpit-intake" class="cockpit-intake"></ul>
+              </section>
+            </div>
+          </div>
+        </section>
+        </div>
+        <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
+          <div id="work-overview">
+            <p id="queue-stuck" class="queue-stuck" hidden></p>
+            <div class="board-tools">
+              <label class="start-switch" for="start-approval"><input id="start-approval" type="checkbox" class="toggle-input" data-needs-daemon aria-describedby="start-approval-hint"><span><strong data-i18n="start.switch">Approve tasks before they start</strong><small id="start-approval-hint"></small></span></label>
+              <select id="filter-project" class="board-filter" data-i18n-aria-label="filters.project" hidden></select>
+            </div>
+            <section id="start-waiting" class="start-waiting" aria-labelledby="start-waiting-title" hidden></section>
+            <div class="empty-state" id="board-empty" hidden><p data-i18n="queue.empty"></p><button type="button" id="board-new-task" data-needs-daemon class="action-button action-primary" data-i18n="new.title"></button></div>
+            <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
+          </div>
+        <div id="task-page" hidden>
+          <button type="button" id="task-back" class="back-button"><span aria-hidden="true">←</span> <span id="task-back-label" data-i18n="work.back.work">Back to the board</span></button>
+          <section class="task-detail panel" id="task-detail" aria-labelledby="task-title">
+            <header class="task-heading">
+              <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><details id="task-menu" class="card-menu task-menu" hidden><summary class="icon-button" data-i18n-aria-label="task.menu">⋯</summary><div class="card-menu-items"><button type="button" id="cancel-task-button" class="card-menu-item is-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="cancel-mission-button" class="card-menu-item is-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div></details></div>
+              <p id="task-summary-times" class="task-times"></p>
+              <div id="mission-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="mission-confirm-title" hidden>
+                <p id="mission-confirm-title" data-i18n="mission.confirm_title">These tasks will be cancelled:</p>
+                <ul id="mission-confirm-list" class="mission-confirm-list"></ul>
+                <div class="mission-confirm-actions">
+                  <button type="button" id="mission-confirm-yes" class="action-button action-danger" data-i18n="mission.confirm">Cancel them all</button>
+                  <button type="button" id="mission-confirm-no" class="action-button" data-i18n="mission.keep">Keep running</button>
+                </div>
+              </div>
+              <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
+            </header>
+            <div class="task-answer">
+            <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
+            <div id="decision-signals" class="signals" hidden></div>
+            <div id="signal-evidence" class="signal-evidence" hidden></div>
+            <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
+            <section id="path-panel" class="decision-panel" aria-labelledby="path-title" hidden></section>
+            <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
+              <p id="task-reason" class="task-reason" hidden></p>
+              <div id="failed-step"></div>
+              <div class="answer-actions"><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button></div>
+              <div class="task-delivery" id="task-delivery" hidden>
+                <div class="delivery-words"><strong id="delivery-title"></strong><p id="integration-state" role="status" hidden></p></div>
+                <div class="answer-actions">
+                  <button type="button" id="deliver-button" class="action-button action-primary" hidden></button>
+                  <button type="button" id="leave-button" class="action-button" data-needs-daemon hidden data-i18n="deliver.leave.open">Do not deliver</button>
+                </div>
+                <div class="delivery-branch"><span data-i18n="task.delivered_branch">Task branch</span> <code id="delivery-branch"></code> <button type="button" id="copy-checkout" class="text-button" data-i18n="task.copy_checkout">Copy checkout command</button></div>
+              </div>
+              <div id="deliver-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="deliver-confirm-title" hidden>
+                <p id="deliver-confirm-title"></p>
+                <div id="deliver-protected" hidden>
+                  <p id="deliver-protected-text"></p>
+                  <div class="form-field">
+                    <label for="deliver-branch-name"><span data-i18n="deliver.branch_name">Branch name</span></label>
+                    <input id="deliver-branch-name" class="mono" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="deliver-protected-text">
+                  </div>
+                </div>
+                <div class="mission-confirm-actions">
+                  <button type="button" id="deliver-confirm-yes" class="action-button action-primary" data-i18n="deliver.confirm">Deliver</button>
+                  <button type="button" id="deliver-confirm-no" class="action-button" data-i18n="deliver.dismiss">Not now</button>
+                </div>
+              </div>
+            </div>
+            <div class="task-body">
+              <section class="approval-section" id="approval-section" aria-labelledby="approval-heading" hidden>
+                <div class="section-heading"><h3 id="approval-heading" class="cockpit-label" data-i18n="review.changes">What changed</h3><span id="task-diff-summary" class="cockpit-note"></span><span id="approval-status"></span></div>
+                <div id="approval-detail"></div>
+              </section>
+              <section class="approval-section" id="work-section" aria-labelledby="work-heading" hidden>
+                <h3 id="work-heading" class="cockpit-label" data-i18n="review.changes">What changed</h3>
+                <div id="task-work"></div>
+              </section>
+              <section class="approval-section story-section" id="story-section" aria-labelledby="story-heading" hidden>
+                <h3 id="story-heading" class="cockpit-label"></h3>
+                <button type="button" id="story-more" class="text-button" hidden></button>
+                <ol id="task-story" class="story"></ol>
+                <p id="story-live" class="story-live" hidden></p>
+              </section>
+              <section class="approval-section" id="words-section" aria-labelledby="words-heading" hidden>
+                <h3 id="words-heading" class="cockpit-label" data-i18n="review.summary">In the agent's words</h3>
+                <div id="task-words" class="task-words"></div>
+                <button type="button" id="words-all" class="text-button" data-i18n="story.read_all" hidden>Read all</button>
+              </section>
+              <details id="activity-row" class="technical timeline-section"><summary><span data-i18n="transcript.heading">All the activity</span><small id="activity-figure"></small></summary>
+                <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
+                <button type="button" id="transcript-new" class="transcript-new" hidden></button>
+                <p class="empty" id="transcript-empty"></p>
+              </details>
+              <details id="cost-row" class="technical" hidden><summary><span data-i18n="story.cost">Time and cost</span><small id="cost-figure" class="numeric"></small></summary><div id="task-cost" class="task-cost"></div></details>
+              <details id="task-technical" class="technical"><summary><span data-i18n="task.technical">Request and technical details</span><small id="technical-figure" class="mono"></small></summary>
+              <section id="task-summary" class="summary-card"></section>
+              <div id="task-map" class="task-map"></div>
+              <ol id="task-steps" class="step-progress sr-only"></ol>
+              <ul id="task-decisions" class="task-decisions" data-i18n-aria-label="paths.heading" hidden></ul>
+              <dl id="task-meta" class="task-meta"></dl>
+              <dl id="task-technical-fields"></dl><div id="approval-subject"></div>
+                <details id="task-report" class="technical task-report"><summary data-i18n="report.summary">Audit report</summary><div id="task-report-body" class="task-report-body"></div></details>
+                <details class="audit">
+                  <summary><span data-i18n="events.summary">Event timeline</span> <span id="event-count"></span></summary>
+                  <ol class="timeline" id="event-list"></ol>
+                  <p class="empty" id="events-empty" data-i18n="events.empty" hidden>No events recorded for this task.</p>
+                </details>
+              </details>
+            </div>
+          </section>
+        </div>
+        <p class="sr-only" id="selection-announcement" aria-live="polite"></p>
+        </div>
+        <section id="panel-team" class="panel team-panel" role="tabpanel" aria-labelledby="tab-team" hidden>
+          <div class="queue-heading team-heading">
+            <div>
+              <h2 data-i18n="team.heading">Team roster</h2>
+              <p class="team-subtitle" data-i18n="team.subtitle">Who works on tasks and what each member is allowed to do.</p>
+            </div>
+            <p id="team-count"></p>
+            <span id="team-views" class="segmented" role="group" data-i18n-aria-label="work.views">
+              <button type="button" data-view="members" aria-pressed="true" data-i18n="work.view.members">Members</button><button type="button" data-view="compare" aria-pressed="false" data-i18n="work.view.compare">Compare</button>
+            </span>
+          </div>
+          <div id="team-work" class="team-work" hidden></div>
+          <div id="team-roster">
+          <p id="team-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
+          <p id="team-error" class="task-reason team-alert" role="alert" hidden></p>
+          <div id="team-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
+          <p id="team-no-config" class="empty queue-empty" data-i18n="team.no_config" hidden>Publish a configuration to set up and edit your team.</p>
+          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>No team members yet. Add your first member below.</p>
+          <div id="team-grid" class="team-grid" hidden>
+            <button type="button" id="team-add-card" class="member-card member-add-card">
+              <span class="add-card-icon" aria-hidden="true">+</span>
+              <span class="add-card-title" data-i18n="team.add.title">+ Add member</span>
+              <span class="add-card-subtitle" data-i18n="team.add.subtitle">Add a teammate with a role, provider, and clear permissions.</span>
+            </button>
+          </div>
+          </div>
+
+          <dialog id="team-drawer" class="team-drawer member-dialog" aria-labelledby="team-drawer-title">
+            <div class="drawer-header">
+              <div>
+                <p id="team-drawer-kicker" class="task-kicker" hidden></p>
+                <h2 id="team-drawer-title" data-i18n="team.drawer.add_title">Add team member</h2>
+              </div>
+              <button type="button" id="team-drawer-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <form id="team-drawer-form" class="drawer-form" novalidate>
+              <div class="drawer-body">
+                <div id="team-drawer-conflict" class="drawer-banner tone-amber" role="alert" hidden>
+                  <span data-i18n="team.conflict.message">The configuration changed elsewhere. Reload and try again.</span>
+                  <button type="button" id="team-drawer-reload" class="action-button" data-i18n="team.conflict.reload">Reload</button>
+                </div>
+                <p id="team-drawer-error" class="drawer-banner tone-red" role="alert" hidden></p>
+
+                <fieldset class="drawer-fieldset">
+                  <legend data-i18n="team.field.role">Role</legend>
+                  <div id="member-roles" class="choice-grid" role="group" data-i18n-aria-label="team.field.role">
+                    <button type="button" data-role="coordinator" data-i18n="onboarding.role.coordinator">Coordinator</button>
+                    <button type="button" data-role="implementer" data-i18n="onboarding.role.implementer">Implementer</button>
+                    <button type="button" data-role="designer" data-i18n="onboarding.role.designer">Designer</button>
+                    <button type="button" data-role="reviewer" data-i18n="onboarding.role.reviewer">Reviewer</button>
+                    <button type="button" data-role="custom" data-i18n="team.field.role_custom">Custom</button>
+                  </div>
+                  <div id="member-role-custom" class="form-field" hidden>
+                    <label for="member-role"><span data-i18n="team.field.role_name">Name of the role</span></label>
+                    <input id="member-role" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="team.field.role_placeholder">
+                    <p id="error-member-role" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <p id="member-role-note" class="cockpit-note" aria-live="polite"></p>
+                  <label id="member-workflow-row" class="role-workflow" hidden>
+                    <input id="member-workflow" type="checkbox" checked>
+                    <span id="member-workflow-text"></span>
+                  </label>
+                </fieldset>
+
+                <div id="member-name-wrap" class="form-field">
+                  <label for="member-name"><span data-i18n="team.field.name">Name</span></label>
+                  <input id="member-name" type="text" maxlength="32" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.name_placeholder">
+                  <small class="field-hint" data-i18n="team.field.name_hint">Lowercase letters, numbers, and hyphens (up to 32 characters).</small>
+                  <p id="error-member-name" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <div class="form-field">
+                  <label for="member-description"><span data-i18n="team.field.description">Responsibility</span></label>
+                  <input id="member-description" type="text" maxlength="200" autocomplete="off" data-i18n-placeholder="team.field.description_placeholder">
+                  <small class="field-hint" data-i18n="team.field.description_hint">One short line shared with you and other agents.</small>
+                  <p id="error-member-description" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <fieldset id="member-provider-group" class="drawer-fieldset">
+                  <legend data-i18n="team.field.provider">Provider</legend>
+                  <small class="fieldset-hint" data-i18n="team.field.provider_hint">Choose one, or several to share the work.</small>
+                  <div class="provider-grid">
+                    <label class="provider-card">
+                      <input type="checkbox" name="adapter" value="codex">
+                      <span class="provider-card-title" data-i18n="team.provider.codex">Codex</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.codex_desc">OpenAI coding CLI</small>
+                    </label>
+                    <label class="provider-card">
+                      <input type="checkbox" name="adapter" value="claude">
+                      <span class="provider-card-title" data-i18n="team.provider.claude">Claude Code</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.claude_desc">Anthropic coding CLI</small>
+                    </label>
+                    <label class="provider-card">
+                      <input type="checkbox" name="adapter" value="antigravity">
+                      <span class="provider-card-title" data-i18n="team.provider.antigravity">Antigravity</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.antigravity_desc">Sandboxed macOS CLI</small>
+                    </label>
+                    <label class="provider-card">
+                      <input type="checkbox" name="adapter" value="fake">
+                      <span class="provider-card-title" data-i18n="team.provider.fake">Simulated</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.fake_desc">Local test run, zero tokens</small>
+                    </label>
+                  </div>
+                  <p id="error-member-adapter" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <fieldset id="member-strategy-group" class="drawer-fieldset" hidden>
+                  <legend data-i18n="team.field.strategy">How they share the work</legend>
+                  <div class="permission-stack strategy-stack">
+                    <label class="permission-card">
+                      <input type="radio" name="adapter-strategy" value="fallback">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.strategy.fallback">By priority</span>
+                        <small class="permission-card-desc" data-i18n="team.strategy.fallback_desc">Uses the first one until its quota runs out, and then goes on with the next one, even in the middle of a task.</small>
+                      </span>
+                    </label>
+                    <label class="permission-card">
+                      <input type="radio" name="adapter-strategy" value="rotate">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.strategy.rotate">In turns</span>
+                        <small class="permission-card-desc" data-i18n="team.strategy.rotate_desc">One task for each, at the same time. A task stays with the same one from start to end.</small>
+                      </span>
+                    </label>
+                  </div>
+                  <ol id="member-provider-order" class="provider-order"></ol>
+                </fieldset>
+
+                <fieldset id="member-access-group" class="drawer-fieldset">
+                  <legend data-i18n="team.field.permissions">Permissions</legend>
+                  <div class="permission-stack">
+                    <label class="permission-card">
+                      <input type="radio" name="access" value="read_only">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.access.read_only">Read &amp; review only</span>
+                        <small class="permission-card-desc" data-i18n="team.access.read_only_desc">Inspect files and write reviews without changing code.</small>
+                      </span>
+                    </label>
+                    <label class="permission-card">
+                      <input type="radio" name="access" value="edit">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.access.edit">Edit files</span>
+                        <small class="permission-card-desc" data-i18n="team.access.edit_desc">Read and update project files without running commands.</small>
+                      </span>
+                    </label>
+                    <label class="permission-card">
+                      <input type="radio" name="access" value="edit_and_run">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.access.edit_and_run">Edit files &amp; run checks</span>
+                        <small class="permission-card-desc" data-i18n="team.access.edit_and_run_desc">Edit files and run commands inside the workspace sandbox.</small>
+                      </span>
+                    </label>
+                  </div>
+                  <p id="error-member-access" class="field-error" role="alert" hidden></p>
+                  <label class="toggle-row" for="member-network">
+                    <span class="toggle-copy">
+                      <span class="toggle-title" data-i18n="team.field.allow_internet">Allow internet</span>
+                      <small class="toggle-desc" data-i18n="team.field.allow_internet_hint">Let this member's tools and commands reach external sites.</small>
+                    </span>
+                    <input id="member-network" type="checkbox" class="toggle-input">
+                  </label>
+                  <p id="error-member-network" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <fieldset class="drawer-fieldset">
+                  <legend data-i18n="team.field.tools">Tools</legend>
+                  <small class="fieldset-hint" data-i18n="tools.member.hint">What this member can use besides its own tools. Press one to give it or take it.</small>
+                  <div class="connection-chips">
+                    <span id="member-connections" class="connection-chips"></span>
+                    <button type="button" id="member-new-tool" class="connection-chip is-add" data-i18n="tools.add">+ New tool</button>
+                  </div>
+                  <p id="member-outside" class="tool-outside" role="status"></p>
+                </fieldset>
+
+                <fieldset class="drawer-fieldset">
+                  <legend data-i18n="team.field.skills">Skills</legend>
+                  <small class="fieldset-hint" data-i18n="skills.hint">Guides that this member reads when they help with its work.</small>
+                  <ul id="member-skills-list" class="skill-list"></ul>
+                  <button type="button" id="member-new-skill" class="connection-chip is-add" data-i18n="skills.add">+ New skill</button>
+                  <input id="member-skills" type="hidden">
+                  <p id="member-skills-note" class="tool-outside" role="status"></p>
+                  <p id="error-member-skills" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <div class="form-field">
+                  <label for="member-instructions"><span data-i18n="team.field.instructions">Instructions</span></label>
+                  <textarea id="member-instructions" rows="4" data-i18n-placeholder="team.field.instructions_placeholder"></textarea>
+                  <small class="field-hint" data-i18n="team.field.instructions_hint">Rules this member follows in every task. Example: Write a test for each fix. Do not add dependencies.</small>
+                  <p id="error-member-instructions" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <details id="member-advanced" class="advanced drawer-advanced">
+                  <summary data-i18n="new.advanced">Advanced options</summary>
+                  <div class="advanced-fields">
+                    <div class="advanced-row">
+                      <div class="form-field">
+                        <label for="member-model"><span data-i18n="team.field.model">Model</span></label>
+                        <input id="member-model" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.model_placeholder">
+                        <small class="field-hint" data-i18n="team.field.model_hint">Leave it empty to use the model the provider chooses. Otherwise write the name as the provider does, such as sonnet.</small>
+                        <p id="error-member-model" class="field-error" role="alert" hidden></p>
+                      </div>
+                      <div class="form-field">
+                        <label for="member-timeout"><span data-i18n="team.field.timeout">Timeout</span></label>
+                        <input id="member-timeout" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.timeout_placeholder">
+                        <small class="field-hint" data-i18n="team.field.timeout_hint">How long one step may run before it is stopped. A number with its unit: 45m, 2h or 1h30m. Empty means 30m.</small>
+                        <p id="error-member-timeout" class="field-error" role="alert" hidden></p>
+                      </div>
+                    </div>
+
+                    <div class="advanced-row">
+                      <div class="form-field">
+                        <label for="member-isolation"><span data-i18n="team.field.isolation">Isolation</span></label>
+                        <select id="member-isolation">
+                          <option value="none" data-i18n="team.isolation.none">Workspace (none)</option>
+                        </select>
+                        <p id="error-member-isolation" class="field-error" role="alert" hidden></p>
+                      </div>
+                      <div class="form-field">
+                        <label for="member-max-turns"><span data-i18n="team.field.max_turns">Max turns</span></label>
+                        <input id="member-max-turns" type="number" min="1" max="500" step="1" inputmode="numeric" data-i18n-placeholder="team.field.max_turns_placeholder">
+                        <small class="field-hint" data-i18n="team.field.max_turns_hint">How many turns Claude Code may take in one step, from 1 to 500. Past them the step fails. Empty means no limit.</small>
+                        <p id="error-member-max-turns" class="field-error" role="alert" hidden></p>
+                      </div>
+                    </div>
+
+                    <div class="form-field">
+                      <label for="member-tools"><span data-i18n="team.field.tools">Tools</span></label>
+                      <input id="member-tools" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.tools_placeholder">
+                      <div id="member-tools-chips" class="chip-bar"></div>
+                      <small class="field-hint" data-i18n="team.field.tools_hint">What this member may use besides its own tools. Press a name to add or remove it.</small>
+                      <p id="error-member-tools" class="field-error" role="alert" hidden></p>
+                    </div>
+
+                    <div class="form-field">
+                      <label for="member-mcp"><span data-i18n="team.field.mcp">MCP</span></label>
+                      <input id="member-mcp" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.mcp_placeholder">
+                      <div id="member-mcp-chips" class="chip-bar"></div>
+                      <small class="field-hint" data-i18n="team.field.mcp_hint">External tool servers it may use. Press a name to allow the whole server, or write server.tool to allow one tool.</small>
+                      <p id="error-member-mcp" class="field-error" role="alert" hidden></p>
+                    </div>
+                  </div>
+                </details>
+              </div>
+              <div class="drawer-footer">
+                <button type="button" id="team-drawer-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+                <button type="submit" id="team-drawer-save" class="action-button action-primary" data-i18n="team.drawer.save">Save</button>
+              </div>
+            </form>
+          </dialog>
+
+          <dialog id="team-authority-dialog" class="authority-dialog" aria-labelledby="team-authority-title">
+            <div class="dialog-heading">
+              <h2 id="team-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>
+            </div>
+            <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your workflows:</p>
+            <ul id="team-authority-changes" class="authority-message"></ul>
+            <div class="authority-actions">
+              <button type="button" id="team-authority-cancel" class="action-button" data-i18n="team.authority.cancel">Cancel</button>
+              <button type="button" id="team-authority-confirm" class="action-button action-primary" data-i18n="team.authority.confirm">Confirm and publish</button>
+            </div>
+          </dialog>
+        </section>
+        <section id="panel-workflows" class="panel workflows-panel" role="tabpanel" aria-labelledby="tab-workflows" hidden>
+          <div class="queue-heading team-heading workflows-heading">
+            <div>
+              <h2 data-i18n="workflows.heading">Workflows</h2>
+              <p class="team-subtitle" data-i18n="workflows.subtitle">Step-by-step recipes your team follows from task start to your review.</p>
+            </div>
+            <div class="workflows-heading-tools">
+              <p id="workflows-count"></p>
+              <button type="button" id="workflow-new-button" class="action-button action-primary" data-i18n="workflows.new_button">+ New workflow</button>
+            </div>
+          </div>
+          <p id="workflows-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
+          <p id="workflows-error" class="task-reason team-alert" role="alert" hidden></p>
+          <div id="workflows-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
+          <div id="workflows-no-config" class="workflows-no-config" hidden>
+            <p class="empty" data-i18n="workflows.no_config">Set up your first project to create and edit workflows.</p>
+            <button type="button" id="workflows-go-home" class="action-button action-primary" data-i18n="workflows.go_home">Go to setup</button>
+          </div>
+          <p id="workflows-empty" class="empty queue-empty" data-i18n="workflows.empty" hidden>No workflows yet. Create your first workflow below.</p>
+          <div id="workflows-grid" class="workflows-grid" hidden>
+            <button type="button" id="workflow-add-card" class="workflow-card member-add-card">
+              <span class="add-card-icon" aria-hidden="true">+</span>
+              <span class="add-card-title" data-i18n="workflows.add.title">+ New workflow</span>
+              <span class="add-card-subtitle" data-i18n="workflows.add.subtitle">Start from a proven template or build a custom step-by-step workflow.</span>
+            </button>
+          </div>
+
+          <section id="triggers-section" class="triggers-section" aria-labelledby="triggers-heading" hidden>
+            <div class="queue-heading">
+              <div>
+                <h2 id="triggers-heading" data-i18n="triggers.all.heading">Triggers</h2>
+                <p class="team-subtitle" data-i18n="triggers.all.subtitle">What starts your workflows without you. One workflow can have several.</p>
+              </div>
+              <button type="button" id="triggers-add" class="action-button" data-i18n="triggers.add">+ Trigger</button>
+            </div>
+            <p id="triggers-empty" class="chip-empty" data-i18n="triggers.all.empty">None yet. Every workflow starts by hand, with New task.</p>
+            <ul id="triggers-list" class="triggers-list"></ul>
+          </section>
+
+          <dialog id="workflow-template-dialog" class="template-dialog" aria-labelledby="workflow-template-title">
+            <div class="drawer-header">
+              <div>
+                <h2 id="workflow-template-title" data-i18n="workflows.template.title">Choose a starting template</h2>
+                <p class="team-subtitle" data-i18n="workflows.template.subtitle">Pick a common pattern and customize every step before publishing.</p>
+              </div>
+              <button type="button" id="workflow-template-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <div id="workflow-template-grid" class="template-grid">
+              <button type="button" id="template-fix-issue" class="template-card" data-template="fix-issue">
+                <span class="template-card-title" data-i18n="workflows.template.fix_title">Fix a problem</span>
+                <span class="template-card-desc" data-i18n="workflows.template.fix_desc">An agent implements the fix, runs project checks, and waits for your review.</span>
+                <span class="template-card-flow"></span>
+              </button>
+              <button type="button" id="template-write-tests" class="template-card" data-template="write-tests">
+                <span class="template-card-title" data-i18n="workflows.template.tests_title">Write tests</span>
+                <span class="template-card-desc" data-i18n="workflows.template.tests_desc">An agent adds tests without touching production code, runs checks, and asks for your review.</span>
+                <span class="template-card-flow"></span>
+              </button>
+              <button type="button" id="template-review-pr" class="template-card" data-template="review-pr">
+                <span class="template-card-title" data-i18n="workflows.template.pull_title">Review a pull request</span>
+                <span class="template-card-desc" data-i18n="workflows.template.pull_desc">A teammate reads the changes of a pull request or a branch, and you get what it found.</span>
+                <span class="template-card-flow"></span>
+              </button>
+              <button type="button" id="template-invoice" class="template-card" data-template="invoice">
+                <span class="template-card-title" data-i18n="workflows.template.invoice_title">Check invoices</span>
+                <span class="template-card-desc" data-i18n="workflows.template.invoice_desc">An agent reads the invoice. Large ones get a second check before your review.</span>
+                <span class="template-card-flow"></span>
+              </button>
+              <button type="button" id="template-mail" class="template-card" data-template="mail">
+                <span class="template-card-title" data-i18n="workflows.template.mail_title">Answer support mail</span>
+                <span class="template-card-desc" data-i18n="workflows.template.mail_desc">Sorts each mail and drafts the answer for you to send. Automatic replies end there.</span>
+                <span class="template-card-flow"></span>
+              </button>
+              <button type="button" id="template-blank" class="template-card" data-template="blank">
+                <span class="template-card-title" data-i18n="workflows.template.blank_title">Blank</span>
+                <span class="template-card-desc" data-i18n="workflows.template.blank_desc">Start with an empty workflow and add the exact steps you want.</span>
+                <span class="template-card-blank" aria-hidden="true">+</span>
+              </button>
+            </div>
+          </dialog>
+
+          <dialog id="workflow-drawer" class="team-drawer workflow-drawer member-dialog" aria-labelledby="workflow-drawer-title">
+            <div class="drawer-header">
+              <div>
+                <p id="workflow-drawer-kicker" class="task-kicker" hidden></p>
+                <h2 id="workflow-drawer-title" data-i18n="workflows.drawer.new_title">New workflow</h2>
+              </div>
+              <button type="button" id="workflow-drawer-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <form id="workflow-drawer-form" class="drawer-form" novalidate>
+              <div class="flow-editor">
+                <div class="flow-stage">
+                  <div class="flow-tools">
+                    <div id="workflow-add-step-bar" class="add-step-bar" role="group" data-i18n-aria-label="flow.tools.add" data-i18n-title="flow.tools.add">
+                      <button type="button" id="workflow-add-step-agent" class="action-button add-step-btn" data-i18n="workflows.steps.add_agent">+ Agent</button>
+                      <button type="button" id="workflow-add-step-check" class="action-button add-step-btn" data-i18n="workflows.steps.add_check">+ Check</button>
+                      <button type="button" id="workflow-add-step-tool" class="action-button add-step-btn" data-i18n="workflows.steps.add_tool">+ Tool</button>
+                      <button type="button" id="workflow-add-step-approval" class="action-button add-step-btn" data-i18n="workflows.steps.add_approval">+ Your review</button>
+                      <button type="button" id="workflow-add-step-decision" class="action-button add-step-btn" data-i18n="workflows.steps.add_decision">+ Decision</button>
+                    </div>
+                    <div class="flow-zoom" role="group" data-i18n-aria-label="flow.zoom">
+                      <button type="button" id="workflow-zoom-out" class="icon-button" data-i18n-aria-label="flow.zoom.out">−</button>
+                      <output id="workflow-zoom-level">100%</output>
+                      <button type="button" id="workflow-zoom-in" class="icon-button" data-i18n-aria-label="flow.zoom.in">+</button>
+                      <button type="button" id="workflow-zoom-fit" class="action-button" data-i18n="flow.zoom.fit">Fit</button>
+                    </div>
+                  </div>
+                  <div id="workflow-map" class="graph-paper" role="group" data-i18n-aria-label="flow.map.label"></div>
+                  <p id="workflow-steps-empty" class="chip-empty" data-i18n="workflows.steps.empty" hidden>Drag a step here, or click one above.</p>
+                </div>
+                <div class="flow-panel">
+                <div id="workflow-drawer-conflict" class="drawer-banner tone-amber" role="alert" hidden>
+                  <span data-i18n="team.conflict.message">The configuration changed elsewhere. Reload and try again.</span>
+                  <button type="button" id="workflow-drawer-reload" class="action-button" data-i18n="team.conflict.reload">Reload</button>
+                </div>
+                <p id="workflow-drawer-error" class="drawer-banner tone-red" role="alert" hidden></p>
+
+                <div id="workflow-name-wrap" class="form-field">
+                  <label for="workflow-name"><span data-i18n="workflows.field.name">Workflow name</span></label>
+                  <input id="workflow-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="workflows.field.name_placeholder">
+                  <small class="field-hint" data-i18n="workflows.field.name_hint">Letters, numbers, hyphens, dots, or underscores (up to 64 characters).</small>
+                  <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <section id="workflow-steps-section" class="builder-section" aria-labelledby="workflow-steps-heading">
+                  <h3 id="workflow-steps-heading" class="sr-only" data-i18n="workflows.steps.heading">Steps</h3>
+                  <p id="workflow-panel-empty" class="flow-panel-empty" data-i18n="flow.panel.empty">Choose a step to see it and change it. Drag it to another line to move it. Its ↺ goes back to an earlier step.</p>
+                  <div class="flow-lines">
+                    <div id="workflow-start" class="step-builder-card" data-uid="start">
+                      <div class="step-card-header"><button type="button" id="workflow-start-toggle" class="step-open" aria-controls="workflow-start-body"><span id="workflow-start-icon" class="flow-disc" aria-hidden="true"></span><span class="step-words"><span class="step-title" data-i18n="flow.start">Start</span><span id="workflow-start-what" class="step-what"></span></span></button></div>
+                      <div id="workflow-start-body" class="step-card-body" hidden>
+                        <section id="workflow-triggers-section" class="builder-section" aria-labelledby="workflow-triggers-heading">
+                          <div class="subsection-bar">
+                            <div>
+                              <h3 id="workflow-triggers-heading" class="subsection-title" data-i18n="workflows.triggers.heading">What starts it</h3>
+                              <small class="subsection-hint" data-i18n="workflows.triggers.hint">You can always start it with New task. Triggers start it for you, and there can be several.</small>
+                            </div>
+                            <button type="button" id="workflow-add-trigger" class="action-button" data-i18n="triggers.add">+ Trigger</button>
+                          </div>
+                          <ul id="workflow-triggers-list" class="editor-triggers"></ul>
+                        </section>
+
+                        <fieldset id="workflow-projects-group" class="drawer-fieldset">
+                          <legend data-i18n="workflows.field.projects">Projects</legend>
+                          <small class="fieldset-hint" data-i18n="workflows.field.projects_hint">Choose which projects can run this workflow.</small>
+                          <div id="workflow-projects-list" class="check-pill-list"></div>
+                          <p id="error-workflow-projects" class="field-error" role="alert" hidden></p>
+                        </fieldset>
+
+                        <section id="workflow-inputs-section" class="builder-section" aria-labelledby="workflow-inputs-heading">
+                          <div class="subsection-bar">
+                            <div>
+                              <h3 id="workflow-inputs-heading" class="subsection-title" data-i18n="workflows.inputs.heading">Inputs</h3>
+                              <small class="subsection-hint" data-i18n="workflows.inputs.hint">Questions asked when starting a task with this workflow.</small>
+                            </div>
+                            <button type="button" id="workflow-add-input" class="action-button" data-i18n="workflows.inputs.add">+ Add input</button>
+                          </div>
+                          <p id="workflow-inputs-empty" class="chip-empty" data-i18n="workflows.inputs.empty">No inputs — tasks start without extra fields.</p>
+                          <div id="workflow-inputs-list" class="inputs-builder-list"></div>
+                          <label id="workflow-starts-from-field" class="form-field" hidden>
+                            <span data-i18n="workflows.starts_from.label">The task works on</span>
+                            <select id="workflow-starts-from"></select>
+                            <small data-i18n="workflows.starts_from.hint">With a branch or a pull request, the task starts with its changes, which is what a review needs.</small>
+                          </label>
+                          <p id="error-workflow-inputs" class="field-error" role="alert" hidden></p>
+                        </section>
+                      </div>
+                    </div>
+                    <div id="workflow-steps-list" class="steps-builder-list"></div>
+                  </div>
+                  <p id="flow-announcement" class="sr-only" aria-live="polite"></p>
+                  <p id="error-workflow-steps" class="field-error" role="alert" hidden></p>
+                </section>
+                </div>
+              </div>
+              <div id="workflow-undo" class="undo-bar" role="status" hidden></div>
+              <div class="drawer-footer drawer-footer-split">
+                <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
+                <p id="workflow-drawer-state" class="drawer-state" aria-live="polite"></p>
+                <div class="drawer-footer-right">
+                  <button type="button" id="workflow-drawer-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
+                  <button type="submit" id="workflow-drawer-publish" class="action-button action-primary" data-i18n="workflows.drawer.publish">Publish</button>
+                </div>
+              </div>
+            </form>
+          </dialog>
+
+          <dialog id="workflow-yaml-dialog" class="yaml-dialog" aria-labelledby="workflow-yaml-title">
+            <div class="drawer-header">
+              <div>
+                <h2 id="workflow-yaml-title" data-i18n="workflows.yaml.title">Workflow YAML</h2>
+                <p class="team-subtitle" data-i18n="workflows.yaml.subtitle">Read-only preview generated from your current edits.</p>
+              </div>
+              <button type="button" id="workflow-yaml-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <div class="yaml-dialog-body">
+              <pre id="workflow-yaml-code" class="yaml-preview mono" tabindex="0"></pre>
+            </div>
+            <div class="drawer-footer drawer-footer-split">
+              <span id="workflow-yaml-copied" class="yaml-copied" role="status" aria-live="polite"></span>
+              <div class="drawer-footer-right">
+                <button type="button" id="workflow-yaml-copy" class="action-button action-primary" data-i18n="workflows.yaml.copy">Copy YAML</button>
+                <button type="button" id="workflow-yaml-done" class="action-button" data-i18n="workflows.yaml.close">Close</button>
+              </div>
+            </div>
+          </dialog>
+        </section>
+        <section id="panel-tools" class="panel tools-panel" role="tabpanel" aria-labelledby="tab-tools" hidden>
+          <div class="queue-heading team-heading">
+            <div>
+              <h2 data-i18n="tools.heading">Tools</h2>
+              <p class="team-subtitle" data-i18n="tools.subtitle">What your team can use besides its own tools. Create it here, then choose it in Team.</p>
+            </div>
+            <button type="button" id="tools-add" class="action-button action-primary" data-i18n="tools.add" hidden>+ New tool</button>
+          </div>
+          <p id="tools-error" class="submit-feedback tone-red" role="alert" hidden></p>
+          <div id="tools-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
+          <div id="tools-empty" class="tools-empty" hidden>
+            <strong data-i18n="tools.empty.title">Give your team something new to use</strong>
+            <p data-i18n="tools.empty.text">Connect a service, or write a few lines of Go or Python. It stays on this computer.</p>
+            <button type="button" id="tools-empty-add" class="action-button action-primary" data-i18n="tools.add">+ New tool</button>
+          </div>
+          <ul id="tools-list" class="tool-list"></ul>
+        </section>
+        <dialog id="trigger-dialog" class="form-dialog" aria-labelledby="trigger-title">
+          <div class="dialog-heading"><h2 id="trigger-title"></h2><button type="button" id="trigger-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="trigger-form" novalidate>
+            <label id="trigger-workflow-field" class="form-field" hidden><span data-i18n="submit.workflow">Workflow</span><select id="trigger-workflow"></select></label>
+            <div id="trigger-sources" class="choice-grid" role="group" data-i18n-aria-label="triggers.source">
+              <button type="button" data-source="schedule" data-i18n="triggers.source.schedule">On a schedule</button>
+              <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>
+              <button type="button" data-source="github" data-i18n="triggers.source.github">GitHub issue</button>
+              <button type="button" data-source="pull_request" data-i18n="triggers.source.pull_request">Pull request</button>
+              <button type="button" data-source="mail" data-i18n="triggers.source.mail">Mail</button>
+              <button type="button" data-source="workflow" data-i18n="triggers.source.workflow">Another workflow</button>
+              <button type="button" data-source="webhook" data-i18n="triggers.source.webhook">Another program</button>
+            </div>
+            <div class="submit-fields" data-for="schedule">
+              <label class="form-field"><span data-i18n="triggers.field.repeat">Repeat</span>
+                <select id="trigger-repeat">
+                  <option value="daily" data-i18n="triggers.repeat.daily">Every day</option>
+                  <option value="weekdays" data-i18n="triggers.repeat.weekdays">Monday to Friday</option>
+                  <option value="weekly" data-i18n="triggers.repeat.weekly">Every week</option>
+                  <option value="monthly" data-i18n="triggers.repeat.monthly">Every month</option>
+                  <option value="hourly" data-i18n="triggers.repeat.hourly">Every hour</option>
+                  <option value="cron" data-i18n="triggers.repeat.cron">Other (cron)</option>
+                </select>
+              </label>
+              <label class="form-field"><span data-i18n="triggers.field.weekday">Day</span><select id="trigger-weekday"></select></label>
+              <label class="form-field"><span data-i18n="triggers.field.day">Day of the month</span><select id="trigger-day"></select></label>
+              <label class="form-field"><span data-i18n="triggers.field.time">Time</span><input id="trigger-time" type="time" required></label>
+              <div class="form-field">
+                <label for="trigger-cron"><span data-i18n="triggers.field.cron">Cron</span></label>
+                <input id="trigger-cron" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.cron_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.cron_hint">Five values: minute, hour, day of the month, month and weekday (0 is Sunday). Example: */30 9-18 * * 1-5 is every half hour from 9:00 to 18:30, Monday to Friday.</small>
+              </div>
+            </div>
+            <div class="submit-fields">
+              <div class="form-field" data-for="github pull_request">
+                <label for="trigger-repository"><span data-i18n="triggers.field.repository">Repository</span></label>
+                <input id="trigger-repository" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.repository_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.repository_hint">Written as owner/name. It is read with the gh command, so sign in once with gh auth login.</small>
+              </div>
+              <div class="form-field" data-for="github">
+                <label for="trigger-label"><span data-i18n="triggers.field.label">Label</span></label>
+                <input id="trigger-label" maxlength="100" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.label_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.label_hint">Putting this label on an open issue starts one task. Only people who can write to the repository count.</small>
+              </div>
+              <div class="form-field" data-for="git pull_request">
+                <label for="trigger-branch"><span id="trigger-branch-name"></span></label>
+                <input id="trigger-branch" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.branch_placeholder" required>
+                <small id="trigger-branch-hint" class="field-hint"></small>
+              </div>
+              <label class="form-field" data-for="pull_request"><span data-i18n="triggers.field.drafts">Drafts</span>
+                <select id="trigger-drafts">
+                  <option value="" data-i18n="triggers.drafts.no">Do not count until they are ready</option>
+                  <option value="yes" data-i18n="triggers.drafts.yes">Count as soon as they open</option>
+                </select>
+              </label>
+            </div>
+            <div class="submit-fields" data-for="mail">
+              <div class="form-field">
+                <label for="trigger-address"><span data-i18n="triggers.field.address">Mailbox</span></label>
+                <input id="trigger-address" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.address_placeholder" type="email" required>
+                <small class="field-hint" data-i18n="triggers.field.address_hint">The mail address that GoWorkerAI reads. It looks once a minute, only at mail that arrives from now on, and changes nothing in the mailbox.</small>
+              </div>
+              <div class="form-field">
+                <label for="trigger-password"><span data-i18n="triggers.field.password">App password</span></label>
+                <input id="trigger-password" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.password_placeholder" type="password" maxlength="256">
+                <small class="field-hint" data-i18n="triggers.field.password_hint">Not your usual password. Gmail: turn on 2-Step Verification and create one at myaccount.google.com/apppasswords. iCloud: account.apple.com, App-Specific Passwords. Outlook.com no longer offers them. It is kept in a private file on this computer, and nobody can read it from here.</small>
+              </div>
+              <div class="form-field">
+                <label for="trigger-from"><span data-i18n="triggers.field.from">Who can start tasks</span></label>
+                <input id="trigger-from" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.from_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.from_hint">Addresses separated by commas. Mail from anyone else is ignored, and so is mail whose sender the mail server could not verify.</small>
+              </div>
+            </div>
+            <div class="submit-fields" data-for="workflow">
+              <div class="form-field">
+                <label for="trigger-after"><span data-i18n="triggers.field.after">When this workflow ends</span></label>
+                <select id="trigger-after" required></select>
+                <small class="field-hint" data-i18n="triggers.field.after_hint">Each task of that workflow starts one of this one when it ends in the same project. If its work goes into a branch by itself, this one waits until it is there. Two workflows cannot start each other.</small>
+              </div>
+              <label class="form-field"><span data-i18n="triggers.field.outcome">If it</span>
+                <select id="trigger-outcome">
+                  <option value="succeeded" data-i18n="triggers.outcome.succeeded">Ends well</option>
+                  <option value="failed" data-i18n="triggers.outcome.failed">Fails or you reject it</option>
+                  <option value="any" data-i18n="triggers.outcome.any">Ends in any way</option>
+                </select>
+              </label>
+            </div>
+            <div class="submit-fields" data-for="webhook">
+              <p class="cockpit-note is-wide" data-i18n="triggers.webhook_note">A script, Shortcuts, n8n, a form or GitHub sends a request with a key. After saving, Connect in the card gives you the address and the key.</p>
+              <div class="form-field is-wide">
+                <label for="trigger-sample"><span data-i18n="triggers.field.sample">Example of what it sends (optional)</span></label>
+                <textarea id="trigger-sample" class="mono" rows="3" spellcheck="false" data-i18n-placeholder="triggers.field.sample_placeholder"></textarea>
+                <small class="field-hint" data-i18n="triggers.field.sample_hint">Paste the JSON that the program sends. Its fields can then be inserted below, one by one, and Try it shows the task that comes out. Without it, the whole request goes into the task.</small>
+              </div>
+            </div>
+            <div id="trigger-mail-server" class="submit-fields">
+              <div class="form-field">
+                <label for="trigger-server"><span data-i18n="triggers.field.server">IMAP server</span></label>
+                <input id="trigger-server" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.server_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.server_hint">The incoming mail server that your provider gives you. The connection is always encrypted.</small>
+              </div>
+              <div class="form-field">
+                <label for="trigger-verifier"><span data-i18n="triggers.field.verifier">Name of the verifier</span></label>
+                <input id="trigger-verifier" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.verifier_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.verifier_hint">Open the source of a mail you received and copy the first word after Authentication-Results. It is how GoWorkerAI knows that your server checked the sender.</small>
+              </div>
+            </div>
+            <div id="trigger-conditions" class="form-field">
+              <span data-i18n="triggers.conditions">Only if</span>
+              <div id="trigger-match" class="segmented" role="group" data-i18n-aria-label="triggers.conditions">
+                <button type="button" data-match="all" data-i18n="triggers.match.all">All are met</button>
+                <button type="button" data-match="any" data-i18n="triggers.match.any">Any is met</button>
+              </div>
+              <div id="trigger-rules" class="trigger-rules"></div>
+              <button type="button" id="trigger-add-rule" class="action-button" data-i18n="triggers.add_rule">+ Condition</button>
+              <small class="field-hint" data-i18n="triggers.conditions_hint">Checked on this computer without calling an agent, so what does not meet them spends nothing. Upper and lower case are the same. Without conditions, everything starts a task.</small>
+            </div>
+            <label class="form-field"><span data-i18n="submit.project">Project</span><select id="trigger-project"></select></label>
+            <div id="trigger-inputs" class="submit-fields"></div>
+            <div id="trigger-values" class="trigger-values"></div>
+            <details id="trigger-advanced" class="drawer-advanced">
+              <summary data-i18n="new.advanced">Advanced options</summary>
+              <div id="trigger-more" class="submit-fields"></div>
+              <div class="submit-fields">
+                <div class="form-field">
+                  <label for="trigger-max-open"><span data-i18n="triggers.field.max_open">Tasks at once</span></label>
+                  <input id="trigger-max-open" type="number" min="0" step="1" inputmode="numeric" data-i18n-placeholder="triggers.no_limit">
+                  <small class="field-hint" data-i18n="triggers.field.max_open_hint">With 1, the next task waits until the last one ends, and until you decide on it. Empty means no limit.</small>
+                </div>
+                <div class="form-field">
+                  <label for="trigger-max-day"><span data-i18n="triggers.field.max_day">Tasks per day</span></label>
+                  <input id="trigger-max-day" type="number" min="0" step="1" inputmode="numeric" data-i18n-placeholder="triggers.no_limit">
+                  <small class="field-hint" data-i18n="triggers.field.max_day_hint">The most tasks it starts in 24 hours, to bound what it spends. Empty means no limit.</small>
+                </div>
+              </div>
+              <div class="submit-fields" data-for="mail">
+                <div class="form-field">
+                  <label for="trigger-folder"><span data-i18n="triggers.field.folder">Mail folder</span></label>
+                  <input id="trigger-folder" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.folder_placeholder">
+                  <small class="field-hint" data-i18n="triggers.field.folder_hint">Empty is the inbox. In Gmail, a label is a folder: with a filter you can send there only what matters.</small>
+                </div>
+              </div>
+              <div class="submit-fields" data-for="schedule">
+                <label class="form-field"><span data-i18n="triggers.field.timezone">Time zone</span><select id="trigger-timezone"></select></label>
+                <div class="form-field">
+                  <label for="trigger-catch-up"><span data-i18n="triggers.field.catch_up">If it was off at that time</span></label>
+                  <select id="trigger-catch-up">
+                    <option value="once" data-i18n="triggers.catch_up.once">Run once when it returns</option>
+                    <option value="skip" data-i18n="triggers.catch_up.skip">Wait for the next time</option>
+                    <option value="all" data-i18n="triggers.catch_up.all">Run every missed time</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+            <div id="trigger-trial" class="trigger-trial" role="status"></div>
+            <p id="trigger-error" class="field-error" role="alert"></p>
+            <div class="trigger-actions">
+              <button type="button" id="trigger-remove" class="action-button" data-i18n="triggers.remove">Delete</button>
+              <button type="button" id="trigger-try" class="action-button" data-i18n="triggers.try">Try it</button>
+              <button type="button" id="trigger-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
+              <button type="submit" id="trigger-save" class="action-button action-primary" data-i18n="triggers.save">Save</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="new-task-dialog" class="form-dialog">
+          <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
+          <div id="submit-modes" class="segmented submit-modes" role="group" data-i18n-aria-label="new.mode_group" hidden>
+            <button type="button" id="mode-ask" aria-pressed="true" data-i18n="new.mode_ask">Ask the team</button>
+            <button type="button" id="mode-advanced" aria-pressed="false" data-i18n="new.mode_advanced">Pick a workflow</button>
+          </div>
+          <form id="ask-form" class="ask-form" novalidate hidden>
+            <label class="form-field"><span data-i18n="ask.brief">What should the team do?</span><textarea id="ask-brief" rows="5" data-i18n-placeholder="ask.placeholder"></textarea></label>
+            <label class="form-field"><span data-i18n="acceptance.field">It is accepted when… (optional)</span><textarea id="ask-acceptance" rows="3" data-i18n-placeholder="acceptance.placeholder"></textarea><small class="field-hint" data-i18n="acceptance.hint">One criterion per line. The team works to meet them, the reviewer checks each one, and you see them when you decide.</small></label>
+            <p id="ask-routing" class="cockpit-note"></p>
+            <label class="form-field"><span data-i18n="submit.project">Project</span><select id="ask-project"></select></label>
+            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="ask-button" data-i18n="ask.button">Send to the team</button><p id="ask-feedback" class="field-error" role="alert"></p></div>
+          </form>
+          <form id="submit-form" hidden>
+            <div class="submit-selectors">
+              <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow" aria-describedby="submit-workflow-hint"></select></label>
+              <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
+            </div>
+            <div class="submit-flow"><div id="submit-map"></div><p id="submit-who" class="cockpit-note"></p></div>
+            <p id="submit-workflow-hint" class="cockpit-note" hidden></p>
+            <div id="submit-inputs" class="submit-fields"></div>
+            <label class="form-field"><span data-i18n="acceptance.field">It is accepted when… (optional)</span><textarea id="submit-acceptance" rows="3" data-i18n-placeholder="acceptance.placeholder"></textarea><small class="field-hint" data-i18n="acceptance.hint">One criterion per line. The team works to meet them, the reviewer checks each one, and you see them when you decide.</small></label>
+            <details id="submit-advanced" class="drawer-advanced">
+              <summary data-i18n="new.advanced">Advanced options</summary>
+              <div id="submit-more" class="submit-fields"></div>
+              <div class="form-field">
+                <label for="submit-key"><span data-i18n="new.request">Request ID (optional)</span></label>
+                <input id="submit-key" autocomplete="off" spellcheck="false">
+                <small class="field-hint" data-i18n="new.request_hint">Sending the same ID twice creates only one task. It is filled in for you.</small>
+              </div>
+            </details>
+            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button" data-i18n="submit.button">Submit task</button><p id="submit-feedback" role="status"></p></div>
+          </form>
+        </dialog>
+
+        <dialog id="settings-drawer" class="team-drawer settings-drawer" aria-labelledby="settings-title">
+          <div class="drawer-header">
+            <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+            <button type="button" id="settings-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+          </div>
+          <div class="drawer-body settings-body">
+            <section class="settings-group" aria-labelledby="settings-lang-heading">
+              <h3 id="settings-lang-heading" class="cockpit-label" data-i18n="settings.language">Language</h3>
+              <div class="segmented" role="group" data-i18n-aria-label="lang.group">
+                <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
+                <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
+              </div>
+            </section>
+            <section id="settings-commands" class="settings-group" aria-labelledby="settings-commands-heading" hidden>
+              <h3 id="settings-commands-heading" class="cockpit-label" data-i18n="projects.heading">Projects</h3>
+              <form id="commands-form" class="settings-form" novalidate>
+                <label id="commands-project-row" class="form-field"><span data-i18n="commands.project">Project</span><select id="commands-project"></select></label>
+                <label class="form-field"><span data-i18n="onboarding.setup_label">Command that installs dependencies</span><input id="commands-setup" class="mono" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="commands.setup_hint">Runs once before each task, in its own copy of the project.</small></label>
+                <label class="form-field"><span data-i18n="onboarding.check_label">Command that runs the tests</span><input id="commands-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="commands-tests"></label>
+                <p id="commands-tests" class="cockpit-note" aria-live="polite"></p>
+                <label id="commands-start-row" class="role-workflow" hidden><input id="commands-start" type="checkbox" checked><span id="commands-start-text"></span></label>
+                <details id="commands-advanced" class="drawer-advanced">
+                  <summary data-i18n="commands.advanced">More options</summary>
+                  <label class="form-field"><span data-i18n="commands.lint">Second command, when the tests pass</span><input id="commands-lint" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+                  <label class="form-field"><span data-i18n="commands.minutes">Longest time for the tests, in minutes</span><input id="commands-minutes" type="number" min="1" max="1440"></label>
+                </details>
+                <p id="commands-state" class="cockpit-note" role="status"></p>
+                <p id="commands-error" class="field-error" role="alert"></p>
+                <div class="project-actions">
+                  <button type="submit" id="commands-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button>
+                  <button type="button" id="projects-remove" class="text-button" data-needs-daemon data-i18n="projects.remove">Take out of the team</button>
+                </div>
+              </form>
+              <details id="projects-add" class="drawer-advanced">
+                <summary data-i18n="projects.add">Add projects</summary>
+                <form id="projects-form" class="settings-form" novalidate>
+                  <div class="form-field">
+                    <label for="projects-folder"><span data-i18n="projects.folder">Project folders</span></label>
+                    <div class="onboarding-folder">
+                      <button type="button" id="projects-choose" class="action-button" data-i18n="projects.choose">Choose folders…</button>
+                      <input id="projects-folder" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
+                    </div>
+                    <small data-i18n="projects.folder_hint">Local Git repositories with at least one commit. Choose one or more, or type a full path and press Enter.</small>
+                    <p id="projects-folder-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <ul id="projects-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
+                  <p class="cockpit-note" data-i18n="projects.add_note">The same team works on all of them. Every workflow gets the new ones, and you can change that in each workflow.</p>
+                  <p id="projects-error" class="field-error" role="alert"></p>
+                  <div><button type="submit" id="projects-save" class="action-button action-primary" data-needs-daemon data-i18n="projects.save">Add to the team</button></div>
+                </form>
+              </details>
+            </section>
+            <section class="settings-group" aria-labelledby="settings-notify-heading">
+              <h3 id="settings-notify-heading" class="cockpit-label" data-i18n="settings.notifications">Notifications</h3>
+              <label class="toggle-row" for="notify-approval">
+                <span class="toggle-title" data-i18n="settings.notify.approval">Approval requested</span>
+                <input id="notify-approval" data-notify="approval" type="checkbox" class="toggle-input" checked>
+              </label>
+              <label class="toggle-row" for="notify-failure">
+                <span class="toggle-title" data-i18n="settings.notify.failure">Task failed or interrupted</span>
+                <input id="notify-failure" data-notify="failure" type="checkbox" class="toggle-input" checked>
+              </label>
+              <label class="toggle-row" for="notify-pause">
+                <span class="toggle-title" data-i18n="settings.notify.pause">Task paused</span>
+                <input id="notify-pause" data-notify="pause" type="checkbox" class="toggle-input" checked>
+              </label>
+              <label class="toggle-row" for="notify-mission">
+                <span class="toggle-title" data-i18n="settings.notify.mission">Coordinator mission finished</span>
+                <input id="notify-mission" data-notify="mission" type="checkbox" class="toggle-input" checked>
+              </label>
+            </section>
+            <section class="settings-group" aria-labelledby="settings-autonomy-heading">
+              <h3 id="settings-autonomy-heading" class="cockpit-label" data-i18n="settings.autonomy">Automatic actions</h3>
+              <p id="settings-autonomy-text"></p>
+              <div id="autonomy-reason-field" class="form-field">
+                <label for="autonomy-reason"><span data-i18n="autonomy.pause_reason">Note: why you pause them (optional)</span></label>
+                <input id="autonomy-reason" type="text" autocomplete="off" aria-describedby="autonomy-reason-hint">
+                <small id="autonomy-reason-hint"></small>
+              </div>
+              <div><button type="button" id="autonomy-toggle-button" class="action-button" data-needs-daemon></button></div>
+            </section>
+            <section id="settings-webhooks" class="settings-group" aria-labelledby="settings-webhooks-heading" hidden>
+              <h3 id="settings-webhooks-heading" class="cockpit-label" data-i18n="webhooks.heading">Requests from other programs</h3>
+              <form id="webhooks-form" class="settings-form" novalidate>
+                <label class="form-field"><span data-i18n="webhooks.reach">Who can start tasks</span>
+                  <select id="webhooks-reach" aria-describedby="webhooks-hint">
+                    <option value="" data-i18n="webhooks.reach.off">Nobody</option>
+                    <option value="computer" data-i18n="webhooks.reach.computer">Programs on this computer</option>
+                    <option value="network" data-i18n="webhooks.reach.network">Also my network</option>
+                    <option value="outside" data-i18n="webhooks.reach.outside">Also from the internet</option>
+                  </select>
+                </label>
+                <p id="webhooks-hint" class="cockpit-note"></p>
+                <div id="webhooks-outside" class="settings-form">
+                  <div class="webhook-row"><code id="webhooks-tunnel"></code><button type="button" id="webhooks-copy-tunnel" class="action-button" data-i18n="webhooks.copy">Copy</button></div>
+                  <div class="form-field">
+                    <label for="webhooks-address"><span data-i18n="webhooks.public">Address that the tunnel gives you</span></label>
+                    <input id="webhooks-address" class="mono" autocomplete="off" spellcheck="false" inputmode="url" data-i18n-placeholder="webhooks.public_placeholder">
+                    <small class="field-hint" data-i18n="webhooks.public_hint">Any tunnel to this computer works. Tailscale Funnel needs an account and keeps the address, and only your computer can read what arrives. With cloudflared you need no account, but the address changes each time and Cloudflare can read what passes.</small>
+                  </div>
+                </div>
+                <details id="webhooks-advanced" class="drawer-advanced">
+                  <summary data-i18n="new.advanced">Advanced options</summary>
+                  <label class="form-field"><span data-i18n="webhooks.port">Port</span><input id="webhooks-port" type="number" min="1024" max="65535" step="1" inputmode="numeric"></label>
+                </details>
+                <p id="webhooks-state" class="cockpit-note" role="status" hidden></p>
+                <p id="webhooks-error" class="field-error" role="alert"></p>
+                <div><button type="submit" id="webhooks-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button></div>
+              </form>
+            </section>
+            <section class="settings-group" aria-labelledby="settings-setup-heading">
+              <h3 id="settings-setup-heading" class="cockpit-label" data-i18n="setup.heading">Share your setup</h3>
+              <p class="cockpit-note" data-i18n="setup.hint">One file with your team, workflows, tools and skills, so that a teammate starts from it. Without keys, accounts or folders.</p>
+              <div class="project-actions">
+                <button type="button" id="setup-export" class="action-button" data-needs-daemon data-i18n="setup.export">Save to a file…</button>
+                <label class="action-button file-button"><span data-i18n="setup.import">Open a file…</span><input id="setup-file" type="file" accept=".json" class="sr-only"></label>
+              </div>
+            </section>
+            <section class="settings-group" aria-labelledby="settings-conn-heading">
+              <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>
+              <dl>
+                <div><dt data-i18n="settings.state">Status</dt><dd id="settings-daemon"></dd></div>
+                <div><dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd></div>
+                <div><dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code> <button type="button" id="settings-copy-revision" class="action-button" data-i18n="settings.copy" hidden>Copy</button></dd></div>
+              </dl>
+              <div id="settings-paused" class="settings-paused" hidden>
+                <p data-i18n="settings.paused">Everything is paused.</p>
+                <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
+              </div>
+            </section>
+          </div>
+        </dialog>
+
+        <dialog id="setup-dialog" class="form-dialog" aria-labelledby="setup-title">
+          <div class="dialog-heading"><h2 id="setup-title"></h2><button type="button" id="setup-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="setup-form" novalidate>
+            <p id="setup-note" class="tool-hint"></p>
+            <div id="setup-parts"></div>
+            <div id="setup-needs"></div>
+            <p id="setup-error" class="field-error" role="alert"></p>
+            <div class="submit-actions">
+              <button type="submit" id="setup-save" class="action-button action-primary"></button>
+              <button type="button" id="setup-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog id="shortcuts-dialog" class="usage-dialog" aria-labelledby="shortcuts-title">
+          <div class="dialog-heading"><h2 id="shortcuts-title" data-i18n="shortcuts.title">Keyboard shortcuts</h2><button type="button" id="shortcuts-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <dl id="shortcuts-list" class="shortcuts-list"></dl>
+        </dialog>
+
+        <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">
+          <div class="dialog-heading"><h2 id="usage-title" data-i18n="usage.title">Token usage, last 7 days</h2><button type="button" id="usage-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <div id="usage-body" class="usage-body"></div>
+        </dialog>
+
+        <dialog id="handle-dialog" class="usage-dialog" aria-labelledby="handle-title">
+          <form id="handle-form" novalidate>
+            <div class="dialog-heading"><h2 id="handle-title"></h2></div>
+            <div class="form-field">
+              <label for="handle-note"><span data-i18n="handle.note">Note</span></label>
+              <textarea id="handle-note" rows="3" autocomplete="off" required aria-describedby="handle-note-hint handle-error"></textarea>
+              <small id="handle-note-hint"></small>
+            </div>
+            <p id="handle-error" class="field-error" role="alert" hidden></p>
+            <div class="mission-confirm-actions">
+              <button type="submit" id="handle-confirm" class="action-button action-primary" data-needs-daemon data-i18n="handle.confirm">Mark handled</button>
+              <button type="button" id="handle-cancel" class="action-button" data-i18n="handle.cancel">Cancel</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog id="connection-dialog" class="form-dialog" aria-labelledby="connection-title">
+          <div class="dialog-heading"><h2 id="connection-title"></h2><button type="button" id="connection-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="connection-form" novalidate>
+            <p id="connection-note" class="cockpit-note" aria-live="polite"></p>
+            <label class="form-field"><span data-i18n="connections.field.name">Name</span><input id="connection-name" type="text" maxlength="64" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.address">Send from</span><input id="connection-address" type="email" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.url">Address of the server</span><input id="connection-url" type="url" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.command">Command</span><input id="connection-command" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.variable">Variable that gets the key</span><input id="connection-variable" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span id="connection-key-label"></span><input id="connection-key" type="password" autocomplete="off"><small class="field-hint" data-i18n="connections.key_hint">The daemon keeps it apart from the configuration. Nobody can read it here again.</small></label>
+            <label class="form-field"><span data-i18n="connections.field.recipients">Who it may write to</span><input id="connection-recipients" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.recipients_hint">Addresses, or @company.com for everyone there. A mail to anyone else is refused.</small></label>
+            <label class="form-field"><span data-i18n="connections.field.server">Mail server</span><input id="connection-server" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.server_hint">Empty for Gmail, iCloud, Yahoo and Fastmail.</small></label>
+            <div id="connection-found" hidden>
+              <div class="connection-found-head"><strong id="connection-found-title" role="status"></strong><button type="button" id="connection-all" data-i18n="connections.all">All or none</button></div>
+              <div id="connection-tools" class="connection-tools"></div>
+            </div>
+            <p id="connection-error" class="field-error" role="alert"></p>
+            <div class="submit-actions">
+              <button type="submit" id="connection-save" class="action-button action-primary" data-i18n="connections.save">Save</button>
+              <button type="button" id="connection-try" class="action-button" data-i18n="connections.try">Test it</button>
+              <button type="button" id="connection-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+              <button type="button" id="connection-remove" class="action-button action-danger" data-i18n="connections.remove" hidden>Remove</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog id="skill-dialog" class="form-dialog" aria-labelledby="skill-title">
+          <div class="dialog-heading"><h2 id="skill-title"></h2><button type="button" id="skill-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="skill-form" novalidate>
+            <div id="skill-open" class="file-drop">
+              <span data-i18n="skills.drop">Drop here a .md file, or a folder with a SKILL.md</span>
+              <label class="text-button"><span data-i18n="skills.file">Choose files</span><input id="skill-file" type="file" accept=".md,.markdown" multiple class="sr-only"></label>
+              <label class="text-button"><span data-i18n="skills.folder">Choose a folder</span><input id="skill-folder" type="file" webkitdirectory class="sr-only"></label>
+            </div>
+            <label class="form-field"><span data-i18n="connections.field.name">Name</span><input id="skill-name" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="skills.name_example"></label>
+            <label class="form-field"><span data-i18n="skills.when">When to use it</span><textarea id="skill-description" rows="2" data-i18n-placeholder="skills.when_example"></textarea><small class="field-hint" data-i18n="skills.when_hint">The member reads this line to decide whether to open the guide.</small></label>
+            <label class="form-field"><span data-i18n="skills.body">What to do</span><textarea id="skill-body" class="mono" rows="10" spellcheck="false" data-i18n-placeholder="skills.body_example"></textarea></label>
+            <p id="skill-files" class="tool-hint"></p>
+            <p id="skill-users" class="tool-hint"></p>
+            <p id="skill-error" class="field-error" role="alert"></p>
+            <div class="submit-actions">
+              <button type="submit" id="skill-save" class="action-button action-primary" data-i18n="connections.save">Save</button>
+              <button type="button" id="skill-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+              <button type="button" id="skill-remove" class="action-button action-danger" data-i18n="connections.remove" hidden>Remove</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog id="new-tool-dialog" class="form-dialog new-tool-dialog" aria-labelledby="new-tool-title">
+          <div class="dialog-heading"><h2 id="new-tool-title" data-i18n="tools.new.title">New tool</h2><button type="button" id="new-tool-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <div>
+            <h3 data-i18n="tools.new.code">Write it with code</h3>
+            <div id="new-tool-code" class="pick-grid">
+              <button type="button" class="pick" data-start="blank"><strong data-i18n="tools.start.blank">Blank</strong><small data-i18n="tools.start.blank.note">Something goes in, something comes out</small></button>
+              <button type="button" class="pick" data-start="calculate"><strong data-i18n="tools.start.calculate">Calculate</strong><small data-i18n="tools.start.calculate.note">Amounts, dates, rules of yours</small></button>
+              <button type="button" class="pick" data-start="ask"><strong data-i18n="tools.start.ask">Ask an API</strong><small data-i18n="tools.start.ask.note">Reads data from an address</small></button>
+              <button type="button" class="pick" data-start="whatsapp"><strong data-i18n="tools.start.whatsapp">Send a WhatsApp</strong><small data-i18n="tools.start.whatsapp.note">Needs a WhatsApp Business account</small></button>
+              <button type="button" class="pick" data-start="telegram"><strong data-i18n="tools.start.telegram">Send a Telegram</strong><small data-i18n="tools.start.telegram.note">Needs a bot of yours</small></button>
+              <button type="button" class="pick" data-start="slack"><strong data-i18n="tools.start.slack">Post to Slack</strong><small data-i18n="tools.start.slack.note">Needs the address of a webhook</small></button>
+            </div>
+            <label id="new-tool-drop" class="file-drop"><span data-i18n="tools.new.file">Or open a file with your code (.go, .py)</span><input id="new-tool-file" type="file" accept=".go,.py" class="sr-only"></label>
+          </div>
+          <div>
+            <h3 data-i18n="tools.new.service">Connect a service</h3>
+            <p id="new-tool-no-team" class="tool-hint" data-i18n="tools.new.no_team">Set up your team first: a connection belongs to its configuration.</p>
+            <div id="new-tool-services" class="pick-grid">
+              <button type="button" class="pick" data-kind="mail"><strong data-i18n="connections.kind.mail">Send mail</strong></button>
+              <button type="button" class="pick" data-kind="github"><strong data-i18n="connections.kind.github">GitHub</strong></button>
+              <button type="button" class="pick" data-kind="linear"><strong data-i18n="connections.kind.linear">Linear</strong></button>
+              <button type="button" class="pick" data-kind="notion"><strong data-i18n="connections.kind.notion">Notion</strong></button>
+              <button type="button" class="pick" data-kind="browser"><strong data-i18n="connections.kind.browser">Web browser</strong></button>
+              <button type="button" class="pick" data-kind="docs"><strong data-i18n="connections.kind.docs">Library docs</strong></button>
+              <button type="button" class="pick" data-kind="url"><strong data-i18n="connections.kind.url">MCP by address</strong></button>
+              <button type="button" class="pick" data-kind="command"><strong data-i18n="connections.kind.command">MCP by command</strong></button>
+            </div>
+          </div>
+          <p id="new-tool-error" class="field-error" role="alert"></p>
+        </dialog>
+
+        <dialog id="tool-dialog" class="tool-dialog" aria-labelledby="tool-title">
+          <header class="tool-head">
+            <h2 id="tool-title" class="sr-only" data-i18n="tools.code.title">Code of the tool</h2>
+            <input id="tool-name" type="text" maxlength="48" autocomplete="off" spellcheck="false" data-i18n-aria-label="connections.field.name">
+            <span id="tool-states" class="tool-states"></span>
+            <small id="tool-draft-note" class="tool-hint" data-i18n="tools.draft_note">Agents cannot use it yet</small>
+            <div id="tool-steps" class="tool-steps"></div>
+            <button type="button" id="tool-on" class="action-button action-primary"></button>
+            <details id="tool-menu" class="card-menu">
+              <summary class="icon-button" data-i18n-aria-label="tools.more">⋯</summary>
+              <div class="card-menu-items">
+                <button type="button" id="tool-export" class="card-menu-item" data-i18n="tools.menu.file">Save as a file…</button>
+                <button type="button" id="tool-discard" class="card-menu-item" data-i18n="leave.discard">Discard changes</button>
+                <button type="button" id="tool-turn-off" class="card-menu-item" data-i18n="tools.menu.off">Turn off</button>
+                <button type="button" id="tool-delete" class="card-menu-item is-danger" data-i18n="tools.menu.delete">Delete…</button>
+              </div>
+            </details>
+            <button type="button" id="tool-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+          </header>
+          <div id="tool-notes"></div>
+          <div id="tool-views" class="segmented tool-views" role="group" data-i18n-aria-label="tools.code.title">
+            <button type="button" data-view="code" data-i18n="tools.step.code">Code</button>
+            <button type="button" data-view="panel" data-i18n="tools.panel">Examples and keys</button>
+          </div>
+          <div id="tool-body" class="tool-body">
+            <div class="tool-side-code">
+              <div class="tool-file">
+                <code id="tool-file-name"></code>
+                <div id="tool-language" class="segmented" role="group" data-i18n-aria-label="tools.language"></div>
+                <label id="tool-replace" class="text-button"><span data-i18n="tools.replace">Open a file…</span><input id="tool-replace-file" type="file" accept=".go,.py" class="sr-only"></label>
+              </div>
+              <div id="tool-code" class="tool-code"></div>
+              <div id="tool-problems" class="tool-problems" role="status" hidden></div>
+              <div class="tool-foot"><span id="tool-saved"></span><span><span id="tool-line"></span> · <span id="tool-code-help" data-i18n="tools.code.leave">Esc, then Tab leaves the code</span></span></div>
+            </div>
+            <div id="tool-panel" class="tool-panel"></div>
+          </div>
+        </dialog>
+
+        <dialog id="flow-dialog" class="usage-dialog" aria-labelledby="flow-dialog-title">
+          <div class="dialog-heading"><h2 id="flow-dialog-title"></h2></div>
+          <div id="flow-dialog-body" class="usage-body"></div>
+          <div id="flow-dialog-actions" class="mission-confirm-actions"></div>
+        </dialog>
+
+        <dialog id="workflow-authority-dialog" class="authority-dialog" aria-labelledby="workflow-authority-title">
+          <div class="dialog-heading">
+            <h2 id="workflow-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>
+          </div>
+          <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your workflows:</p>
+          <ul id="workflow-authority-changes" class="authority-message"></ul>
+          <div class="authority-actions">
+            <button type="button" id="workflow-authority-cancel" class="action-button" data-i18n="team.authority.cancel">Cancel</button>
+            <button type="button" id="workflow-authority-confirm" class="action-button action-primary" data-i18n="team.authority.confirm">Confirm and publish</button>
+          </div>
+        </dialog>
+      </div>
+    </main>
+    <dialog id="palette" class="palette" data-i18n-aria-label="palette.open">
+      <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-i18n-placeholder="palette.placeholder" data-i18n-aria-label="palette.open">
+      <div>
+        <ul id="palette-list" role="listbox" data-i18n-aria-label="palette.open"></ul>
+        <p id="palette-empty" data-i18n="palette.empty" hidden>Nothing matches.</p>
+      </div>
+    </dialog>
+  </body>
+</html>

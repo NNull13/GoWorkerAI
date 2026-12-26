@@ -1,388 +1,79 @@
-# Contributing to GoWorkerAI
+# Contributing
 
-Thank you for your interest in contributing! This guide will help you get started.
+Read [AGENTS.md](../AGENTS.md) for repository rules, Go style, and commit authorship.
 
----
+## Setup
 
-## Ways to Contribute
+- Install the Go toolchain declared in `go.mod`.
+- Install the agent CLI you want to test when testing Codex. The fake adapter needs only Go and Git.
+- Never place credentials in the repository or in example manifests. Manifests do not hold secrets and have no secret references. Provider CLIs keep their own authentication, so sign in with the provider's tool.
 
-- 🐛 **Report bugs** - Open an issue with details
-- ✨ **Request features** - Share your ideas
-- 📚 **Improve docs** - Fix typos, add examples
-- 🔧 **Add native tools** - Extend built-in capabilities
-- 🔌 **Create MCPs** - Build plugins for the community
-- 🧪 **Write tests** - Improve code coverage
-- 🎨 **Enhance UX** - Better logging, error messages
+The core module path is `github.com/NNull13/GoWorkerAI/v2`. Build the CLI with `go build ./cmd/goworker` from a checkout. The module path also lets independent clients import public packages from this repository.
 
----
+`client/testdata/contract.golden` lists the exported types, JSON field names and constants of the `client` package, which are the public contract. A change to them fails `go test ./client` until you review it and run `go test ./client -run Contract -update-contract`.
 
-## Getting Started
+After a change to the dependencies of the core module, regenerate the license notices that releases ship with `go test ./internal/archtest -run ThirdPartyNotices -update-notices`.
 
-### 1. Fork & Clone
+The window has its own Go module. Run its checks from `desktop/` when you change it. See the [desktop guide](../desktop/README.md).
 
-```bash
-# Fork on GitHub, then:
-git clone https://github.com/YOUR_USERNAME/GoWorkerAI.git
-cd GoWorkerAI
-go mod tidy
+## Workflow
+
+1. Open or pick an issue with a clear expected outcome. Discuss broad design changes before implementing them.
+2. Use the normal entry point for the feature and keep the diff focused on that outcome.
+3. Update the relevant docs using the [reading guide](../AGENTS.md#read-only-what-the-change-needs). Keep public guidance grounded in supported behavior and explicit extension contracts.
+4. Add or update tests and run the checks below.
+5. Commit with a message that states what changed and why.
+
+## Verification
+
+Give each production file one matching unit test file for its unit-level behavior. Put new unit tests for `inputs.go` in `inputs_test.go`, and those of the window script `board.js` in `desktop/board_test.go`. Besides them, a folder may have one `integration_test.go` for behavior across components, one `contract_test.go`, and one `helpers_test.go` without tests of its own. `internal/archtest` checks it. Add a regression test for bug fixes and exercise the failure paths affected by the change, such as cancellation, invalid input, or stale approval.
+
+Run these commands from the root module or `desktop/`, as appropriate. Run them in both directories when both modules change.
+
+```sh
+coverage_dir=$(mktemp -d)
+go vet ./...
+go test -race -coverprofile="$coverage_dir/coverage.out" ./...
+go tool cover -func="$coverage_dir/coverage.out"
 ```
 
-### 2. Create a Branch
+Go reuses the result of a package whose code and inputs did not change. It tracks the environment variables that the test process reads, and the files and directories it reads inside its own module. Those files are keyed by absolute path, so read repository fixtures through `go:embed` for another checkout to reuse the result, and write them to a temporary directory when another program needs them. `os.Getwd` and `filepath.Abs` on a relative path also tie the result to the checkout. A test that runs another program on repository files must embed, read or list them; otherwise a cached pass hides a later failure. Tests that read files they cannot embed, such as nested modules, go in `internal/archtest`. Write scripts that stand in for a CLI with `internal/clitest`, which avoids the macOS scan of each new executable. The desktop tests build the core module, which Go does not track from `desktop/`, so run them with `-count=1`. Before merging, run the race tests of both modules once with `-count=1`, which ignores cached results.
 
-```bash
-git checkout -b feature/amazing-feature
-# or
-git checkout -b fix/bug-description
-```
+Review coverage of the changed functions. Use `go tool cover -html="$coverage_dir/coverage.out"` to inspect uncovered statements. Check branches against test assertions, since Go reports statement coverage. Run the [example with the simulated agent](OPERATING.md#example-with-the-simulated-agent) for CLI and runtime changes. CI (`.github/workflows/go.yml`) runs on each push to `develop` and `master`:
 
-### 3. Make Changes
+- **Core:** build, vet, `go test -race`, `govulncheck`, and a run as a system service.
+- **Desktop app:** golangci-lint, vet, `go test -race`, `govulncheck`, build, and opening the window.
+- **Quality:** golangci-lint with `.golangci.yml`, `go mod tidy -diff`, and shellcheck.
+- **Packages:** the Docker image on amd64 and arm64, a Kubernetes cluster, and a rehearsal of the release.
 
-See sections below for specific contribution types.
+These run on Linux. The core and the desktop app are also checked on macOS, only on pushes to `master`, because hosted macOS runners are scarce. After a change to the app bundle, run `desktop/package-macos.sh` on a Mac. After a change to the service, run `scripts/service-smoke.sh` there, from a user account without GoWorkerAI: the script uses the real service and state directory, and refuses to run where either exists.
 
-### 4. Test
+To run the linter before each commit, enable the hook once per clone: `git config core.hooksPath .githooks`.
 
-```bash
-# Run the app
-go run .
+The tag-only release workflow (`release.yml`) repeats vet, race tests, and `govulncheck` before GoReleaser publishes. CI uses the toolchain pinned in each `go.mod`; bump it there. The [desktop guide](../desktop/README.md#development) covers preview verification.
 
-# Build to check compilation
-go build .
+## Extension checks
 
-# Run tests (if available)
-go test ./...
-```
+See [Architecture](ARCHITECTURE.md#extension-boundaries) for ownership and dependency rules. Verify extension behavior with fixtures or a simulated service.
 
-### 5. Commit
+| Extension | Checks |
+| --- | --- |
+| Agent adapter | Configuration validation, supported capabilities, versioned output fixtures, cancellation, and `doctor` checks for the executable. |
+| Input or workflow field | Type rules in [Configuration](CONFIGURATION.md), validation codes, and invalid-input fixtures. |
+| Event source | Normalization, retry and deduplication through the admission contract. |
+| Effect | Approval subject, idempotency, and reconciliation when the outcome is uncertain. |
+| Desktop text | An `en` and an `es` entry for every new catalog key. The catalog test fails on a key missing in either language or used but not defined. Dates and numbers use the selected language, never the system locale. |
 
-```bash
-git add .
-git commit -m "feat: add amazing feature"
-# or
-git commit -m "fix: resolve issue with X"
-```
+## Code review checklist
 
-**Commit message format:**
-- `feat:` - New feature
-- `fix:` - Bug fix
-- `docs:` - Documentation changes
-- `refactor:` - Code refactoring
-- `test:` - Adding tests
-- `chore:` - Maintenance tasks
+- [ ] The normal entry point exercises the change and existing callers remain compatible where the contract is unchanged.
+- [ ] Package dependencies follow [Architecture](ARCHITECTURE.md#package-boundaries) and code follows [Go style](../AGENTS.md#go-style).
+- [ ] Evidence covers the acceptance criteria, including relevant failures and changed code paths.
+- [ ] New or changed desktop text exists in English and Spanish, and the app reads correctly in both.
+- [ ] Public docs match the behavior and the diff follows the [working rules](../AGENTS.md#working-rules).
 
-### 6. Push & PR
+## Reporting security issues
 
-```bash
-git push origin feature/amazing-feature
-```
+Do not open a public issue for a vulnerability. Report it privately to the project maintainers through the channel listed in the repository once one is set up. Include the affected version or commit, reproduction steps, and the impact you observed.
 
-Then open a Pull Request on GitHub with:
-- Clear title describing the change
-- Description of what and why
-- Screenshots/examples if applicable
-- Link to related issues
-
----
-
-## Adding Native Tools
-
-Native tools are built-in Go functions available to workers.
-
-### 1. Create Tool File
-
-```go
-// app/tools/my_tool.go
-package tools
-
-func init() {
-    Register(Tool{
-        Name: "my_awesome_tool",
-        Description: "Does something useful",
-        Parameters: Parameter{
-            Type: "object",
-            Properties: map[string]any{
-                "input": map[string]any{
-                    "type":        "string",
-                    "description": "Input parameter",
-                },
-            },
-            Required: []string{"input"},
-        },
-        HandlerFunc: handleMyTool,
-    })
-}
-
-func handleMyTool(task ToolTask) (string, error) {
-    // Parse parameters
-    input, ok := task.Parameters["input"].(string)
-    if !ok {
-        return "", fmt.Errorf("input must be a string")
-    }
-
-    // Do something useful
-    result := process(input)
-
-    // Return result
-    return result, nil
-}
-```
-
-### 2. Add to Preset (Optional)
-
-```go
-// app/tools/tools.go
-case PresetMyTools:
-    return pick(
-        "my_awesome_tool",
-        "another_tool",
-    )
-```
-
-### 3. Test
-
-```yaml
-# config.yaml
-members:
-  - key: tester
-    tools_preset: custom
-    # Tool will be auto-registered
-```
-
----
-
-## Creating MCP Plugins
-
-MCPs are external processes that provide tools. See [MCP Guide](MCP_GUIDE.md) for details.
-
-### Quick Example (Python)
-
-```python
-# my_mcp.py
-from mcp.server import Server
-from mcp.types import Tool, TextContent
-
-server = Server("my-mcp")
-
-@server.list_tools()
-async def list_tools():
-    return [
-        Tool(
-            name="hello",
-            description="Say hello",
-            inputSchema={
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"}
-                },
-                "required": ["name"]
-            }
-        )
-    ]
-
-@server.call_tool()
-async def call_tool(name: str, arguments: dict):
-    if name == "hello":
-        return [TextContent(
-            type="text",
-            text=f"Hello, {arguments['name']}!"
-        )]
-
-if __name__ == "__main__":
-    server.run()
-```
-
----
-
-## Adding New Worker Types
-
-Workers are specialized agents that perform specific tasks.
-
-### 1. Create Worker File
-
-```go
-// app/teams/workers/my_worker.go
-package workers
-
-type MyWorker struct {
-    Base
-}
-
-func (w *MyWorker) GetSystemPrompt(context string) string {
-    sys := `You are a specialized worker that does X.
-
-Your responsibilities:
-- Task 1
-- Task 2
-
-Guidelines:
-- Rule 1
-- Rule 2
-`
-
-    // Add rules if configured
-    if w.Rules != nil {
-        sys += "\n\nADDITIONAL RULES:\n"
-        sys += strings.Join(w.Rules, "\n")
-    }
-
-    // Add context if provided
-    if context != "" {
-        sys += "\n\nCONTEXT:\n" + context
-    }
-
-    return sys
-}
-```
-
-### 2. Register in Config Loader
-
-```go
-// app/config/loader.go
-case "my_worker":
-    return &workers.MyWorker{Base: base}, nil
-```
-
-### 3. Use in Config
-
-```yaml
-members:
-  - key: specialist
-    worker_type: my_worker
-    when_call: "When specialized work is needed"
-    tools_preset: file_basic
-```
-
----
-
-## Documentation Standards
-
-### Code Comments
-
-```go
-// FunctionName does something useful.
-// It takes X and returns Y.
-// Example usage:
-//   result, err := FunctionName(input)
-func FunctionName(input string) (string, error) {
-    // Implementation
-}
-```
-
-### README Updates
-
-- Keep language simple and clear
-- Use examples for complex concepts
-- Update table of contents
-- Test all code snippets
-
-### Config Examples
-
-- Comment all non-obvious settings
-- Provide multiple use cases
-- Include environment variable references
-
----
-
-## Testing Guidelines
-
-### Manual Testing
-
-1. Test with the default config
-2. Test with custom configs
-3. Test edge cases (empty inputs, large files, etc.)
-4. Test error handling
-
-### Automated Tests (TODO)
-
-```go
-// tools/my_tool_test.go
-func TestMyTool(t *testing.T) {
-    task := ToolTask{
-        Key: "my_awesome_tool",
-        Parameters: map[string]any{
-            "input": "test",
-        },
-    }
-
-    result, err := handleMyTool(task)
-    if err != nil {
-        t.Fatalf("unexpected error: %v", err)
-    }
-
-    if result != "expected" {
-        t.Errorf("got %s, want expected", result)
-    }
-}
-```
-
----
-
-## Code Style
-
-### Go Code
-
-- Follow standard Go conventions
-- Use `gofmt` for formatting
-- Keep functions small and focused
-- Handle errors explicitly
-- Add comments for exported functions
-
-### YAML Config
-
-- Use 2 spaces for indentation
-- Comment complex sections
-- Group related settings
-- Use meaningful names
-
-### Naming Conventions
-
-- **Workers**: `MyWorker` (PascalCase)
-- **Tools**: `my_tool` (snake_case)
-- **Config keys**: `worker_type` (snake_case)
-- **Functions**: `GetSystemPrompt` (PascalCase)
-
----
-
-## Pull Request Checklist
-
-Before submitting:
-
-- [ ] Code compiles without errors
-- [ ] Tested manually with different scenarios
-- [ ] Updated relevant documentation
-- [ ] Added code comments
-- [ ] Followed code style guidelines
-- [ ] Commit messages are clear
-- [ ] No sensitive data in commits
-
----
-
-## Review Process
-
-1. **Automated checks** - Build verification
-2. **Code review** - Maintainer feedback
-3. **Discussion** - Clarifications if needed
-4. **Approval** - Merged when ready
-
-**Response time:** We aim to review within 1-3 days.
-
----
-
-## Community Guidelines
-
-- Be respectful and constructive
-- Help others in issues and discussions
-- Share your use cases and examples
-- Report bugs with detailed info
-- Suggest features with context
-
----
-
-## Questions?
-
-- 💬 Open a discussion on GitHub
-- 🐛 Report bugs in issues
-- 📧 Email maintainers (see README)
-
----
-
-**Thank you for contributing to GoWorkerAI!** 🎉
+The MVP trusts the local operator. Reports about untrusted input are in scope even though the MVP does not accept it yet, because they show where the trust boundary must hold.

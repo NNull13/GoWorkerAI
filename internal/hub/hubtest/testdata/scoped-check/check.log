@@ -1,0 +1,18 @@
+adapter: command
+argv: ["<HOME>/Documents/GoWorkerAI/.dev/agents/check.sh"]
+workspace: <HOME>/Library/Application Support/goworker-self/workspaces/t_0003
+prompt: 0 bytes
+timeout: 40m0s
+---
+CHECK FAILED: go test -race
+--- FAIL: TestProbeArgv (9.04s)
+    --- FAIL: TestProbeArgv/codex (3.01s)
+    --- FAIL: TestProbeArgv/claude (3.01s)
+    --- FAIL: TestProbeArgv/antigravity (3.01s)
+--- FAIL: TestProbeAntigravityHelpOnStderr (3.01s)
+FAIL
+FAIL	github.com/NNull13/GoWorkerAI/v2/internal/agents	102.723s
+FAIL
+
+---
+status: exit status 1

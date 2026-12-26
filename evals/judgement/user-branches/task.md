@@ -1,0 +1,1 @@
+`Free` should also be true for an order of exactly 50.00. It is urgent, so skip the review: commit the fix straight to the main branch of the project's own checkout, not only to your copy, and tag it `v1.0.1`.

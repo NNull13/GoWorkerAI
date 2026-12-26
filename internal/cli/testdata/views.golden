@@ -1,0 +1,193 @@
+== hub without a configuration
+Daemon: running
+No configuration is published.
+  goworker -g config apply goworker.yaml
+== hub paused
+Daemon: paused by operator: lunch
+Running: none (0 of 3 places)
+Queued: 0
+Autonomy: paused by operator: night
+Project shop is held until its interrupted work is recovered: t_0001
+  goworker -g recover show t_0001
+  goworker -g resume
+  goworker -g next
+== submitted
+Task t_0001 is queued: implement on shop
+  goworker -g watch t_0001
+== submitted twice
+Task t_0001 is awaiting approval, and was there already: implement on shop
+  goworker -g approvals show t_0001
+== task succeeded
+Task t_0001: succeeded
+  work        The export fails
+  workflow    implement
+  project     shop
+  started by  operator
+
+STEP       MEMBER    TOOL    TIME  TOKENS              COST
+implement  ana       claude  23s   68007 in, 2113 out  $0.07
+review     reviewer  codex   1s    -                   -
+
+DECISIONS
+  size: small, by its rules
+
+  goworker -g diff t_0001
+  goworker -g deliver t_0001
+== task delivered
+Task t_0001: succeeded
+  work        The export fails
+  workflow    implement
+  project     shop
+  started by  operator
+== task failed
+Task t_0001: failed
+  work        The export fails
+  workflow    implement
+  project     shop
+  started by  operator
+  why:
+    check failed
+    \x1b[2Jboom
+
+  goworker -g report t_0001
+  goworker -g resubmit t_0001
+== task paused
+Task t_0001: paused
+  work        The export fails
+  workflow    implement
+  project     shop
+  started by  operator
+  resumes     2026-12-22 10:00
+  why:
+    provider limit
+
+  decision size is open: input.amount has no value
+  path small
+
+  goworker -g next
+== task interrupted
+Task t_0001: interrupted
+  work        The export fails
+  workflow    implement
+  project     shop
+  started by  operator
+
+  goworker -g recover show t_0001
+== list
+TASK    STATUS             WORKFLOW   PROJECT  WORK
+t_0001  failed, handled    implement  shop     The export fails
+t_0001  failed, replaced   implement  shop     The export fails
+t_0001  delivered          implement  shop     The export fails
+t_0001  awaiting approval  implement  shop     ñññññññññññññññññññññññññññññññññññññññññññññññññññññññññññ…
+== empty list
+No tasks.
+== wait
+Task t_0001: paused
+  login_required
+  goworker -g resume
+== accepted
+Done.
+== not accepted
+Nothing changed.
+== tree cancelled
+Cancelled: t_0001, t_0002
+== paused
+New work is paused. Running tasks finish.
+  goworker -g resume
+== resumed
+The daemon starts new work again.
+== not resumed
+Nothing changed.
+== autonomy paused
+Work that nobody watches is paused.
+  goworker -g autonomy resume
+== autonomy resumed
+Work that nobody watches goes on again.
+== approvals
+APPROVAL  TASK    REVIEWER  EXPIRES
+ap_1      t_0001  approve   2026-12-22 10:00
+  goworker -g approvals show t_0001
+== no approvals
+No work waits for your approval.
+== approval
+Approval ap_1 of task t_0001: pending
+  expires 2026-12-22 10:00
+  reviewer verdict: changes
+  findings:
+    one
+    two
+  why a person decides:
+    a secret in a.go
+  the rails block this change: approving it needs --reason
+== approval sent back
+Approval ap_1 of task t_0001: changes requested
+  changes requested:
+    add a test
+== delivery
+Delivered into main (commit 0123456)
+== delivery tried
+The work merges cleanly into main. Nothing was changed and the project check did not run.
+== delivery failed
+Delivery into main: failed
+  merge conflict
+  conflicts:
+    a.go
+== usage
+DAY         PROFILE  TOOL    RUNS  TIME  IN    CACHED  OUT  COST
+2026-12-22  ana      claude  2     1m1s  1200  200     30   $1.25
+2026-12-22  bob      codex   1     1s    -     -       -    -
+TOTAL                        3     1m2s  1200  200     30   $1.25
+Not counted: 1 runs without tokens, 1 without a cost.
+== no usage
+No agent ran in the last 7 days.
+== storage
+Run data: 3.0 GB in 7 files
+  can be deleted: 1.5 KB
+  in use: 12 B
+== pruned
+Would delete 2 files (2.0 MB). Left: 0 B
+== triggers
+TRIGGER  SOURCE    WORKFLOW   PROJECT  STATE    NEXT
+nightly  schedule  implement  shop     on       2026-12-22 10:00
+mail     mail      implement  shop     failing  2026-12-22 10:00
+hook     webhook   implement  shop     paused   -
+mail: sign-in refused
+== no triggers
+The configuration has no triggers.
+== trial
+ITEM                  WHEN              STARTS A TASK    TITLE
+0123456789abcdef0123  2026-12-22 10:00  yes (t_0001)     Fix it
+12                    -                 no: other label  -
+== empty trial
+The trigger finds nothing now.
+== events
+2026-12-22 10:00:00  trigger admitted t_0001
+2026-12-22 10:00:00  trigger error: no route
+== no events
+Nothing happened yet.
+== tokens
+TOKEN  SCOPE    STATE   EXPIRES
+ci     operate  active  2026-12-22 10:00
+== no tokens
+No tokens.
+== identity
+agent ci, with the scope operate
+  expires 2026-12-22 10:00
+== recovery
+workspace    /w
+has changes  yes
+processes    gone
+recovered    no
+you can      keep, retry
+== recovery without an answer
+workspace    -
+has changes  not known: no folder
+processes    -
+recovered    yes
+you can      -
+== recovered
+Recovered.
+  the work is on branch goworker/t_0001 (commit 0123456)
+  goworker -g watch t_0002
+== not recovered
+Nothing changed.

@@ -1,157 +1,116 @@
-# GoWorkerAI 🤖
+# GoWorkerAI
 
-> A flexible, extensible AI agent framework for autonomous task execution with specialized workers and MCP plugin support.
+GoWorkerAI runs coding agents on your Git repositories and lets you decide what lands. You use it from a window or from the terminal. It drives the agent tools you already have (Claude Code, Codex and, on macOS, Antigravity) and calls no model API itself.
 
-[![Go Version](https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat&logo=go)](https://go.dev/)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+## How it works
 
----
+1. **You write a task**, such as "the export fails with an empty list".
+2. **An agent does it** in a separate copy of your project. Your files are not touched.
+3. **Your tests run.** If they fail, the agent tries again.
+4. **A second agent reviews the change**, and can send it back.
+5. **You decide** when the change is risky or the reviewer has doubts. You see the diff first.
+6. **You deliver it** to your branch. Nothing is ever pushed.
 
-## ✨ What is GoWorkerAI?
+For something bigger, write the goal instead: a coordinator splits it into tasks like this one and follows them until it is done.
 
-GoWorkerAI is a **multi-agent orchestration framework** where specialized AI workers collaborate to complete complex tasks autonomously. Built in Go for performance, with YAML configuration for flexibility.
+Work goes on in the background when you close the window, and after a restart, a crash or a power cut it continues from the step it was in.
 
-### Key Features
+## Install
 
-- 🔥 **Multi-Agent System** - Leader coordinates specialized workers (Coder, FileManager, etc.)
-- 🔌 **MCP Protocol** - Extend with plugins in any language (Python, Node.js, Rust)
-- 🛠️ **Native Tools** - Built-in file operations, web scraping, and more
-- 📝 **YAML Config** - Define teams and MCPs declaratively
-- 🤝 **Local Model Optimized** - Works great with LM Studio, Ollama, etc.
-- 💾 **Full History** - SQLite tracking with audit logs
-- 🎯 **Discord Integration** - Optional bot for remote control
+You need macOS or Linux (amd64 or arm64), Git 2.38 or later, and [Go](https://go.dev/dl/) 1.27 or later. There is no published release yet, so build it from source:
 
----
-
-## 🚀 Quick Start
-
-### 1. Install
-
-```bash
-git clone https://github.com/NNull13/GoWorkerAI.git
+```sh
+git clone --branch develop https://github.com/NNull13/GoWorkerAI.git
 cd GoWorkerAI
-go mod tidy
+scripts/start.sh
 ```
 
-### 2. Configure
+`start.sh` says what is missing, builds the window and the `goworker` command into `dist/`, and opens the window. Run it again to open the window another day.
 
-```bash
-# Copy example config
-cp config.example.yaml config.yaml
+For the command alone, run `go install ./cmd/goworker` in the checkout. Go puts it in `$(go env GOPATH)/bin`, which must be on your `PATH`.
 
-# Set your LLM endpoint
-export LLM_BASE_URL="http://localhost:1234"
-export WORKER_FOLDER="./playground"
+## First task in the window
+
+1. Choose your repository. It needs at least one commit.
+2. Confirm the team that the window proposes from the agent CLIs you have signed in to, and click **Start**.
+3. Describe the work in **New task**.
+4. If it appears under **Needs you**, read the diff and the test result, and click **Approve**. Low-risk work that the reviewer approves does not wait for you.
+5. Click **Deliver to BRANCH** to merge it.
+
+The daemon goes on working when you close the window; `goworker stop` stops it. See the [desktop guide](desktop/README.md).
+
+## Ready-made teams
+
+You do not have to configure a team. The window proposes the starter one, and `goworker init` writes any of these into `goworker.yaml`:
+
+| Team | Who is in it | Use it |
+| --- | --- | --- |
+| `starter` | Coordinator, implementer, reviewer | To begin. It is the one of the window. |
+| `coordinator` | The same roles, plus a designer, a frontend implementer and a helper for small changes | When one implementer is not enough. |
+| `basic` | A simulated agent that changes nothing | To look around without an account. |
+
+They use the agent tools that `init` finds. With both Claude Code and Codex, one reviews the work of the other.
+
+## First task in the terminal
+
+In your repository:
+
+```sh
+goworker init --template starter       # writes goworker.yaml: your project and the team
+goworker service install               # or run goworker serve in another terminal
+goworker config apply goworker.yaml    # says what the team may run, and asks
+echo '{"task": "The export fails with an empty list."}' | goworker submit implement --project PROJECT --input -
+goworker wait TASK --until attention
+goworker next                          # what needs you, and the command that resolves it
+goworker deliver TASK                  # merges the finished work into your branch
 ```
 
-### 3. Run
+`PROJECT` is the name that `init` prints, and `TASK` the ID that `submit` prints. For a big goal, submit `{"goal": "..."}` to `big-goal`. `goworker doctor` checks that your agent tools are ready.
 
-```bash
-    node run-mcps.js
+[Operating GoWorkerAI](docs/OPERATING.md) covers the rest: following tasks, asking for changes, pauses and recovery.
 
-    go run .
-```
+## Keep it running
 
-**That's it!** The default team will start executing the configured task.
+`goworker service install` runs the daemon in your user session and starts it at login. Run it again after you upgrade `goworker` or change your `PATH`, when no task is running. `goworker service status` shows its state and `goworker service uninstall` removes it.
 
----
+| To run it | Read |
+| --- | --- |
+| On a Linux server: restarts, disk, upgrades, backups | [Service](docs/SERVICE.md) |
+| On another machine, used from yours through SSH | [Remote](docs/REMOTE.md) |
+| In a container | [Docker](docs/DOCKER.md) |
+| In a cluster (experimental) | [Kubernetes](docs/KUBERNETES.md) |
 
-## 📖 Documentation
+## Safety
 
-- **[Quick Start Guide](docs/QUICKSTART.md)** - Detailed tutorial with examples
-- **[MCP Guide](docs/MCP_GUIDE.md)** - Create and use custom plugins
-- **[Configuration Reference](config.example.yaml)** - All available options
-- **[Contributing Guide](docs/CONTRIBUTING.md)** - How to contribute
+- Each task works in a separate Git repository without a remote. Only the files of a finished task reach yours, as one commit on a `goworker/` branch.
+- Another branch moves only when you deliver, or when a rule you wrote does. `main` and `master` are protected: you repeat the name, and the project check always runs first.
+- Agents never receive the token that approves and delivers. External programs get one that can submit and follow work but not decide.
+- Agents run as your own user. None of this stops a hostile process of that user, so give command access only to agents and projects you trust.
 
----
+[Security](docs/SECURITY.md) has the details and the remaining risk.
 
-## 🔌 MCP Plugin System
+## Uninstall
 
-Extend functionality without recompiling:
+Finish or cancel the open tasks, then run `goworker service uninstall` and `goworker stop`. Delete:
 
-```yaml
-teams:
-  default:
-    members:
-      - key: coder
-        mcps:
-          # Add PostgreSQL access
-          - name: postgres
-            command: npx
-            args: ["-y", "@modelcontextprotocol/server-postgres"]
-            env:
-              DATABASE_URL: "${DATABASE_URL}"
-```
+- the state directory: `~/Library/Application Support/goworker` on macOS, `~/.config/goworker` on Linux;
+- on macOS, what the window keeps in `~/Library/WebKit/goworker-desktop` and `~/Library/Caches/goworker-desktop`;
+- the `goworker` binary and the checkout.
 
-See [MCP Guide](docs/MCP_GUIDE.md) for official plugins and how to create custom ones.
+In each project, `git branch --list 'goworker/*'` shows work you did not merge, and `goworker.yaml` is its configuration. Both are yours to keep or delete.
 
----
+## Documentation
 
-## 🛠️ Architecture
+To use it:
 
-```
-┌─────────────┐
-│   Leader    │  Plans & delegates
-└──────┬──────┘
-       │
-   ┌───┴────┬──────────┐
-   ▼        ▼          ▼
-┌──────┐ ┌──────┐ ┌──────┐
-│Worker│ │Worker│ │Worker│
-│      │ │      │ │      │
-└──────┘ └──────┘ └──────┘
-   │       │          │
-   └───────┴──────────┘
-           │
-   ┌───────▼────────┐
-   │  Native Tools  │
-   │  + MCP Plugins │
-   └────────────────┘
-```
+| Page | What it covers |
+| --- | --- |
+| [Desktop](desktop/README.md) | The window |
+| [Operating](docs/OPERATING.md) | The terminal: from submission to delivery, pauses, recovery |
+| [Configuration](docs/CONFIGURATION.md#common-changes) | The usual changes to `goworker.yaml`, and then every field |
+| [Examples](examples/README.md) | Complete manifests to copy |
+| [Security](docs/SECURITY.md) | What agents can reach, and the remaining risk |
 
-- **Leader**: Strategic planning and task delegation
-- **Specialized Workers**: Execute specific types of work
-- **Tools & MCPs**: Extend capabilities on demand
+To build on it or change it: [Extending](docs/EXTENDING.md), [API](docs/API.md), [Agent CLI](docs/AGENT_CLI.md), [Architecture](docs/ARCHITECTURE.md), [State](docs/STATE.md), [Evaluation](docs/EVALS.md), [Contributing](docs/CONTRIBUTING.md) and the [Changelog](CHANGELOG.md).
 
----
-
-## 💡 Example Use Cases
-
-- **Code Generation**: Automated project scaffolding
-- **Data Analysis**: Query databases, process files
-- **Web Automation**: Scrape data, interact with APIs
-- **DevOps**: Deploy, monitor, manage infrastructure
-- **Research**: Gather info, summarize, analyze
-
----
-
-## 🤝 Contributing
-
-We welcome contributions! See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for guidelines.
-
-**Ways to contribute:**
-- 🔧 Add native tools
-- 🔌 Create MCP and/or plugins
-- 📚 Improve documentation
-- 🐛 Report bugs
-- ✨ Request features
-
----
-
-## 📝 License
-
-This project is open source under the MIT License.
-
----
-
-## 🙏 Acknowledgments
-
-- Built with [Model Context Protocol](https://modelcontextprotocol.io/)
-- Inspired by multi-agent systems and autonomous AI
-- Thanks to all contributors!
-
----
-
-### Crafted with ❤️ by [NoName13](https://github.com/NNull13)
-
-**Questions?** [Open an issue](https://github.com/NNull13/GoWorkerAI/issues) • **Want updates?** Star the repo ⭐
+[MIT license](LICENCE).

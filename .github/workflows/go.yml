@@ -2,26 +2,212 @@ name: Go
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "master", "develop" ]
   pull_request:
-    branches: [ "master" ]
+    branches: [ "master", "develop" ]
 
 permissions:
   contents: read
 
+# A new push makes the run of the one before it pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
+          # setup-go honors the `toolchain` directive, so CI runs the pinned
+          # toolchain. Bump it in go.mod (and desktop/go.mod), not here.
           go-version-file: go.mod
 
       - name: Build
         run: go build -v ./...
 
       - name: Test
-        run: go test -v ./...
+        run: go test -race ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      # The runner has no login session, so its user manager needs linger.
+      - name: Run as a systemd service
+        run: |
+          go build -o "$RUNNER_TEMP/goworker" ./cmd/goworker
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          scripts/service-smoke.sh "$RUNNER_TEMP/goworker"
+
+      - name: Use a daemon through SSH
+        run: scripts/remote-smoke.sh "$RUNNER_TEMP/goworker"
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Built with the pinned toolchain: prebuilt binaries can lag the Go release.
+      - name: Lint
+        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+
+      - name: Dependencies are tidy
+        run: go mod tidy -diff && go -C desktop mod tidy -diff
+
+      - name: Shell scripts
+        run: shellcheck --severity=error scripts/*.sh desktop/*.sh
+
+  # Hosted macOS runners are scarce, and a job that gets none in time fails the
+  # whole run, so this one only checks what reaches master.
+  macos:
+    if: github.ref == 'refs/heads/master'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      CGO_CFLAGS: "-mmacosx-version-min=13.0"
+      CGO_LDFLAGS: "-mmacosx-version-min=13.0"
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Test the core
+        working-directory: .
+        run: go vet ./... && go test -race ./...
+
+      - name: Run as a launchd service
+        working-directory: .
+        run: |
+          go build -o "$RUNNER_TEMP/goworker" ./cmd/goworker
+          scripts/service-smoke.sh "$RUNNER_TEMP/goworker"
+
+      - name: Build
+        run: go build -tags production -v ./...
+
+      - name: Package app bundle
+        run: ./package-macos.sh "$RUNNER_TEMP/bundle"
+
+      - name: Lint
+        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      # A test builds the core module, whose changes do not invalidate the
+      # cached results of this module.
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  desktop-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev \
+            dbus xvfb xdotool imagemagick
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+
+      - name: Lint
+        run: go -C desktop run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+
+      - name: Vet
+        run: go -C desktop vet ./...
+
+      # A test builds the core module, whose changes do not invalidate the
+      # cached results of this module.
+      - name: Test
+        run: go -C desktop test -race -count=1 ./...
+
+      - name: Vulnerability check
+        run: go -C desktop run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Build and open the window
+        run: scripts/window-smoke.sh
+
+  # Builds the release archives as release.yml does, without publishing them.
+  release-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build the archives
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.6
+          args: release --snapshot --clean --skip=publish
+        env:
+          HOMEBREW_TAP_GITHUB_TOKEN: ""
+
+      - name: Check what a person downloads
+        run: scripts/check-release.sh dist
+
+  docker:
+    name: docker (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build image
+        run: docker build --tag goworker:ci .
+
+      - name: Run a simulated task, restart, and check the state
+        run: scripts/docker-smoke.sh goworker:ci
+
+      - name: Run it in a Kubernetes cluster and delete its pod
+        if: matrix.arch == 'amd64'
+        run: scripts/kubernetes-smoke.sh goworker:ci

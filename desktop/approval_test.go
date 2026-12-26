@@ -1,0 +1,156 @@
+package main
+
+import (
+	"testing"
+)
+
+// A language change draws the decision panel again. The decision that the person began,
+// with its text, stays; another approval, or one that changed, starts clean.
+func TestDecisionDraftSurvivesALanguageChange(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+const approval = {id: "ap_1", task_id: "t_1", hash: "h1", state: "pending", revisions: 0, max_revisions: 3, expires_at: "2030-01-01T00:00:00Z"};
+const cases = [
+  ["same approval", "reject", "no tests, ¡no! 😀 مرحبا", approval, "reject", "no tests, ¡no! 😀 مرحبا"],
+  ["request changes", "changes", "x".repeat(300), approval, "changes", "x".repeat(300)],
+  ["another approval", "reject", "text", {...approval, id: "ap_2"}, null, ""],
+  ["the subject changed", "reject", "text", {...approval, hash: "h2"}, null, ""],
+  ["decided meanwhile", "reject", "text", {...approval, state: "approved"}, null, ""],
+];
+for (const [name, mode, text, next, wantMode, wantText] of cases) {
+  const {context, $, focused} = makeWindow();
+  context.GoWorkerLogic = logic;
+  context.request = () => new Promise(() => {});
+  load(context, process.argv[2], process.argv[3]);
+  Object.assign(context, { checksSignal: () => "", reviewerSignal: () => "", rulesSignal: () => "" });
+  vm.runInContext('let activeApproval = null, shownApprovalKey = null, currentSnapshot = {tasks: [{id: "t_1", acceptance: "- It works\\n\\nIt is fast"}]}', context);
+  vm.runInContext("renderApproval(" + JSON.stringify(approval) + ")", context);
+  const criteria = $("decision-context").children[0].children[1];
+  assert.deepEqual(criteria.children.map((line) => line.textContent), ["It works", "It is fast"], name + ": acceptance criteria");
+  vm.runInContext('openDecisionMode("' + mode + '")', context);
+  $("decision-text").value = text;
+  const before = focused.length;
+  // The language switch forgets the key and draws the same data again.
+  vm.runInContext("shownApprovalKey = null; renderApproval(" + JSON.stringify(next) + ")", context);
+  assert.equal(vm.runInContext("decisionMode", context), wantMode, name + ": mode");
+  if (wantMode) {
+    assert.equal($("decision-form").hidden, false, name + ": form open");
+    assert.equal($("decision-text").value, wantText, name + ": text");
+    assert.equal(focused.length, before, name + ": focus stays where it was");
+  } else if (next.state === "pending") {
+    assert.equal($("decision-form").hidden, true, name + ": form closed");
+    assert.equal($("decision-text").value, "", name + ": text empty");
+  }
+}
+`, "logic.js", "app/ui.js", "app/views/approval.js")
+}
+
+// A change of language forgets what was drawn, so a running task never keeps the result of another.
+func TestLanguageChangeForgetsTheWorkOfAnotherTask(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+context.request = () => new Promise(() => {});
+context.document.getElementById = $;
+load(context, process.argv[1], process.argv[2], process.argv[3]);
+const run = (code) => vm.runInContext(code, context);
+run('renderTaskWork({id: "t_1", status: "succeeded"}, null)');
+$("work-section").hidden = false;
+$("task-work").children = ["the result of t_1"];
+const reset = fs.readFileSync(process.argv[4], "utf8").match(/^  shown\w+Key = .*;$/gm);
+assert.ok(reset.length >= 3);
+run(reset.join("\n"));
+run('renderTaskWork({id: "t_2", status: "running"}, null)');
+assert.deepEqual([$("work-section").hidden, $("task-work").children.length], [true, 0]);
+`, "app/state.js", "app/ui.js", "app/views/approval.js", "app/main.js")
+}
+
+// After a decision the next approval opens. A key pressed for the last one does not decide on it.
+func TestNextApprovalWaitsForANewKey(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+context.GoWorkerLogic = require(process.argv[1]);
+context.request = () => new Promise(() => {});
+context.document.getElementById = $;
+Object.assign(context, { checksSignal: () => "", reviewerSignal: () => "", rulesSignal: () => "" });
+let now = 1_000_000;
+context.Date = class extends Date { static now() { return now; } };
+load(context, process.argv[2], process.argv[3], process.argv[4]);
+const run = (code) => vm.runInContext(code, context);
+const approval = (n) => ({ id: "ap_" + n, task_id: "t_" + n, hash: "h", state: "pending", expires_at: "2030-01-01T00:00:00Z" });
+context.state = { tasks: [1, 2].map((n) => ({ id: "t_" + n, status: "awaiting_approval", inputs: { task: "Task " + n } })), approvals: [approval(1), approval(2)] };
+context.selectTask = (id) => { context.next = approval(id.slice(2)); run("renderApproval(next)"); };
+run("currentSnapshot = state; renderApproval(state.approvals[0])");
+const next = run("jumpToNextApproval(state.approvals[0])");
+assert.equal(next.id, "t_2");
+run('openDecisionMode("approve")');
+assert.equal(run("decisionMode"), null, "the key that came with the last decision does nothing");
+now += 601;
+run('openDecisionMode("approve")');
+assert.equal(run("decisionMode"), "approve");
+context.next = approval(2);
+assert.equal(run("jumpToNextApproval(next)")?.id, "t_1");
+run("currentSnapshot.approvals = []");
+assert.equal(run("jumpToNextApproval(next)"), null);
+`, "logic.js", "app/state.js", "app/ui.js", "app/views/approval.js")
+}
+
+// decisionScript loads the approval view with stubs for the window around it and
+// runs each case: it sends a decision, lets the person act, then answers the request.
+const decisionScript = `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const logic = require(process.argv[1]);
+const source = fs.readFileSync(process.argv[2], "utf8");
+
+function openView() {
+  const dom = {"decision-text": {value: ""}, "decision-confirm": {disabled: false}};
+  const view = vm.createContext({GoWorkerLogic: logic, t: (key) => key, tn: (key) => key, $: (id) => dom[id], calls: [], selected: [], waiting: []});
+  vm.runInContext(` + "`" + `
+    let activeApproval = null, activeTab = "work", selectedTaskId = "t_1", taskEvents = new Map();
+    const currentSnapshot = {
+      tasks: [{id: "t_1"}, {id: "t_2"}, {id: "t_3"}],
+      approvals: ["1", "2", "3"].map((n) => ({id: "ap_" + n, task_id: "t_" + n, state: "pending"})),
+    };
+    const post = (body) => ({method: "POST", body});
+    const setFeedback = () => {};
+    const errorText = () => "failed";
+    const selectTask = (id) => selected.push(id);
+    const request = (url) => new Promise((resolve) => { calls.push(url); waiting.push(resolve); });
+  ` + "`" + `, view);
+  vm.runInContext(source, view);
+  vm.runInContext('decisionMode = "approve"', view);
+  return view;
+}
+
+const approval = {id: "ap_1", task_id: "t_1", hash: "h"};
+const cases = [
+  ["one send", () => {}, 1, ["t_2"]],
+  ["a shortcut pressed twice", (view) => { view.again = view.submitDecision(approval); }, 1, ["t_2"]],
+  ["moved to another task", (view) => vm.runInContext('selectedTaskId = "t_3"', view), 1, []],
+  ["moved to another tab", (view) => vm.runInContext('activeTab = "cockpit"', view), 1, []],
+];
+(async () => {
+  for (const [name, act, requests, selected] of cases) {
+    const view = openView();
+    const first = view.submitDecision(approval);
+    act(view);
+    for (const answer of view.waiting) answer({accepted: true});
+    await Promise.all([first, view.again]);
+    assert.equal(view.calls.length, requests, name + ": requests");
+    assert.deepEqual(view.selected, selected, name + ": task opened after the answer");
+    assert.equal(view.$("decision-confirm").disabled, false, name + ": button free again");
+  }
+})().catch((error) => { console.error(error); process.exit(1); });
+`
+
+// A decision is sent once, even when the keyboard shortcut repeats while the button is
+// disabled, and its answer moves the person to the next approval only if they are still
+// looking at the task that was decided.
+func TestDecisionIsSentOnceAndKeepsThePersonWhereTheyAre(t *testing.T) {
+	t.Parallel()
+	runNode(t, decisionScript, "logic.js", "app/views/approval.js")
+}

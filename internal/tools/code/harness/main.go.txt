@@ -1,0 +1,104 @@
+// Command tool runs the function once: its input comes in, and its output goes out.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+
+	"workshop/tool"
+)
+
+type answer struct {
+	Status int    `json:"status"`
+	Body   string `json:"body"`
+}
+
+type sent struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
+	Body   string `json:"body,omitempty"`
+}
+
+type result struct {
+	Output *tool.Output `json:"output,omitempty"`
+	Error  string       `json:"error,omitempty"`
+	Sent   []sent       `json:"sent,omitempty"`
+}
+
+// rehearsal answers every request itself, so that nothing leaves this computer.
+type rehearsal struct {
+	answer answer
+	sent   []sent
+}
+
+func (r *rehearsal) RoundTrip(req *http.Request) (*http.Response, error) {
+	var body []byte
+	if req.Body != nil {
+		body, _ = io.ReadAll(io.LimitReader(req.Body, 32<<10))
+		_ = req.Body.Close()
+	}
+	r.sent = append(r.sent, sent{req.Method, req.URL.String(), string(body)})
+	return &http.Response{
+		StatusCode: r.answer.Status, Status: fmt.Sprintf("%d %s", r.answer.Status, http.StatusText(r.answer.Status)),
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(r.answer.Body)), ContentLength: int64(len(r.answer.Body)), Request: req,
+	}, nil
+}
+
+func main() {
+	// What the function prints is its log. Only the result goes to standard output.
+	out := os.Stdout
+	os.Stdout = os.Stderr
+	var call struct {
+		Input  json.RawMessage `json:"input"`
+		Answer *answer         `json:"answer"`
+	}
+	data, err := io.ReadAll(os.Stdin)
+	if err == nil {
+		err = json.Unmarshal(data, &call)
+	}
+	var in tool.Input
+	if err == nil {
+		decoder := json.NewDecoder(bytes.NewReader(call.Input))
+		decoder.DisallowUnknownFields()
+		err = decoder.Decode(&in)
+	}
+	var r result
+	var pretended *rehearsal
+	if call.Answer != nil {
+		pretended = &rehearsal{answer: *call.Answer}
+		http.DefaultTransport = pretended
+	}
+	if err == nil {
+		r.Output, err = run(in)
+	}
+	if err != nil {
+		r.Output, r.Error = nil, err.Error()
+		if r.Error == "" {
+			r.Error = "the function returned an error without words"
+		}
+	}
+	if pretended != nil {
+		r.Sent = pretended.sent
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(r); err != nil {
+		_ = encoder.Encode(result{Error: err.Error()})
+	}
+}
+
+func run(in tool.Input) (out *tool.Output, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("panic: %v", cause)
+		}
+	}()
+	value, err := tool.Run(in)
+	return &value, err
+}

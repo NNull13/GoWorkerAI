@@ -1,0 +1,238 @@
+{
+  "task": {
+    "id": "t_0001",
+    "workflow": "coordinate",
+    "summary": "Ship the report",
+    "board_id": "T-1",
+    "status": "succeeded",
+    "source": "operator",
+    "branch": "goworker/t_0001",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "brief": "Split the work",
+  "choices": [
+    {
+      "id": "t_0002",
+      "workflow": "implement",
+      "brief": "Build the table",
+      "touches": "internal/cli/\ninternal/hub/"
+    }
+  ],
+  "steps": [
+    {
+      "step": 0,
+      "step_id": "implement",
+      "member": "alice",
+      "profile": "coder",
+      "provider": "fake",
+      "waited_ms": 250,
+      "duration_ms": 2000,
+      "tokens_in": 100,
+      "tokens_cached": 40,
+      "tokens_out": 20
+    },
+    {
+      "step": 1,
+      "step_id": "review",
+      "member": "reviewer",
+      "profile": "reviewer",
+      "provider": "fake",
+      "waited_ms": 0,
+      "duration_ms": 1000,
+      "tokens_in": null,
+      "tokens_cached": null,
+      "tokens_out": null
+    },
+    {
+      "step": 0,
+      "step_id": "implement",
+      "member": "alice",
+      "profile": "coder",
+      "provider": "fake",
+      "waited_ms": 0,
+      "duration_ms": 3000,
+      "tokens_in": 50,
+      "tokens_cached": null,
+      "tokens_out": 5
+    },
+    {
+      "step": 1,
+      "step_id": "review",
+      "member": "reviewer",
+      "profile": "reviewer",
+      "provider": "fake",
+      "waited_ms": 0,
+      "duration_ms": 1000,
+      "tokens_in": null,
+      "tokens_cached": null,
+      "tokens_out": null
+    }
+  ],
+  "checks": [
+    {
+      "step": 1,
+      "step_id": "check",
+      "result": "failed",
+      "exit_code": 1,
+      "scope_result": "in_scope",
+      "repaired": true,
+      "failures": [
+        {
+          "package": "p/x",
+          "tests": [
+            "TestA"
+          ]
+        }
+      ]
+    },
+    {
+      "step": 1,
+      "step_id": "check",
+      "result": "passed",
+      "exit_code": 0,
+      "repaired": false
+    }
+  ],
+  "repairs": [
+    {
+      "step": 0,
+      "step_id": "implement",
+      "attempt": 1,
+      "state": "completed",
+      "scope_result": "in_scope",
+      "kind": "report",
+      "excerpt": "fixed the helper"
+    }
+  ],
+  "handoffs": [
+    {
+      "step": 0,
+      "step_id": "implement",
+      "kind": "handoff",
+      "excerpt": "{\"status\":\"done\",\"out_of_scope\":[\"docs are stale\"]}"
+    },
+    {
+      "step": 1,
+      "step_id": "review",
+      "kind": "report",
+      "excerpt": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "truncated": true
+    }
+  ],
+  "approvals": [
+    {
+      "id": "ap_0001",
+      "step": 2,
+      "state": "changes_requested",
+      "revisions": 0,
+      "max_revisions": 1,
+      "feedback": "rename the helper",
+      "decided_by": {
+        "kind": "token",
+        "name": "bot"
+      }
+    },
+    {
+      "id": "ap_0002",
+      "step": 2,
+      "state": "approved",
+      "revisions": 1,
+      "max_revisions": 1,
+      "decided_by": {
+        "kind": "operator"
+      }
+    }
+  ],
+  "out_of_scope": [
+    {
+      "step": 0,
+      "source": "note",
+      "text": "out_of_scope: flaky test in y"
+    },
+    {
+      "step": 0,
+      "source": "handoff",
+      "text": "docs are stale"
+    }
+  ],
+  "totals": {
+    "tasks": 1,
+    "steps": 4,
+    "duration_ms": 7000,
+    "waited_ms": 250,
+    "tokens_in": 150,
+    "tokens_cached": 40,
+    "tokens_out": 25,
+    "failed_checks": 1,
+    "repairs": 1,
+    "revisions": 1
+  },
+  "tree_totals": {
+    "tasks": 2,
+    "steps": 5,
+    "duration_ms": 8000,
+    "waited_ms": 260,
+    "tokens_in": 157,
+    "tokens_cached": 42,
+    "tokens_out": 28,
+    "failed_checks": 1,
+    "repairs": 1,
+    "revisions": 1
+  },
+  "children": [
+    {
+      "task": {
+        "id": "t_0002",
+        "workflow": "implement",
+        "status": "failed",
+        "reason": "boom",
+        "parent_id": "t_0001",
+        "source": "agent/t_0001"
+      },
+      "brief": "Build the table",
+      "steps": [
+        {
+          "step": 0,
+          "step_id": "implement",
+          "member": "bob",
+          "profile": "coder",
+          "provider": "fake",
+          "waited_ms": 10,
+          "duration_ms": 1000,
+          "tokens_in": 7,
+          "tokens_cached": 2,
+          "tokens_out": 3
+        }
+      ],
+      "checks": [],
+      "repairs": [],
+      "handoffs": [],
+      "approvals": [],
+      "out_of_scope": [],
+      "totals": {
+        "tasks": 1,
+        "steps": 1,
+        "duration_ms": 1000,
+        "waited_ms": 10,
+        "tokens_in": 7,
+        "tokens_cached": 2,
+        "tokens_out": 3,
+        "failed_checks": 0,
+        "repairs": 0,
+        "revisions": 0
+      },
+      "tree_totals": {
+        "tasks": 1,
+        "steps": 1,
+        "duration_ms": 1000,
+        "waited_ms": 10,
+        "tokens_in": 7,
+        "tokens_cached": 2,
+        "tokens_out": 3,
+        "failed_checks": 0,
+        "repairs": 0,
+        "revisions": 0
+      }
+    }
+  ]
+}

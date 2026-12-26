@@ -1,0 +1,211 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/NNull13/GoWorkerAI/v2/client"
+)
+
+type activeCatalog struct {
+	Projects map[string]struct {
+		Root string `json:"root"`
+	} `json:"projects"`
+	Profiles map[string]struct {
+		Timeout string `json:"timeout"`
+	} `json:"profiles"`
+	Workflows map[string]workflowForm `json:"workflows"`
+}
+
+// resolveStepBudgets copies each agent profile's timeout onto the workflow
+// steps that use it, so the browser can compare a step's running time with its budget.
+func resolveStepBudgets(cfg *activeCatalog) {
+	for _, form := range cfg.Workflows {
+		for i := range form.Steps {
+			if profile, ok := cfg.Profiles[form.Steps[i].Profile]; ok {
+				form.Steps[i].Timeout = profile.Timeout
+			}
+		}
+	}
+}
+
+type workflowForm struct {
+	Projects []string              `json:"projects"`
+	Inputs   map[string]inputField `json:"inputs"`
+	// Steps are in the order of the daemon's step counter: those inside the
+	// paths of a decision follow it, path by path.
+	Steps formSteps `json:"steps"`
+}
+
+type formStep struct {
+	ID    string `json:"id"`
+	Kind  string `json:"type"`
+	Check bool   `json:"check,omitempty"`
+	// Profile and Timeout let the cockpit name the agent of a step and its time budget.
+	Profile string `json:"profile,omitempty"`
+	Timeout string `json:"timeout,omitempty"`
+	// Role names the team role of a role step, so the desktop can find the coordinator flow.
+	Role string `json:"role,omitempty"`
+	// Tool and OnFailure let the story of a task show the turn of a tool step.
+	Tool      string `json:"tool,omitempty"`
+	OnFailure string `json:"on_failure,omitempty"`
+	// In is the paths that hold the step, from the outermost one.
+	In []formBranch `json:"in,omitempty"`
+	// Paths are the ways out of a decision step.
+	Paths []formPath `json:"paths,omitempty"`
+}
+
+type formBranch struct {
+	Decision string `json:"decision"`
+	Path     string `json:"path"`
+}
+
+type formPath struct {
+	Name   string `json:"name"`
+	Label  string `json:"label,omitempty"`
+	Finish bool   `json:"finish,omitempty"`
+}
+
+type formSteps []formStep
+
+// elsePath names the last path of every decision, as the daemon does.
+const elsePath = "else"
+
+// UnmarshalJSON reads the nested steps of a configuration into one list.
+func (s *formSteps) UnmarshalJSON(data []byte) error {
+	var nested []nestedStep
+	if err := json.Unmarshal(data, &nested); err != nil {
+		return err
+	}
+	*s = flatSteps(nil, nested, nil)
+	return nil
+}
+
+type nestedStep struct {
+	formStep
+	Paths []nestedPath `json:"paths"`
+	Else  nestedPath   `json:"else"`
+}
+
+type nestedPath struct {
+	Name  string       `json:"name"`
+	Label string       `json:"label"`
+	Steps []nestedStep `json:"steps"`
+	Then  string       `json:"then"`
+}
+
+func flatSteps(flat formSteps, steps []nestedStep, in []formBranch) formSteps {
+	for _, nested := range steps {
+		step, at := nested.formStep, len(flat)
+		step.In = in
+		flat = append(flat, step)
+		if step.Kind != "decision" {
+			continue
+		}
+		nested.Else.Name = elsePath
+		for _, path := range append(nested.Paths, nested.Else) {
+			flat[at].Paths = append(flat[at].Paths, formPath{Name: path.Name, Label: path.Label, Finish: path.Then == "finish"})
+			flat = flatSteps(flat, path.Steps, append(slices.Clip(in), formBranch{Decision: step.ID, Path: path.Name}))
+		}
+	}
+	return flat
+}
+
+type inputField struct {
+	Type     string   `json:"type"`
+	Required bool     `json:"required"`
+	MaxBytes int      `json:"max_bytes,omitempty"`
+	Enum     []string `json:"enum,omitempty"`
+}
+
+func (b *ClientBackend) config(ctx context.Context) (activeCatalog, error) {
+	return b.configForRevision(ctx, "")
+}
+
+func (b *ClientBackend) configForRevision(ctx context.Context, expectedID string) (activeCatalog, error) {
+	if expectedID != "" {
+		b.catalogMu.Lock()
+		if b.cachedRev == expectedID {
+			cached := b.cachedForm
+			b.catalogMu.Unlock()
+			return cached, nil
+		}
+		b.catalogMu.Unlock()
+	}
+	revision, err := b.api.GetConfig(ctx)
+	if errors.Is(err, &client.APIError{StatusCode: http.StatusNotFound}) ||
+		errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
+		return activeCatalog{}, nil
+	}
+	if err != nil {
+		return activeCatalog{}, b.mapError(err)
+	}
+	if revision.ID != "" {
+		b.catalogMu.Lock()
+		if b.cachedRev == revision.ID {
+			cached := b.cachedForm
+			b.catalogMu.Unlock()
+			return cached, nil
+		}
+		b.catalogMu.Unlock()
+	}
+	var cfg activeCatalog
+	if err := json.Unmarshal(revision.Data, &cfg); err != nil {
+		return activeCatalog{}, &apiError{status: http.StatusInternalServerError, Code: "CONFIG_INVALID", Message: "could not read the active workflow catalog"}
+	}
+	resolveStepBudgets(&cfg)
+	if revision.ID != "" {
+		b.catalogMu.Lock()
+		b.cachedRev = revision.ID
+		b.cachedForm = cfg
+		b.catalogMu.Unlock()
+	}
+	return cfg, nil
+}
+
+// The socket includes validation paths in the message, including one line per
+// field when several fail. Keep the complete message alongside the first path.
+var inputPath = regexp.MustCompile(`INPUT_INVALID at (inputs(?:\.[A-Za-z0-9_.-]+)?):`)
+
+func validationPath(err *client.APIError) string {
+	if err.Code == "INPUT_INVALID" {
+		if match := inputPath.FindStringSubmatch(err.Message); match != nil {
+			return match[1]
+		}
+	}
+	return ""
+}
+
+func (b *ClientBackend) CheckoutCommand(ctx context.Context, id string) (string, error) {
+	task, err := b.api.GetTask(ctx, id)
+	if err != nil {
+		return "", b.mapError(err)
+	}
+	if task.Delivery == nil || task.Delivery.Branch == "" {
+		return "", &apiError{status: http.StatusConflict, Code: "CONFLICT", Message: "this task has no delivered branch"}
+	}
+	cfg, err := b.config(ctx)
+	if err != nil {
+		return "", err
+	}
+	return checkoutCommand(cfg.Projects[task.Project].Root, task.Delivery.Branch), nil
+}
+
+func checkoutCommand(root, branch string) string {
+	if root != "" {
+		return "git -C " + shellQuote(root) + " switch " + shellQuote(branch)
+	}
+	return "git switch " + shellQuote(branch)
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

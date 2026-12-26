@@ -1,0 +1,11 @@
+# Only go.mod, go.sum, client, cmd, internal and the license files reach the build.
+*
+!go.mod
+!go.sum
+!client/
+!cmd/
+!internal/
+!LICENCE
+!THIRD_PARTY_NOTICES.md
+**/*_test.go
+**/testdata/

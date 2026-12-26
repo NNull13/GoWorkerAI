@@ -1,0 +1,4 @@
+name: off-by-one
+input: issue
+check: go test ./...
+timeout: 2m

@@ -1,0 +1,42 @@
+diff --git a/bin.dat b/bin.dat
+new file mode 100644
+index X..Y
+GIT binary patch
+literal 5
+McmZQzWctql00IpG0{{R3
+
+literal 0
+HcmV?d00001
+
+diff --git "a/caf\303\251.txt" "b/caf\303\251.txt"
+new file mode 100644
+index X..Y
+--- /dev/null
++++ "b/caf\303\251.txt"
+@@ -0,0 +1 @@
++unicode
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index X..Y
+--- a/gone.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-bye
+diff --git a/link b/link
+new file mode 120000
+index X..Y
+--- /dev/null
++++ b/link
+@@ -0,0 +1 @@
++a.txt
+\ No newline at end of file
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/with space.txt b/with space.txt
+new file mode 100644
+index X..Y
+--- /dev/null
++++ b/with space.txt	
+@@ -0,0 +1 @@
++spaced

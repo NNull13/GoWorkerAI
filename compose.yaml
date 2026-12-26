@@ -1,0 +1,16 @@
+# Runs the goworker daemon with the state on a volume and your repositories on a
+# bind mount. GOWORKER_STATE can name a folder instead, on a Linux host.
+# See docs/DOCKER.md. Set GOWORKER_PROJECTS to the host folder that holds the
+# repositories; inside the container they live under /work.
+services:
+  goworker:
+    build: .
+    image: goworker:local
+    user: "${GOWORKER_UID:-10001}:${GOWORKER_GID:-10001}"
+    volumes:
+      - ${GOWORKER_STATE:-goworker-state}:/home/goworker/state
+      - ${GOWORKER_PROJECTS:?set GOWORKER_PROJECTS to the folder with your repositories}:/work
+    restart: unless-stopped
+
+volumes:
+  goworker-state:

@@ -1,0 +1,4 @@
+name: nil-map
+input: issue
+check: go test ./...
+timeout: 2m

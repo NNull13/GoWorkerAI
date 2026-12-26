@@ -1,0 +1,4 @@
+name: error-check
+input: issue
+check: go test ./...
+timeout: 2m
