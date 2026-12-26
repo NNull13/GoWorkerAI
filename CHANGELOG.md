@@ -5,10 +5,9 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - Set up the team and workflows before connecting a repository. A new or reset daemon shows the first-run guide again, with your language and notification preferences preserved.
-
 - On first run, start with a sample team and choose its ready workflows, or start Empty with just the projects you chose.
 - Add triggers inside the workflow they start. The Triggers overview shows their status and history and opens the owning workflow for editing.
-
+- A team where nobody can launch tasks is valid. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow.
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.
 - A task goes on when an agent does its work but writes its answer badly, such as without a quote: it is asked for the answer once more.
 - Work goes on by itself also when the daemon is killed in the instant when it starts an agent. Before, every task that was running stayed `interrupted` until a person recovered it.
@@ -303,8 +302,7 @@ User-visible changes on `develop`.
 - Added a `config validate` and `config apply` warning when `max_slots` or a project's `max_parallel` is below the sum of member limits for role steps.
 - Included each role step's team members, profile authority, and `cross_provider` setting in workflow authority. Changes to this authority require confirmation on `config apply` and supersede stale approvals when approval is attempted.
 - Added implicit checks on edit-capable agent steps with `check: true`. They use the existing repair flow and appear in approval evidence and desktop task progress.
-- Added manifest validation for agent roles, cross-provider review, and per-member `max_parallel`. Required a configured `task.submit` grant on at least one member of every non-empty team.
-- Fixed `goworker config apply` and tasks pinned to a revision published before the coordinator rule failing with `REQUIRED at team`; the rule now applies only to new publications.
+- Added manifest validation for agent roles, cross-provider review, and per-member `max_parallel`.
 - Added `workflows` and `max_children` to the `task.submit` hub tool so a granted coordinator profile can launch the listed workflows, each ending with an approval, up to `max_children` tasks (default 3). See [Configuration](docs/CONFIGURATION.md#launching-tasks-from-an-agent).
 - Changed agent task submission to require the `task.submit` grant with the requested workflow listed. Agents without the grant can no longer submit tasks through `goworker agent task submit` or `POST /agent/v1/tasks`, which now fail with `403 TOOL_DENIED`.
 - Made a repeated identical submission from the same parent task return the existing child with `deduplicated: true` instead of queuing a duplicate.

@@ -211,40 +211,40 @@ func TestRoleAuthorityWithPublishedSnapshots(t *testing.T) {
 	}
 }
 
-func TestTeamRequiresMemberWithConfiguredSubmitGrant(t *testing.T) {
-	for _, tt := range []struct{ name, old, new string }{
-		{"grant belongs to a nonmember", `"profile":"coord","role":"coordinator"`, `"profile":"fake-read","role":"coordinator"`},
-		{"allowlist omitted", `,"workflows":["fix"]`, ""},
-		{"allowlist empty", `"workflows":["fix"]`, `"workflows":[]`},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			_, _, err := ParseSnapshot([]byte(strings.Replace(teamRoleManifest, tt.old, tt.new, 1)), testAdapters)
-			requireManifestProblem(t, err, "team", CodeRequired, "task.submit with workflows")
-		})
-	}
-}
-
-// A revision published before the coordinator rule has a team without a
-// task.submit member. It must stay loadable, while a new publication of the
-// same manifest is refused.
-func TestStoredTeamWithoutCoordinatorStaysLoadable(t *testing.T) {
-	old := `{
+func TestTeamWhereNobodyLaunchesTasksWarns(t *testing.T) {
+	const alone = `{
 		"apiVersion": "goworker/v1",
 		"projects": {"app": {"root": "/work/app"}},
 		"profiles": {"worker": {"adapter": "fake"}},
-		"team": {"ada": {"profile": "worker", "role": "Engineer", "description": "Builds features."}},
+		"team": {"ada": {"profile": "worker", "role": "Implementer", "description": "Builds features."}},
 		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "worker"}, {"id": "gate", "type": "approval", "of": ["s1"]}]}}
 	}`
-	cat, err := Parse([]byte(old), testAdapters)
-	if err != nil {
-		t.Fatalf("Parse of a stored snapshot: %v", err)
+	const warning = "nobody on the team can launch tasks, so goals go straight to a workflow: to change it, grant task.submit with workflows to the profile of a member"
+	for _, tt := range []struct {
+		name, base, old, new string
+		warns                bool
+	}{
+		{"granted to a member", teamRoleManifest, "", "", false},
+		{"no coordinator", alone, "", "", true},
+		{"no team", alone, `"team": {"ada": {"profile": "worker", "role": "Implementer", "description": "Builds features."}},`, "", false},
+		{"no workflows", alone, `"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "worker"}, {"id": "gate", "type": "approval", "of": ["s1"]}]}}`, `"workflows": {}`, false},
+		{"grant belongs to a nonmember", teamRoleManifest, `"profile":"coord","role":"coordinator"`, `"profile":"fake-read","role":"coordinator"`, true},
+		{"allowlist omitted", teamRoleManifest, `,"workflows":["fix"]`, "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := strings.Replace(tt.base, tt.old, tt.new, 1)
+			if tt.old != "" && data == tt.base {
+				t.Fatal("fixture was unchanged")
+			}
+			cat, _, err := ParseSnapshot([]byte(data), testAdapters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Warnings(cat); slices.Contains(got, warning) != tt.warns {
+				t.Fatalf("warnings = %q, want the one about launching: %v", got, tt.warns)
+			}
+		})
 	}
-	if len(cat.Team) != 1 {
-		t.Fatalf("team = %+v, want the stored member", cat.Team)
-	}
-	_, _, err = ParseSnapshot([]byte(old), testAdapters)
-	requireManifestProblem(t, err, "team", CodeRequired, "task.submit with workflows")
-	requireManifestProblem(t, validConfigFromJSON(t, old).Validate(testAdapters), "team", CodeRequired, "task.submit with workflows")
 }
 
 func validConfigFromJSON(t *testing.T, data string) configDTO {

@@ -51,7 +51,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	c.validateSkills(errs)
 	c.validateTools(errs, publishing)
 	c.validateProfiles(errs, adapters)
-	c.validateTeam(errs, publishing)
+	c.validateTeam(errs)
 
 	checkEntries(errs, "workflows", len(c.Workflows))
 	for _, id := range sortedKeys(c.Workflows) {
