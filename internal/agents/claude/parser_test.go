@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -200,6 +201,37 @@ func TestParseLastMessageIsTheAnswer(t *testing.T) {
 			}
 			if last != tt.want {
 				t.Fatalf("last message %q, want %q", last, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseSandboxThatCannotStart(t *testing.T) {
+	const blocked = "Exit code 1\nbwrap: Can't mount proc on /newroot/proc: Operation not permitted"
+	bash := func(id, result string, failed bool) []string {
+		return []string{
+			fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q,"name":"Bash","input":{}}]}}`, id),
+			fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":%q,"is_error":%t,"content":%q}]}}`, id, failed, result),
+		}
+	}
+	for _, tt := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"no command ran", append(bash("a", blocked, true), bash("b", blocked, true)...), false},
+		{"another command ran", append(bash("a", blocked, true), bash("b", "ok", false)...), true},
+		{"a test failed", bash("a", "Exit code 1\nFAIL", true), true},
+		{"a command shows the words", bash("a", "bwrap: from a log", false), true},
+		{"no commands", nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p, _ := parse(append(tt.lines, `{"type":"result","subtype":"success","result":"done"}`)...)
+			if p.ok() != tt.want {
+				t.Errorf("ok = %v, failure = %q", p.ok(), p.failure)
+			}
+			if !tt.want {
+				mustContain(t, p.status(), "Can't mount proc")
 			}
 		})
 	}

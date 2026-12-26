@@ -34,6 +34,8 @@ type parser struct {
 	session   string
 	usage     agents.Usage
 	tools     map[string]string // tool_use id → tool name
+	shellRan  bool              // a Bash command started
+	noShell   string            // why the sandbox started none so far
 }
 
 type event struct {
@@ -142,12 +144,30 @@ func (p *parser) blocks(ev event) {
 			p.emit(agents.Event{Kind: agents.EventToolCall, Tool: b.Name, CallID: b.ID, Text: raw(b.Input)})
 		case ev.Type == "user" && b.Type == "tool_result":
 			text := process.Clip(toolText(b.Content), process.TailLimit)
+			if p.tools[b.ToolUseID] == "Bash" {
+				if reason := sandboxFailure(text); b.IsError && reason != "" {
+					p.noShell = reason
+				} else {
+					p.shellRan = true
+				}
+			}
 			if b.IsError {
 				text = "error: " + text
 			}
 			p.emit(agents.Event{Kind: agents.EventToolResult, Tool: p.tools[b.ToolUseID], CallID: b.ToolUseID, Text: text})
 		}
 	}
+}
+
+// sandboxFailure returns what bubblewrap says when it cannot start a command,
+// as in a container that does not allow it, or "".
+func sandboxFailure(text string) string {
+	for line := range strings.Lines(text) {
+		if strings.HasPrefix(line, "bwrap: ") {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
 }
 
 // toolText flattens tool_result content, a string or a list of text blocks.
@@ -196,6 +216,10 @@ func (p *parser) final(ev event) {
 		if ev.APIError != "" {
 			p.failure += " (" + ev.APIError + ")"
 		}
+		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
+	} else if p.noShell != "" && !p.shellRan {
+		// Claude Code calls this a success, but the agent ran none of its commands.
+		p.failure = "no command could run in the sandbox: " + p.noShell
 		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
 	}
 	if u := ev.TokenUsage; u != nil {
