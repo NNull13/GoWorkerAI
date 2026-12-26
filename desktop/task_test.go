@@ -86,7 +86,7 @@ function sentPage(lang) {
   Object.assign(context, {
     currentSnapshot: { workflows: { plan: { steps: [{ id: "send", type: "workflow", workflow: "implement" }] }, implement: { steps: [{ id: "work", type: "agent", role: "Implementer" }] } }, tasks: [] },
     currentMembers: [{ name: "ada", role: "Implementer" }], cancellableStatuses: new Set(["queued", "running", "waiting"]),
-    taskTitle: ({ title, id }) => title ?? id, badge: (status) => context.element("i", "", status), requests,
+    taskTitle: ({ title, id }) => title ?? id, badge: (status, handled, text = status) => context.element("i", "", text), requests,
     patchChildren: (node, rows) => node.replaceChildren(...rows),
   });
   load(context, ...process.argv.slice(4));
@@ -107,7 +107,7 @@ function sentPage(lang) {
 func TestSentTasksOnTheTask(t *testing.T) {
 	t.Parallel()
 	runNode(t, sentPage+`
-const { context, $, show, task, words, requests } = sentPage("en");
+const { context, $, show, task, words, requests, plan } = sentPage("en");
 context.taskEvents.set("a", [{ seq: 1, kind: "member_assigned", step: 0, at: "2026-12-26T01:00:00Z", data: { member: "ada" } }]);
 const sent = [task("a", "running"), task("b", "succeeded"), task("c", "queued", { project: "docs" })];
 show([...sent, task("r", "running", { source: "agent" })]);
@@ -123,6 +123,23 @@ show(sent, false);
 assert.match(words($("task-sent")), /3 tasks sent. This one goes on without waiting for them./);
 show([]);
 assert.match(words($("task-sent")), /The list was empty/);
+
+// To wait for them is no problem, so it does not look like one.
+show(sent);
+Object.assign(context, { waiting: { ...plan, reason: "waiting for workflow tasks a, b, c" } });
+vm.runInContext("renderReason(waiting)", context);
+assert.deepEqual([$("task-reason").className, $("task-reason").textContent], ["task-note", "It goes on when the tasks that it sent end."]);
+
+// Tasks that only wait for a busy member say so, by the name of the one or the role of several.
+context.currentMembers = [{ name: "ada", role: "Implementer", running: ["a"], queued: ["d"] }];
+vm.runInContext("currentMembers = context.currentMembers", Object.assign(context, { context }));
+const busy = task("d", "running");
+show([busy]);
+assert.match(words($("task-sent")), /Waiting for ada d-work d$/);
+context.currentMembers.push({ name: "bob", role: "Implementer", queued: ["d"] });
+show([busy]);
+assert.match(words($("task-sent")), /Waiting for Implementer d-work d$/);
+context.currentMembers.length = 1;
 
 const es = sentPage("es");
 es.show(sent);
@@ -169,7 +186,7 @@ func TestBranchesOnTheTask(t *testing.T) {
 	t.Parallel()
 	runNode(t, sentPage+`
 for (const [lang, waiting, ended, conflict, failed, heading] of [
-  ["en", /Waiting for 1 of 3 branches/, /3 of 3 branches ended well/, /^Code and Docs changed the same part of a\.go\. Nothing was lost: .*its own Git branch: goworker\/t1, goworker\/t2\.$/, /^1 of the 3 branches did not end well\.$/, /^At the same time: Send /],
+  ["en", /Waiting for 1 of 3 branches/, /3 of 3 branches ended well/, /^Code and Docs changed the same part of a\.go\. Nothing was lost: .*its own Git branch: goworker\/t1, goworker\/t2\.$/, /^1 of the 3 branches did not end well\. What the others changed stays on their own Git branches\.$/, /^At the same time: Send /],
   ["es", /Espera 1 de 3 ramas/, /3 de 3 ramas termin/, /^Code y Docs cambiaron la misma parte de a\.go\. No se perdió nada: .*su propia rama de Git: goworker\/t1, goworker\/t2\.$/, /^1 de las 3 ramas no termin/, /^Al mismo tiempo: Send /],
 ]) {
   const { context, $, show, task, words, requests, plan } = sentPage(lang);
@@ -190,6 +207,25 @@ for (const [lang, waiting, ended, conflict, failed, heading] of [
   assert.match(says("sent_task_failed: 1 of 3 tasks failed (a)"), failed);
   show(branches.map((one) => ({ ...one, status: "succeeded" })));
   assert.match(words($("task-sent")), ended);
+
+  // To wait for the branches is no problem, and a branch says where its changes are.
+  const line = (task, parent) => {
+    Object.assign(context, { task, parent });
+    vm.runInContext("renderReason(task, parent)", context);
+    const { hidden, className, textContent } = $("task-reason");
+    return hidden ? null : [className, textContent];
+  };
+  const [part] = branches.map((one) => ({ ...one, status: "succeeded" }));
+  const work = (name) => context.t("task.branch.work." + name, { branch: "goworker/a" });
+  assert.deepEqual(line({ ...plan, reason: "waiting for workflow tasks a, b, c" }), ["task-note", context.t("failure.reason.send_waiting_branches")]);
+  assert.deepEqual(line({ ...plan, status: "running", reason: "odd" }), ["task-reason", context.t("task.reason", { reason: "odd" })]);
+  assert.equal(line(plan), null);
+  for (const [status, want] of [["waiting", "waiting"], ["awaiting_approval", "joined"], ["succeeded", "deleted"], ["failed", "kept"], ["cancelled", "kept"]]) {
+    assert.deepEqual(line(part, { ...plan, status }), ["task-note", work(want)], status);
+  }
+  assert.match(work("kept"), /goworker\/a\.$/);
+  assert.equal(line({ ...part, reason: "no changes to deliver" }, plan), null);
+  assert.equal(line({ ...part, workflow: "implement" }, plan), null);
 }
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/task.js")
 }

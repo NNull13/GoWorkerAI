@@ -63,13 +63,13 @@ A task that is not finished cannot go on after its workflow is renamed or delete
 
 Under **More options**, the task can go on without waiting, a failed task can stop it or not, and the work can go to another project. The types of the data must be the same. A value that may be missing cannot fill something that the other workflow always needs: tick **Always** next to the part of the list or the answer of the agent, or make the data of the task required. When a text can be longer than the other workflow takes, or a value may not be one of its choices, the editor says so next to the field and you can still publish. If one like that arrives, the step fails.
 
-The page of the task shows what each step sent, how each task goes, who works on it, and how many it still waits for. A task that another one sent links to it. Cancelling a task also stops the tasks it waits for, and the window lists them before you confirm.
+The page of the task shows what each step sent, how each task goes, who works on it, and how many it still waits for. A task whose member is busy says who it waits for. A task that another one sent links to it. Cancelling a task also stops the tasks it waits for, and the window lists them before you confirm.
 
 ### Working on several parts at the same time
 
 **+ At the same time** adds a step with two to eight branches. Each branch has its own steps and works in its own copy of the project, and their changes come together before the next step. The template **Review from several angles** has one ready: three agents look at a pull request for correctness, security and tests, one sums up what they found, and you approve.
 
-1. Give each branch a name and its steps, with **+ Add step** in the branch. A step in a branch can do what any other can, except start more branches. **+ Branch** adds one, and the menu of a branch renames, moves or deletes it. The graph draws the branches side by side, or one under another in a narrow window.
+1. Give each branch a name and its steps, with **+ Add step** in the branch. A step in a branch can do what any other can, except start more branches. **+ Branch** adds one, and the menu of a branch renames, moves or deletes it. The graph draws the branches side by side, or one under another when they do not fit in the window at a size that can be read.
 2. When a branch changes files, add your review in the branch or after them all. The editor says which branch lacks one, with a button that adds it.
 3. Under **If a branch fails**, the task stops when the others end, or goes on without the changes of that branch.
 
@@ -77,7 +77,7 @@ A branch reads the data of the task, the steps that always run before the branch
 
 When the team or the project takes one task at a time, the editor says that the branches will take turns and which setting of the configuration file to raise.
 
-The page of the task shows each branch, who works on it, and how many it still waits for. A branch links to the task that it is part of. It has no delivery of its own, and starts again only with that task. If two branches change the same part of a file, the task stops and says which ones and where the work of each one is: nothing is lost.
+The page of the task shows each branch, who works on it, and how many it still waits for. A branch links to the task that it is part of. It has no delivery of its own, and starts again only with that task. Its page says where its changes are: when the task ends well they are part of it, and its own Git branch is deleted. Otherwise it stays. If two branches change the same part of a file, the task stops and says which ones and where the work of each one is: nothing is lost.
 
 **Search or do**, or Cmd+K (Ctrl+K on Linux), finds a task, a workflow or a page by any of its words, and starts the usual actions. **?** shows every key.
 

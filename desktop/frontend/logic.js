@@ -657,6 +657,21 @@
       .flatMap((sent) => [...(cancellable.has(sent.status) ? [sent] : []), ...(sent.workflow ? stoppedWith(sent, batchesOf, cancellable) : [])]);
   }
 
+  // awaitedMember names who a running task waits for because they are busy: one member, or the role that
+  // several have. It is "" when the task does not wait for anyone.
+  function awaitedMember(task, members) {
+    const busy = (members ?? []).filter(({ queued }) => queued?.includes(task.id));
+    return task.status !== "running" || !busy.length ? "" : busy.length > 1 ? busy[0].role : busy[0].name;
+  }
+
+  // branchWork says where the changes of a parallel branch are, as "waiting", "joined", "deleted" or
+  // "kept", or is "" when it made none. Its Git branch goes away once the task ends well with them.
+  function branchWork(task, parent) {
+    if (!branchOf(task) || task.status !== "succeeded" || task.reason || !parent) return "";
+    if (parent.status === "succeeded") return "deleted";
+    return FINISHED.includes(parent.status) ? "kept" : parent.status === "waiting" ? "waiting" : "joined";
+  }
+
   // childProgress counts launched tasks that finished successfully.
   function childProgress(children) {
     const list = children ?? [];
@@ -4800,6 +4815,8 @@
     firstInputLine,
     taskFamilies,
     taskFamily,
+    awaitedMember,
+    branchWork,
     isRetry,
     parentLink,
     missionTasks,

@@ -265,15 +265,21 @@ function diffLineText(line) {
 }
 
 // renderWork shows what a task did: the change, file by file, and then the words of whoever did it.
-function renderWork(parent, work) {
+// A task that sent work to other workflows may change nothing itself.
+function renderWork(parent, work, task) {
   $("task-diff-summary").textContent = "";
   if (work.files?.length) renderChanges(parent, work.files);
-  else parent.append(element("p", "empty", t(work.diff_unavailable ? "review.diff_unavailable" : "review.no_changes")));
+  else parent.append(element("p", "empty", t(work.diff_unavailable ? "review.diff_unavailable" : sentChanges(task) ? "review.changes_in_sent" : "review.no_changes")));
   renderWords(work.summary);
 }
 
 // A task that ended shows its work, so that nobody has to deliver a change without seeing it.
 // While an approval is open, its review shows the same.
+// sentChanges reports whether a task that this one sent has changes of its own to deliver.
+function sentChanges(task) {
+  return Boolean(task) && sentBatchesOf(task).some(({ branches, tasks }) => !branches && tasks.some(({ delivery }) => delivery));
+}
+
 function renderTaskWork(task, approval) {
   const ended = !approval && ["succeeded", "failed", "rejected", "cancelled"].includes(task.status);
   const key = ended ? `${task.id}/${task.status}` : "";
@@ -297,7 +303,7 @@ async function loadTaskWork(task, key) {
     if (!task.delivery) work.diff_unavailable = false;
     if (!work.files?.length && !work.summary && !task.delivery) return;
     detail.replaceChildren();
-    renderWork(detail, work);
+    renderWork(detail, work, task);
   } catch (error) {
     if (shownWorkKey !== key) return;
     detail.replaceChildren(element("p", "empty", errorText(error, "errors.work_failed")), retryButton(() => loadTaskWork(task, key)));
@@ -312,7 +318,7 @@ async function loadApprovalReview(id, review) {
     if (!review.isConnected || activeApproval?.id !== id) return;
     review.replaceChildren();
     setDecisionChecks(detail.checks ?? []);
-    renderWork(review, detail);
+    renderWork(review, detail, currentSnapshot.tasks.find(({ id: known }) => known === detail.approval.task_id));
     // What the agent handed over is what the person decides on, so it stands with the decision.
     if (detail.approval.state === "pending") showDecided();
 

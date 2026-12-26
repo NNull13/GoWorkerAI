@@ -2,11 +2,16 @@
 
 // What uses a workflow: its new name goes everywhere, and it goes away only when no step needs it.
 
+// nameTaken reports whether another workflow has the name.
+function nameTaken(name, originalName) {
+  return name !== originalName && Object.hasOwn(currentConfig?.workflows ?? {}, name);
+}
+
 // newWorkflowName is the name that a published workflow gets: the one that the person writes, once it
 // can be its name.
 function newWorkflowName({ name, originalName }) {
   const written = name.trim();
-  return GoWorkerLogic.isValidManifestId(written) && !currentConfig?.workflows?.[written] ? written : originalName;
+  return GoWorkerLogic.isValidManifestId(written) && !nameTaken(written, originalName) ? written : originalName;
 }
 
 // renamedConfig is the published configuration, with the workflow of the editor under its new name.

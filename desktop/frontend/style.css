@@ -566,6 +566,7 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .report-excerpt:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .report-note, .report-cut { color: var(--amber); font-size: var(--t-xs); }
 .task-report-error { color: var(--red); font-size: var(--t-s); }
+.task-note { margin-top: 10px; color: var(--muted); font-size: var(--t-xs); }
 .task-reason { margin-top: 10px; color: var(--red); font-size: var(--t-xs); }
 
 .task-body { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -1799,6 +1800,7 @@ span.connection-chips { display: contents; }
 .graph-words { display: grid; min-width: 0; line-height: 17px; }
 .graph-title, .graph-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-title { font-size: var(--t-s); font-weight: 650; }
+.is-long > .graph-title { overflow-wrap: anywhere; font-size: var(--t-xs); line-height: 14px; white-space: normal; }
 .graph-what { color: var(--muted); font-size: var(--t-xs); }
 .graph-handle { position: absolute; z-index: 1; width: 24px; height: 24px; margin: -12px 0 0 -12px; }
 .graph-handle[open] { z-index: 6; }

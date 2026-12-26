@@ -311,7 +311,7 @@ function flowPage(config, name, lang = "en") {
   context.localStorage = { getItem: () => lang, setItem() {} };
   context.document.addEventListener = () => {};
   Object.defineProperty(context.FakeNode.prototype, "classList", { get() {
-    return { add() {}, remove() {}, toggle: (name, on) => { (this.on ??= {})[name] = on; } };
+    return { add: (name) => { (this.on ??= {})[name] = true; }, remove() {}, toggle: (name, on) => { (this.on ??= {})[name] = on; } };
   } });
   Object.assign(context.FakeNode.prototype, { querySelector(name) { return byClass(name.slice(1), this)[0]; }, querySelectorAll: () => [], showModal() { this.open = true; }, close() { this.onclose?.(); } });
   Object.assign(context, { Intl, TextEncoder, currentConfig: config, workflowEditorState: null });

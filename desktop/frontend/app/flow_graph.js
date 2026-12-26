@@ -9,6 +9,7 @@
 const graphCard = { w: 200, h: 58 };
 const graphZooms = [0.5, 0.65, 0.8, 1, 1.25];
 const newStepKinds = ["agent", "check", "tool", "workflow", "parallel", "approval", "decision"];
+const readableZoom = 0.65;
 let graphZoom = 1;
 
 // ---- What the graph can change ---------------------------------------------------
@@ -119,12 +120,18 @@ function renderEditorMap() {
   const placed = GoWorkerLogic.placedSteps(steps);
   const owner = new Map(placed.flatMap(({ step }) => GoWorkerLogic.lanesOf(step).map((path) => [path, step])));
   const box = $("workflow-map");
-  const map = GoWorkerLogic.graphLayout(steps, { card: graphCard, text: (path) => pathTitle(owner.get(path), path), loopsOf: stepLoops, room: graphRoom() });
+  // The branches go side by side while the whole graph fits. Then they go down, first the widest ones.
+  let map, starts, width;
+  for (const room of [Infinity, graphRoom(), 0]) {
+    map = GoWorkerLogic.graphLayout(steps, { card: graphCard, text: (path) => pathTitle(owner.get(path), path), loopsOf: stepLoops, room });
+    starts = graphTriggers(map.nodes[0]);
+    width = Math.max(starts.left, map.left) + Math.max(map.width - map.left, starts.right);
+    if (width <= graphRoom()) break;
+  }
   const { stop: focused, trigger: onTrigger } = document.activeElement?.dataset ?? {};
 
   const svg = svgNode("svg", { viewBox: `0 0 ${map.width} ${map.height}`, width: map.width, height: map.height, class: "flow-map-lines", "aria-hidden": "true" });
   svg.append(arrowHead());
-  const starts = graphTriggers(map.nodes[0]);
   const left = Math.max(starts.left, map.left), top = Math.max(starts.top, map.top);
   svg.append(...starts.paths);
   for (const { d } of map.edges) svg.append(svgNode("path", { d, class: "flow-edge" }));
@@ -168,7 +175,7 @@ function renderEditorMap() {
   canvas.style.top = `${top * graphZoom}px`;
   canvas.append(svg, ...starts.nodes, ...["start", ...order(steps)].flatMap((key) => parts.get(key) ?? []), ...loops, ...map.slots.map(graphSlot), ...adds);
   const size = element("div", "graph-size");
-  const width = left + Math.max(map.width - map.left, starts.right), height = top + map.height;
+  const height = top + map.height;
   size.style.width = `${width * graphZoom}px`;
   size.style.height = `${height * graphZoom}px`;
   size.append(canvas);
@@ -179,9 +186,10 @@ function renderEditorMap() {
   $("workflow-zoom-level").textContent = `${Math.round(graphZoom * 100)}%`;
 }
 
-// graphRoom is how wide the graph can be before the person has to move it to the side.
+// graphRoom is how wide a graph can be to fit in the window at the smallest zoom that can be read.
 function graphRoom() {
-  return $("workflow-map").clientWidth - 48 || Infinity;
+  const { clientWidth } = $("workflow-map");
+  return clientWidth ? (clientWidth - 64) / readableZoom : Infinity;
 }
 
 function arrowHead() {
@@ -209,6 +217,9 @@ function graphNode({ key, type, step, x, y }, open) {
   disc.append(icon(type));
   const words = element("span", "graph-words");
   words.append(element("span", "graph-title", title), element("span", "graph-what", who || what));
+  // Where the work goes shows whole: a long name takes more lines, and then also the one below it.
+  if (type === "workflow" && title.length > 18) words.classList.add("is-long");
+  if (type === "workflow" && title.length > 36) words.children[1].hidden = true;
   card.append(disc, words);
   card.title = [title, what, who].filter(Boolean).join(" · ");
   card.setAttribute("aria-keyshortcuts", step ? "Alt+ArrowUp Alt+ArrowDown Delete" : "");
@@ -274,6 +285,7 @@ function stepGraphZoom(delta) {
 // fitGraph makes the whole workflow fit, but no smaller than least.
 function fitGraph(least = graphZooms[0]) {
   const box = $("workflow-map");
+  renderEditorMap(); // The size of the window may be new, and it decides the drawing.
   const { width, height } = workflowEditorState.mapSize;
   setGraphZoom(Math.min(1, Math.max(least, Math.min((box.clientWidth - 64) / width, (box.clientHeight - 64) / height))));
 }
