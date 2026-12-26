@@ -26,11 +26,11 @@ func TestShortRun(t *testing.T) {
 		t.Skip("runs a daemon for some seconds")
 	}
 	var out bytes.Buffer
-	args := []string{"-duration", "6s", "-jobs", "6", "-kills", "2", "-every", "500ms", "-stall", "1m", "-out", filepath.Join(t.TempDir(), "report.json")}
+	args := []string{"-duration", "2s", "-jobs", "4", "-kills", "3", "-every", "500ms", "-stall", "1m", "-out", filepath.Join(t.TempDir(), "report.json")}
 	if err := command(t.Context(), args, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "kills      2\n") {
+	if !strings.Contains(out.String(), "kills      3, 2 while a task waited for others\n") {
 		t.Errorf("report:\n%s", out.String())
 	}
 }
