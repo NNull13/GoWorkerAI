@@ -578,6 +578,35 @@ func TestBranchReadsWhatItsParentKnows(t *testing.T) {
 	}
 }
 
+// TestBranchReadsTheWorkThatItsParentStartedWith opens the branches first, before
+// any step changes the work of someone else that the task starts with.
+func TestBranchReadsTheWorkThatItsParentStartedWith(t *testing.T) {
+	t.Parallel()
+	h, root := hubtest.IsolationHub(t, "test -f copy; grep -q '^+++ b/copy' .git/changes.diff")
+	publishReview(t, h, root)
+	db := h.Intake.Store
+	active, err := db.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(id string) string {
+		return fmt.Sprintf(`{"id":%q,"type":"agent","profile":"agent"}`, id)
+	}
+	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},"profiles":{"agent":{"adapter":"fake","access":"read_only"}},
+		"workflows":{"demo":{"projects":["repo"],"inputs":{"change":{"type":"string","required":true,"max_bytes":100}},"starts_from":"change",
+		"steps":[{"id":"angles","type":"parallel","branches":[%s,%s]},{"id":"gate","type":"approval","of":["angles"],"policy":"always"}]}}}`,
+		root, branch("left", step("a")), branch("right", step("b")))
+	if _, err := h.Publish(t.Context(), []byte(config), active.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	hubtest.StartHub(t, h)
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(`{"change":"feature"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+}
+
 func TestBranchWorkBelongsToItsParent(t *testing.T) {
 	t.Parallel()
 	db := hubtest.OpenStore(t)
