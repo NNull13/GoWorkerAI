@@ -1,6 +1,11 @@
 package workflows
 
-import "testing"
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestWorkflowLookups(t *testing.T) {
 	w := Workflow{Projects: []string{"a"}, Steps: []Step{{ID: "x"}, {ID: "y", Kind: StepCheck}}}
@@ -51,5 +56,39 @@ func TestRevisedStepHonoursRevise(t *testing.T) {
 	w.Steps[3].Revise = "test"
 	if _, ok := w.RevisedStep(3, nil); ok {
 		t.Error("RevisedStep named a check step")
+	}
+}
+
+func TestValidateAnswerCountsTheStoredSize(t *testing.T) {
+	t.Parallel()
+	out := Output{MaxBytes: 65536, Fields: []Input{{Name: "tasks", Type: InputList, Required: true, MaxItems: 50, Fields: []Input{{Name: "task", Type: InputString, Required: true, MaxBytes: 65536}}}}}
+	list := func(items int, text string) json.RawMessage {
+		data, err := json.Marshal(map[string]any{"tasks": slices.Repeat([]map[string]string{{"task": text}}, items)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	for _, tt := range []struct {
+		name    string
+		answer  json.RawMessage
+		problem string
+	}{
+		{"small", list(2, "one"), ""},
+		{"near the limit", list(1, strings.Repeat("x", 64400)), ""},
+		{"quotes and line breaks", list(50, strings.Repeat("\"\n", 280)), "answer: takes 98815 bytes once stored"},
+		{"over the declared limit", list(1, strings.Repeat("x", 65536)), "payload exceeds 65536 bytes"},
+		{"wrong field", json.RawMessage(`{"other":1}`), "not declared"},
+	} {
+		got, err := out.ValidateAnswer("answer", tt.answer)
+		if tt.problem != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.problem) || got != nil {
+				t.Errorf("%s: %d bytes, %v, want %q", tt.name, len(got), err, tt.problem)
+			}
+			continue
+		}
+		if err != nil || string(got) != string(tt.answer) {
+			t.Errorf("%s: %d bytes, %v", tt.name, len(got), err)
+		}
 	}
 }

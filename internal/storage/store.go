@@ -216,6 +216,10 @@ type Coordinators interface {
 	// freeing the slot and project reservation. The cursor stays on the step and
 	// the handoff is recorded on the waiting event.
 	Park(ctx context.Context, id, attempt string, handoff json.RawMessage, usage ...StepUsage) error
+	// ParkSend parks a workflow step. A nil list waits for autonomy to resume.
+	ParkSend(ctx context.Context, id, attempt string, sent []string, usage ...StepUsage) error
+	// WakeSend readies a workflow step without using coordinator mail or budgets.
+	WakeSend(ctx context.Context, id string) error
 	// DueWakes returns every waiting task with its mailbox state, oldest first.
 	// The caller applies the step's wake policy.
 	DueWakes(ctx context.Context) ([]WaitingTask, error)

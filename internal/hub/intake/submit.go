@@ -24,7 +24,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
-// Intake admits the tasks of people, agents and triggers.
+// Intake admits tasks from people, agents, workflow steps and triggers.
 type Intake struct {
 	Store      storage.Store
 	Workspaces workspaces.Workspace
@@ -33,6 +33,10 @@ type Intake struct {
 	Switch     *autonomy.Switch
 	// AdmissionLock is the one that the budgets hold while they claim a task.
 	AdmissionLock *sync.Mutex
+	PolicyLock    *sync.Mutex
+	// sends is held from the moment the limits of a parent are checked until all
+	// that it launches is admitted. A cancellation does not wait for it.
+	sends sync.Mutex
 }
 
 // ReasonPathsDeny is the stable code of a submission refused for declaring a
@@ -53,6 +57,9 @@ func (e *RailError) Error() string { return e.Detail }
 
 // Submit validates a request against the active catalog or returns its prior admission.
 func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
+	if tasks.IsParallelWorkflow(req.Workflow) || strings.Contains(req.Workflow, " \u00b7 ") {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("a parallel branch cannot be submitted on its own; submit its parent workflow")}
+	}
 	if req.Workflow == "" || len(req.Key) > 128 {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("workflow is required and key must be at most 128 bytes")}
 	}
@@ -62,28 +69,27 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 	if strings.HasPrefix(req.Key, "trig/") && req.Trigger == nil {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("trig/ is reserved for trigger request keys")}
 	}
+	if strings.HasPrefix(req.Key, childKeys) {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New(childKeys + " is reserved for the request keys of tasks that another task launches")}
+	}
+	if strings.HasPrefix(req.Key, branchKeys) {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New(branchKeys + " is reserved for the request keys of parallel branches")}
+	}
 	inputs, err := workflows.CanonicalInputs(req.Inputs)
 	if err != nil {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: err}
 	}
-	identity := []any{req.Workflow, req.Project, inputs}
-	if req.BaseTaskID != "" {
-		identity = append(identity, req.BaseTaskID)
-	}
-	req.Acceptance = strings.TrimSpace(req.Acceptance)
-	if len(req.Acceptance) > MaxAcceptance {
-		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: fmt.Errorf("acceptance must be at most %d bytes", MaxAcceptance)}
-	}
-	if req.Acceptance != "" {
-		identity = append(identity, map[string]string{"acceptance": req.Acceptance})
-	}
-	req.Signature = evidence.Digest(identity)
-	if req.ParentTaskID != "" && req.Key == "" {
-		// A retried identical launch from the same parent returns the first child.
-		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
+	req.Inputs = inputs
+	if err := identify(&req); err != nil {
+		return tasks.Task{}, false, err
 	}
 	if req.Key != "" {
 		value, err := h.Store.Existing(ctx, req.Key, req.Signature)
+		if err == nil && req.Mailbox && value.ParentID == req.ParentTaskID && !value.Status.Terminal() {
+			// From now on the coordinator waits for the task that it asked for,
+			// even if an earlier step sent it without waiting.
+			value, err = h.Store.Submit(ctx, value.Revision, req)
+		}
 		if err == nil {
 			return value, true, nil
 		}
@@ -140,6 +146,30 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 	return value, value.Deduplicated, err
 }
 
+// childKeys starts the request keys of the tasks that another task launches.
+const childKeys = "child/"
+
+// identify gives an admission the same signature in preflight and on submit.
+func identify(req *storage.Request) error {
+	identity := []any{req.Workflow, req.Project, req.Inputs}
+	if req.BaseTaskID != "" {
+		identity = append(identity, req.BaseTaskID)
+	}
+	req.Acceptance = strings.TrimSpace(req.Acceptance)
+	if len(req.Acceptance) > MaxAcceptance {
+		return &fault.Error{Kind: fault.InputInvalid, Err: fmt.Errorf("acceptance must be at most %d bytes", MaxAcceptance)}
+	}
+	if req.Acceptance != "" {
+		identity = append(identity, map[string]string{"acceptance": req.Acceptance})
+	}
+	req.Signature = evidence.Digest(identity)
+	if req.ParentTaskID != "" && req.Key == "" {
+		// A retried identical launch from the same parent returns the first child.
+		req.Key = childKeys + req.ParentTaskID + "/" + req.Signature[:40]
+	}
+	return nil
+}
+
 // admitRails refuses a submission whose editing steps declare a path the
 // rails deny. A refused agent submission is audited on its parent; a trigger
 // records its own event.
@@ -180,6 +210,8 @@ func (h *Intake) auditRefusal(ctx context.Context, req storage.Request, data map
 // autonomy lock, so no child is admitted once PauseAutonomy returned. A
 // refusal is audited on the parent with the reason autonomy_paused.
 func (h *Intake) admitAgent(ctx context.Context, activeID string, req storage.Request) (tasks.Task, error) {
+	h.sends.Lock()
+	defer h.sends.Unlock()
 	h.Switch.Lock.RLock()
 	defer h.Switch.Lock.RUnlock()
 	if h.Switch.AutonomyPaused(ctx) {

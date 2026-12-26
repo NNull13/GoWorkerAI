@@ -14,7 +14,7 @@ import (
 const MaxStartReasonBytes = 2000
 
 // SetStartApproval turns the start approval on or off. While it is on, a new
-// task of an agent, a trigger or a token waits until a person approves it; one
+// task of an agent, a workflow step, a trigger or a token waits until a person approves it; one
 // that a person creates starts at once. Turning it off starts no task that
 // already waits.
 func (h *Intake) SetStartApproval(ctx context.Context, on bool) error {

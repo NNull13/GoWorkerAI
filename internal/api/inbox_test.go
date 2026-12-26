@@ -296,3 +296,57 @@ func TestInboxListsTriggersThatStoppedWorking(t *testing.T) {
 		}
 	}
 }
+
+// The parent of a branch that failed is the task to look at.
+func TestInboxLeavesOutFailedBranches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, workflow := range []string{"demo", tasks.ParallelWorkflow("demo", "both", "left", "Left")} {
+		if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: workflow, Project: "p", Signature: strings.Repeat("0", 64)}); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := db.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Finish(ctx, claimed.ID, claimed.AttemptID, tasks.Failed, "boom", tasks.Delivery{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := db.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{reader: db}
+	items, err := s.failureItems(ctx, list, nil)
+	if err != nil || len(items) != 1 || items[0].TaskID != "t_0001" {
+		t.Errorf("failures = %+v, %v, want only t_0001", items, err)
+	}
+	page, err := db.ListPage(ctx, 10, "")
+	if err != nil || len(page.Tasks) != 2 || page.Tasks[0].Superseded || !page.Tasks[1].Superseded {
+		t.Errorf("page = %+v, %v, want only the branch superseded", page.Tasks, err)
+	}
+}
+
+// A branch goes on or ends with its parent, so nothing offers to run it again.
+func TestBranchActionsNeverRunItAlone(t *testing.T) {
+	t.Parallel()
+	branch := tasks.Task{ID: "t_0002", ParentID: "t_0001", Workflow: tasks.ParallelWorkflow("demo", "both", "left", "Left"), Status: tasks.Paused}
+	branch.Reason = tasks.PauseProviderLimit
+	if got := pauseActions(branch, nil); !slices.Equal(got, []string{"goworker cancel t_0002"}) {
+		t.Errorf("actions of a paused branch = %q", got)
+	}
+	branch.Status = tasks.Failed
+	if got := failureActions(branch); !slices.Equal(got, []string{`goworker handle t_0002 --note "..."`}) {
+		t.Errorf("actions of a failed branch = %q", got)
+	}
+}

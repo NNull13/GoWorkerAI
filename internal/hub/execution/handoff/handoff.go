@@ -118,7 +118,7 @@ func Extract(report string, out workflows.Output, completion bool) (handoff json
 	if completion && strictStatusOnly(candidate) {
 		return nil, true, nil
 	}
-	canonical, err := workflows.ValidateObject("handoff", out.Fields, json.RawMessage(candidate), out.Limit())
+	canonical, err := out.ValidateAnswer("handoff", json.RawMessage(candidate))
 	if err != nil {
 		var problems workflows.InputErrors
 		if errors.As(err, &problems) && len(problems) > 0 {

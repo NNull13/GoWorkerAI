@@ -248,3 +248,20 @@ func TestRailsWidenedBudgetsPerScope(t *testing.T) {
 		})
 	}
 }
+
+func TestRailsWidenedInParallelBranches(t *testing.T) {
+	t.Parallel()
+	catalog := func(policy string) Catalog {
+		cat := railsCatalog(Rails{}, Rails{}, Rails{})
+		flow := cat.Workflows["flow"]
+		flow.Steps = []Step{{ID: "join", Kind: StepParallel, Parallel: []ParallelBranch{{Name: "one", Steps: []Step{{ID: "gate", Kind: StepApproval, Policy: policy}}}}}}
+		cat.Workflows["flow"] = flow
+		return cat
+	}
+	if got, want := RailsWidened(catalog(ApprovalAlways), catalog(ApprovalNever)), []string{"rails/flow/repo/steps.gate.policy"}; !slices.Equal(got, want) {
+		t.Errorf("looser approval in a branch = %q, want %q", got, want)
+	}
+	if got := RailsWidened(catalog(ApprovalNever), catalog(ApprovalAlways)); got != nil {
+		t.Errorf("stricter approval in a branch = %q", got)
+	}
+}

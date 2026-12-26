@@ -50,7 +50,9 @@ Each capability is a folder with an interface, its implementations below it, and
 | A trigger | A package in `internal/triggers` that implements `triggers.Source` | Its name in `triggers/source.go`, what its rules can read in `triggers/conditions.go`, its fields in `internal/manifest/triggers.go`, and its construction in `internal/hub/triggering` |
 | A kind of tool | A package in `internal/tools` with its runner | `cmd/goworker/wiring.go`, and its fields in `internal/manifest/tools.go` |
 | A language for tools with code | How to read it in `internal/functions`, and how to run it in `internal/tools/code` | The same packages |
-| A kind of step | Its rules in `internal/workflows` and its run in `internal/hub/execution` | `StepRun.Run`, and its fields in `internal/manifest/steps.go` |
+| A kind of step | Its rules in `internal/workflows` and its run in `internal/hub/execution` | The execution dispatcher or `StepRun.Run`, and its fields in `internal/manifest/steps.go` |
+
+Workflow sends and parallel joins share child admission, waiting, cancellation, and result handling. Workspace adapters that support parallel joins provide snapshots and a recoverable combine operation.
 
 Before a new kind of step, see whether a tool does the job: it needs no change here. A trigger and a kind of step also need their part of the window, in `desktop/frontend/app`, with every text in English and Spanish.
 

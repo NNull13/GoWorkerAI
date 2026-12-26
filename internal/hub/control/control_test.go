@@ -19,6 +19,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 func TestPauseHoldsDispatchUntilResume(t *testing.T) {
@@ -216,6 +217,62 @@ func startRepinHub(t *testing.T, edit string) (*hub.Hub, *removalWorkspace, *ato
 	return h, ws, &invocations, reported
 }
 
+func TestRepinRefusesABranchThatIsGone(t *testing.T) {
+	t.Parallel()
+	// The first branch has the only slot, so the second one waits in the queue.
+	const config = `{"apiVersion":"goworker/v1","max_slots":1,"projects":{"repo":{"root":"/repo"}},"profiles":{"dev":{"adapter":"fake","access":"edit"}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"both","type":"parallel","branches":[
+			{"name":"first","steps":[{"id":"one","type":"agent","profile":"dev"}]},
+			{"name":%q,"steps":[{"id":"two","type":"agent","profile":"dev"}]}]},{"id":"gate","type":"approval","of":["both"]}]}}}`
+	db := hubtest.OpenStore(t)
+	running, release := make(chan struct{}, 1), make(chan struct{})
+	h := hub.New(hub.Deps{Store: db, Workspace: &branchWorkspace{hubtest.AcceptanceWorkspace{Diff: []byte("changed")}}, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return hubtest.AgentFunc(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+				running <- struct{}{}
+				<-release
+				return fake.New(fake.Config{Message: "done"}).Run(ctx, step, sink)
+			}), nil
+		}})
+	first, err := h.Publish(t.Context(), fmt.Appendf(nil, config, "second"), "none", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubtest.StartHub(t, h)
+	parent, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-running
+	if _, err := h.Publish(t.Context(), fmt.Appendf(nil, config, "renamed"), first.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	children, err := db.Children(t.Context(), parent.ID)
+	if err != nil || len(children) != 2 {
+		t.Fatalf("branches = %v, %v", children, err)
+	}
+	if held := hubtest.WaitForStatus(t, db, children[1], tasks.Paused); held.Reason != tasks.PauseConfigChanged {
+		t.Fatalf("branch = %+v", held)
+	}
+	if _, err := h.Repin(t.Context(), children[1]); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), "no longer has branch second; publish one that does, or cancel task "+parent.ID) {
+		t.Errorf("repin = %v", err)
+	}
+}
+
+// branchWorkspace has a start for parallel branches.
+type branchWorkspace struct{ hubtest.AcceptanceWorkspace }
+
+func (*branchWorkspace) Snapshot(context.Context, string, string, string, string, string) (string, error) {
+	return "snapshot", nil
+}
+
+func (*branchWorkspace) DropSnapshot(context.Context, string, string) error { return nil }
+
+func (*branchWorkspace) Combine(context.Context, string, string, string, string, []workspaces.Work) error {
+	return nil
+}
+
 func approveSoleGate(t *testing.T, h *hub.Hub) {
 	t.Helper()
 	gate := hubtest.SoleApproval(t, h.Intake.Store)
@@ -335,5 +392,51 @@ func TestRepinRefusesARevisionThatChangedCompletedSteps(t *testing.T) {
 	}
 	if got, err := h.Intake.Store.Get(t.Context(), task.ID); err != nil || got.Reason != tasks.PauseConfigChanged {
 		t.Fatalf("refused repin changed the task: %+v, %v", got, err)
+	}
+}
+
+// cutCancelStore fails every cancellation after the first one, as a daemon does
+// that dies there.
+type cutCancelStore struct {
+	storage.Store
+	calls int
+}
+
+func (s *cutCancelStore) Cancel(ctx context.Context, id string) error {
+	s.calls++
+	if s.calls > 1 {
+		return errors.New("the daemon died")
+	}
+	return s.Store.Cancel(ctx, id)
+}
+
+func TestStartFinishesACancelThatWasCut(t *testing.T) {
+	ctx := t.Context()
+	db := hubtest.OpenStore(t)
+	dir := t.TempDir()
+	h := hubtest.RevisionHub(t, &cutCancelStore{Store: db}, dir, &hubtest.StepLog{}, nil)
+	hubtest.PublishConfig(t, h, hubtest.TwoProjectConfig)
+	if err := h.Pause(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	parent := ""
+	for range 3 {
+		task, _, err := h.Submit(ctx, storage.Request{Workflow: "plain", Project: "repo", ParentTaskID: parent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, parent = append(ids, task.ID), task.ID
+	}
+	if cancelled, err := h.CancelTree(ctx, ids[0]); err == nil || !slices.Equal(cancelled, ids[:1]) {
+		t.Fatalf("CancelTree = %v, %v, want an error after the first task", cancelled, err)
+	}
+	hubtest.StartHub(t, hubtest.RevisionHub(t, db, dir, &hubtest.StepLog{}, nil))
+	for _, id := range ids {
+		hubtest.WaitForStatus(t, db, id, tasks.Cancelled)
+	}
+	events, err := db.Events(ctx, ids[0], tasks.CancelRequested)
+	if err != nil || len(events) == 0 || string(events[len(events)-1].Data) != `{"tree":true,"done":true}` {
+		t.Fatalf("cancel_requested events = %+v, %v, want a last one that is done", events, err)
 	}
 }

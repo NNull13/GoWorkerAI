@@ -64,12 +64,13 @@ func budgetDay(now time.Time) (start, next time.Time) {
 
 // spentBudget returns the first budget of task without room today in any of
 // the catalogs, so both the pinned and the active limits hold. The number of
-// tasks only counts against a task that has not started.
+// tasks only counts against a task that has not started, and a parallel branch
+// is part of one that has.
 func (h *Budgets) spentBudget(ctx context.Context, task tasks.Task, configs ...workflows.Catalog) (*SpentError, error) {
 	start, next := budgetDay(h.Now())
 	for _, cat := range configs {
 		for _, limit := range workflows.BudgetLimits(cat, task.Project, task.Workflow) {
-			if limit.Budget == workflows.BudgetTasksPerDay && task.Status != tasks.Queued {
+			if limit.Budget == workflows.BudgetTasksPerDay && (task.Status != tasks.Queued || tasks.IsParallelWorkflow(task.Workflow)) {
 				continue
 			}
 			usage, err := h.Store.DayUsage(ctx, start, limit.Project, limit.Workflow)

@@ -59,6 +59,9 @@ func (h *Coordinator) RenderDigest(ctx context.Context, task tasks.Task, wake wo
 		if err != nil {
 			return "", err
 		}
+		if tasks.IsParallelWorkflow(child.Workflow) {
+			continue // The coordinator did not launch it: it is part of this task.
+		}
 		row := latest[id]
 		row.ID, row.Workflow, row.Status = child.ID, child.Workflow, string(child.Status)
 		if child.WaitsToStart() {

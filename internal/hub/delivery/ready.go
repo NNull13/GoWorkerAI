@@ -89,7 +89,7 @@ func (h *Deliverer) ReadyToDeliver(ctx context.Context, list []tasks.Task, last 
 	waits := map[target]func(branch string) bool{}
 	for _, task := range slices.Backward(list) {
 		_, touched := last[task.ID]
-		if task.Status != tasks.Succeeded || task.Delivery == nil || touched || carried[task.ID] {
+		if task.Status != tasks.Succeeded || task.Delivery == nil || touched || carried[task.ID] || tasks.IsParallelWorkflow(task.Workflow) {
 			continue
 		}
 		work, root := h.readyWork(ctx, task)

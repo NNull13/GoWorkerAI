@@ -26,6 +26,8 @@ func (h *Intake) checkBaseTask(ctx context.Context, project workflows.Project, r
 		return refuse("does not exist")
 	case err != nil:
 		return err
+	case tasks.IsParallelWorkflow(base.Workflow):
+		return refuse("is a parallel branch; build on its parent")
 	case base.Project != req.Project:
 		return refuse("belongs to another project")
 	case base.Status != tasks.Succeeded:

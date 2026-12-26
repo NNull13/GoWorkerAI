@@ -40,6 +40,7 @@ func TestAgentGitCommandsDoNotReachTheProject(t *testing.T) {
 		t.Errorf("history has the agent's commit:\n%s", got)
 	}
 	hubtest.RecoveryGit(t, root, "branch", "-D", done.Delivery.Branch)
+	hubtest.WaitForNoFile(t, h.Deliverer.Files.Workspace(task.ID)) // it goes after the task ends, and its refs before it
 	if after := hubtest.RecoveryGit(t, root, "for-each-ref"); after != before {
 		t.Errorf("project refs = %q, want %q", after, before)
 	}

@@ -68,7 +68,12 @@ func (r *TaskRun) decide(ctx context.Context, step workflows.Step) (evidence.Dec
 	}
 	var files []string
 	if step.Decision.Reads(workflows.FilesField) {
-		diff, err := r.Tree.Diff(ctx)
+		tree := r.Tree
+		if r.branch != nil {
+			// What the task changed before the branch counts too.
+			tree.Base = r.branch.start.Base
+		}
+		diff, err := tree.Diff(ctx)
 		if err != nil {
 			return evidence.Decision{}, fmt.Errorf("step %s: read the changed files: %w", step.ID, err)
 		}

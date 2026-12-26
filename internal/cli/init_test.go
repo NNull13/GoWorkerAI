@@ -19,7 +19,7 @@ import (
 // must opt out of the no-changes failure to reach its check or approval.
 func TestStarterManifestsAllowTheSimulatedAgentToStayEmpty(t *testing.T) {
 	adapters := manifest.Adapters{{Name: agents.Fake}}
-	generated, err := renderManifest(initTemplates["basic"].manifest, t.TempDir(), "goworker.yaml", starterTeam{})
+	generated, err := renderManifest(initTemplates["basic"].manifest, t.TempDir(), starterTeam{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestCoordinatorStarterFitsInstalledCLIs(t *testing.T) {
 		{"none", false, false, []string{"claude"}, []string{"implementer", "reviewer"}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			data, err := renderManifest(initTemplates["coordinator"].manifest, t.TempDir(), "goworker.yaml", newStarterTeam(tt.claude, tt.codex))
+			data, err := renderManifest(initTemplates["coordinator"].manifest, t.TempDir(), newStarterTeam(tt.claude, tt.codex))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,5 +112,41 @@ func TestCoordinatorStarterFitsInstalledCLIs(t *testing.T) {
 				t.Errorf("cross_provider true = %v, want %v", got, tt.wantCross)
 			}
 		})
+	}
+}
+
+func TestStarterSplitTaskHasNoLaunchGrant(t *testing.T) {
+	t.Parallel()
+	adapters := manifest.Adapters{{Name: agents.Codex, Policies: codex.Policies()}}
+	dir := t.TempDir()
+	raw, err := renderManifest(initTemplates["starter"].manifest, dir, starterTeam{Adapter: agents.Codex, Parallel: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "goworker.yaml")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := manifest.LoadSnapshot(path, adapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := manifest.Parse(snapshot, adapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := manifest.Warnings(catalog); len(warnings) > 0 {
+		t.Errorf("warnings = %q", warnings)
+	}
+	flow := catalog.Workflows["split-task"]
+	if len(flow.Steps) != 2 || flow.Steps[1].Send == nil || flow.Steps[1].Send.Workflow != "implement" {
+		t.Fatalf("split workflow = %+v", flow)
+	}
+	candidates := catalog.StepProfiles(flow.Steps[0])
+	if len(candidates) != 1 || catalog.Profiles[candidates[0]].Access != workflows.AccessReadOnly {
+		t.Fatalf("split profiles = %v", candidates)
+	}
+	if _, ok := catalog.SubmitGrant(candidates[0]); ok {
+		t.Fatal("split profile can submit work directly")
 	}
 }

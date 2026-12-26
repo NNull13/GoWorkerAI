@@ -126,6 +126,11 @@ func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []sto
 		wire[i] = wireTask(task)
 	}
 	superseded := client.Superseded(wire)
+	for _, task := range list {
+		if task.Status == tasks.Failed && tasks.IsParallelWorkflow(task.Workflow) {
+			superseded[task.ID] = true // its parent says what to do
+		}
+	}
 	holds := map[string]string{}
 	for _, project := range held {
 		for _, id := range project.Tasks {
@@ -143,6 +148,10 @@ func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []sto
 		case holds[task.ID] != "":
 			item := inboxItem(client.InboxFailure, task)
 			item.Holds, item.NextActions = holds[task.ID], recoverActions(task.ID)
+			if tasks.IsParallelWorkflow(task.Workflow) {
+				// A branch does not run again on its own.
+				item.NextActions = slices.DeleteFunc(item.NextActions, func(action string) bool { return strings.Contains(action, " retry ") })
+			}
 			failures = append(failures, item)
 		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero() && !superseded[task.ID]:
 			item := inboxItem(client.InboxFailure, task)
@@ -219,7 +228,7 @@ func (s *server) pausedItem(ctx context.Context, task tasks.Task) (client.InboxI
 func inboxItem(kind string, task tasks.Task) client.InboxItem {
 	wire := wireTask(task)
 	return client.InboxItem{
-		Kind: kind, TaskID: task.ID, Workflow: task.Workflow, Project: task.Project,
+		Kind: kind, TaskID: task.ID, Workflow: task.WorkflowTitle(), Project: task.Project,
 		Summary: taskSummary(task.Inputs), Status: wire.Status, Reason: task.Reason, ResumeAt: wire.ResumeAt,
 	}
 }
@@ -273,6 +282,9 @@ func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 		// It resumes by itself when the next day starts.
 		return []string{"goworker cancel " + task.ID}
 	default:
+		if tasks.IsParallelWorkflow(task.Workflow) {
+			return []string{"goworker cancel " + task.ID}
+		}
 		return []string{"goworker resubmit " + task.ID + " --cancel"}
 	}
 }
@@ -320,7 +332,10 @@ func recoverActions(id string) []string {
 }
 
 func failureActions(task tasks.Task) []string {
-	actions := []string{`goworker handle ` + task.ID + ` --note "..."`, "goworker resubmit " + task.ID}
+	actions := []string{`goworker handle ` + task.ID + ` --note "..."`}
+	if !tasks.IsParallelWorkflow(task.Workflow) {
+		actions = append(actions, "goworker resubmit "+task.ID)
+	}
 	if task.Status == tasks.Interrupted {
 		actions = append(actions, "goworker recover show "+task.ID)
 	}

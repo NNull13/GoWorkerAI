@@ -31,7 +31,7 @@ func (h *Approvals) ChoosePath(ctx context.Context, id, decision, path string) (
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	steps := cfg.Workflows[task.Workflow].Steps
+	steps := cfg.TaskWorkflow(task.Project, task.Workflow).Steps
 	if task.Step >= len(steps) || steps[task.Step].Decision == nil {
 		return tasks.Task{}, fmt.Errorf("task %s waits for a path at a step that is not a decision", id)
 	}

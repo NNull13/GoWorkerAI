@@ -300,7 +300,7 @@ func (w Workflow) within(i int, branch Branch) bool {
 // without a check command leaves out the check steps, so nothing passes a check
 // that did not run.
 func (c Catalog) TaskWorkflow(project, workflow string) Workflow {
-	w := c.Workflows[workflow]
+	w, _ := c.FindWorkflow(workflow)
 	if len(c.Projects[project].Check.Argv) > 0 {
 		return w
 	}

@@ -38,9 +38,16 @@ type mailboxEntry struct {
 	Tokens     *int64 `json:"tokens,omitempty"`
 }
 
+// sentByStep selects the children c that a workflow step admitted: their first
+// event says whether that step waits for them. A coordinator waits for one only
+// after asking for it too, which sets parent_mailbox.
+const sentByStep = `EXISTS (SELECT 1 FROM events q WHERE q.task_id = c.id AND q.kind = 'queued' AND q.ephemeral = 0
+	AND json_type(q.data, '$.wait_for_child') IS NOT NULL)`
+
 // postMailbox records a child's transition on its parent in the caller's
 // transaction. Only a waiting parent, or the parent of a child launched by a
-// wake step, consumes mailbox entries; other parents get none.
+// wake step, consumes mailbox entries; other parents get none, and a child that a
+// workflow step sent posts nothing unless a coordinator asked for it as well.
 func postMailbox(ctx context.Context, tx *sql.Tx, child tasks.Task, kind string, status tasks.Status, reason, decision string, delivery tasks.Delivery, at int64) error {
 	if child.ParentID == "" {
 		return nil
@@ -51,12 +58,12 @@ func postMailbox(ctx context.Context, tx *sql.Tx, child tasks.Task, kind string,
 	}
 	var parentStatus tasks.Status
 	var parentStep int
-	var flagged bool
-	if err := tx.QueryRowContext(ctx, `SELECT p.status, p.step, c.parent_mailbox FROM tasks c JOIN tasks p ON p.id = c.parent_task_id
-		WHERE c.id = ?`, child.Seq).Scan(&parentStatus, &parentStep, &flagged); err != nil {
+	var flagged, sent bool
+	if err := tx.QueryRowContext(ctx, `SELECT p.status, p.step, c.parent_mailbox, `+sentByStep+` FROM tasks c JOIN tasks p ON p.id = c.parent_task_id
+		WHERE c.id = ?`, child.Seq).Scan(&parentStatus, &parentStep, &flagged, &sent); err != nil {
 		return findError(err)
 	}
-	if parentStatus.Terminal() || (parentStatus != tasks.Waiting && !flagged) {
+	if parentStatus.Terminal() || (!flagged && (sent || parentStatus != tasks.Waiting)) {
 		return nil
 	}
 	entry := mailboxEntry{Child: child.ID, Kind: kind, Status: string(status), Workflow: child.Workflow,
@@ -157,6 +164,26 @@ func clipUTF8(s string, limit int) string {
 // Park closes the running attempt of a coordinator and moves its task to
 // waiting. The step cursor stays in place.
 func (s *Store) Park(ctx context.Context, id, attempt string, handoff json.RawMessage, usage ...storage.StepUsage) error {
+	return s.park(ctx, id, attempt, "", handoff, usage...)
+}
+
+// ParkSend gives up the running attempt until the selected children finish
+// or until autonomy permits the rest of the batch to be sent.
+func (s *Store) ParkSend(ctx context.Context, id, attempt string, sent []string, usage ...storage.StepUsage) error {
+	reason := "waiting to resume sending work"
+	if sent != nil {
+		reason = "waiting for workflow tasks " + strings.Join(sent, ", ")
+	}
+	data, err := json.Marshal(struct {
+		Tasks []string `json:"tasks"`
+	}{sent})
+	if err != nil {
+		return err
+	}
+	return s.park(ctx, id, attempt, reason, data, usage...)
+}
+
+func (s *Store) park(ctx context.Context, id, attempt, reason string, handoff json.RawMessage, usage ...storage.StepUsage) error {
 	if !json.Valid(handoff) {
 		return errors.New("park handoff must be valid JSON")
 	}
@@ -191,7 +218,7 @@ func (s *Store) Park(ctx context.Context, id, attempt string, handoff json.RawMe
 		if err := closeAttempt(ctx, tx, attemptNum, tasks.Waiting, now); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'waiting', reason = '', provider_session = NULL WHERE id = ?", taskNum); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'waiting', reason = ?, provider_session = NULL WHERE id = ?", reason, taskNum); err != nil {
 			return err
 		}
 		data, err := json.Marshal(struct {
@@ -253,7 +280,7 @@ const (
 	mailboxCountsQuery = `SELECT
 		(SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = ?2 AND step = ?3 AND ephemeral = 0),
 		COALESCE((SELECT MAX(json_extract(data, '$.through_seq')) FROM events WHERE task_id = ?1 AND kind = ?2 AND ephemeral = 0), 0),
-		(SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?1 AND finished_at IS NULL)`
+		(SELECT COUNT(*) FROM tasks c INDEXED BY tasks_parent WHERE c.parent_task_id = ?1 AND c.finished_at IS NULL AND (c.parent_mailbox = 1 OR NOT ` + sentByStep + `))`
 	mailboxUnreadQuery = `SELECT seq, COALESCE(json_extract(data, '$.kind'), ''), created_at FROM events
 		WHERE task_id = ? AND kind = ? AND seq > ? AND ephemeral = 0 ORDER BY seq`
 	mailboxRoundEventsQuery = `SELECT data FROM events WHERE task_id = ? AND kind = ? AND seq > ? AND seq <= ? AND ephemeral = 0 ORDER BY seq`
@@ -328,6 +355,16 @@ func (s *Store) MailboxRound(ctx context.Context, id string, after, through int6
 // WakeDue, so the ready coordinator never exceeds max_parallel and Claim
 // holds the project's queued tasks until the wake commits.
 func (s *Store) Wake(ctx context.Context, id string, throughSeq int64, limit int) error {
+	return s.wake(ctx, id, throughSeq, limit, false)
+}
+
+// WakeSend readies a workflow step with the same project reservation as a
+// coordinator, without counting a wake or marking any mailbox entries read.
+func (s *Store) WakeSend(ctx context.Context, id string) error {
+	return s.wake(ctx, id, 0, 0, true)
+}
+
+func (s *Store) wake(ctx context.Context, id string, throughSeq int64, limit int, sending bool) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -345,12 +382,14 @@ func (s *Store) Wake(ctx context.Context, id string, throughSeq int64, limit int
 			return false, err
 		}
 		var used int
-		if err := tx.QueryRowContext(ctx, wakeCountQuery,
-			taskNum, tasks.CoordinatorWoken, task.Step).Scan(&used); err != nil {
-			return false, err
+		if !sending {
+			if err := tx.QueryRowContext(ctx, wakeCountQuery,
+				taskNum, tasks.CoordinatorWoken, task.Step).Scan(&used); err != nil {
+				return false, err
+			}
 		}
 		now := s.nowMillis()
-		if used >= limit {
+		if !sending && used >= limit {
 			spent = true
 			if task.Reason == storage.WakeBudgetSpent {
 				return false, nil
@@ -376,14 +415,21 @@ func (s *Store) Wake(ctx context.Context, id string, throughSeq int64, limit int
 			// The due wake reserves the next free place: queued tasks of the
 			// project wait behind it, so it never waits for the whole queue.
 			deferred = true
-			if task.Reason == storage.WakeDue {
+			reason := storage.WakeDue
+			if sending {
+				reason = storage.SendWakeDue + strings.TrimPrefix(task.Reason, storage.SendWakeDue)
+			}
+			if task.Reason == reason {
 				return false, nil
 			}
-			_, err := tx.ExecContext(ctx, "UPDATE tasks SET reason = ? WHERE id = ?", storage.WakeDue, taskNum)
+			_, err := tx.ExecContext(ctx, "UPDATE tasks SET reason = ? WHERE id = ?", reason, taskNum)
 			return err == nil, err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '' WHERE id = ?", taskNum); err != nil {
 			return false, err
+		}
+		if sending {
+			return true, recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": "workflow_send_ready"}, now)
 		}
 		data, err := json.Marshal(struct {
 			ThroughSeq int64 `json:"through_seq"`

@@ -5,6 +5,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -592,6 +593,53 @@ func TestEnsureFinishesAnInterruptedCreation(t *testing.T) {
 	}
 	if got := gitIn(t, project, "for-each-ref", "refs/goworker"); got != "" || !missing(partial(path)) {
 		t.Errorf("Remove left refs %q or files", got)
+	}
+}
+
+// A daemon was killed, and the git that it ran still writes in the workspace
+// that it was creating.
+func TestCreationWaitsForTheGitOfAKilledDaemon(t *testing.T) {
+	t.Parallel()
+	project := repo(t)
+	path := filepath.Join(t.TempDir(), "workspaces", "t_0001")
+	left := filepath.Join(partial(path), ".git")
+	if err := os.MkdirAll(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	killed, _, err := openRepository(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, _, err := killed.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, stdout := io.Pipe()
+	ended := make(chan error, 1)
+	go func() {
+		err := runTo(ctx, stdout, project, nil, "-c", `alias.write=!f() { touch "$1/started"; echo; for i in $(seq 200); do mkdir -p "$1/$i" && touch "$1/$i/file"; sleep 0.002; done; }; f`, "write", left)
+		ended <- err
+	}()
+	if _, err := output.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// The death of a daemon closes its files, and only its git holds the lock.
+	if err := ctx.Value(lockKey{}).(*os.File).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New().Ensure(t.Context(), project, path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Error(err)
+		}
+	default:
+		t.Error("the workspace was created while the other git ran")
+	}
+	if !missing(partial(path)) || !missing(filepath.Join(path, ".git", "started")) {
+		t.Error("the workspace has files of the other git")
 	}
 }
 

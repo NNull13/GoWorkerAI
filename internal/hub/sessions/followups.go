@@ -70,7 +70,7 @@ func (h *Sessions) AgentSubmitTask(ctx context.Context, session AgentSession, la
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	steps := active.catalog.Workflows[parent.Workflow].Steps
+	steps := active.catalog.TaskWorkflow(parent.Project, parent.Workflow).Steps
 	task, _, err := h.Intake.Submit(ctx, storage.Request{
 		Workflow:      launch.Workflow,
 		Project:       project,
@@ -131,10 +131,17 @@ func (h *Sessions) AgentTaskStatus(ctx context.Context, session AgentSession, ta
 	if taskID == session.TaskID {
 		return task, "", nil
 	}
-	if task.ParentID != session.TaskID || task.Source != "agent" {
+	if task.ParentID != session.TaskID {
 		return tasks.Task{}, "", storage.ErrNotFound
 	}
-	return task, "agent/" + task.ParentID, nil
+	switch task.Source {
+	case "agent":
+		return task, "agent/" + task.ParentID, nil
+	case tasks.SourceWorkflow:
+		return task, task.Source, nil
+	default:
+		return tasks.Task{}, "", storage.ErrNotFound
+	}
 }
 
 func (h *Sessions) followUpEvents(ctx context.Context, parentID string) ([]followUpRecord, error) {

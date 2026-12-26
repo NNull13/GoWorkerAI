@@ -91,3 +91,25 @@ func TestRailsNarrowingKeepsRunningTaskAndWideningNeedsConfirmation(t *testing.T
 		t.Fatalf("confirmed widening: %v", err)
 	}
 }
+
+func TestSubmitRefusesReservedNames(t *testing.T) {
+	t.Parallel()
+	h := hub.New(hub.Deps{Store: hubtest.OpenStore(t), StateDir: t.TempDir(), Specs: hubtest.Adapters()})
+	if _, err := h.Publish(t.Context(), []byte(hubtest.RunConfig), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []storage.Request{
+		{Workflow: "demo", Key: "child/t_0001/a"},
+		{Workflow: "demo", Key: "parallel/t_0001/7/left"},
+		{Workflow: "demo", Key: "trig/daily/1"},
+		{Workflow: "parallel/demo/review/left/Left"},
+		{Workflow: "demo \u00b7 Left"},
+	} {
+		req.Project = "repo"
+		if task, _, err := h.Submit(t.Context(), req); err == nil {
+			t.Errorf("submit %+v = %+v, want it refused", req, task)
+		} else if failure, ok := errors.AsType[*fault.Error](err); !ok || failure.Kind != fault.InputInvalid {
+			t.Errorf("submit %+v: %v, want an invalid input", req, err)
+		}
+	}
+}

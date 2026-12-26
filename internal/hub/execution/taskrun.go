@@ -28,6 +28,7 @@ type TaskRun struct {
 	task     tasks.Task
 	Cfg      workflows.Catalog
 	project  workflows.Project
+	branch   *origin // nil unless the task is a branch of another one
 	workflow workflows.Workflow
 	Tree     evidence.Worktree
 	// policy is the authority of the workflow, which an approval binds.
@@ -80,6 +81,9 @@ func (r *TaskRun) prepare(ctx context.Context) error {
 	if r.policy, ok = authority.Of(r.Cfg, r.task.Project, r.task.Workflow); !ok {
 		return errors.New("task authority is absent from its revision")
 	}
+	if err := r.loadBranch(ctx); err != nil {
+		return err
+	}
 	created, err := r.openWorkspace(ctx)
 	if err != nil {
 		return err
@@ -108,8 +112,14 @@ func (r *TaskRun) prepare(ctx context.Context) error {
 	if err := r.models.Restore(ctx, r.Runner.Store, r.task); err != nil {
 		return err
 	}
-	r.members, err = r.Runner.Assigner.NewRun(ctx, r.task, r.Cfg, r.workflow, r.evidence.Taken, &r.models)
-	return err
+	if r.members, err = r.Runner.Assigner.NewRun(ctx, r.task, r.Cfg, r.workflow, r.evidence.Taken, &r.models); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(r.workflow.Steps, func(step workflows.Step) bool { return step.Kind == workflows.StepParallel }) {
+		// The daemon may have stopped right after a join.
+		r.dropSnapshots(ctx)
+	}
+	return r.inherit(ctx)
 }
 
 // advance runs the step at position index. It returns the position of the next
@@ -133,6 +143,9 @@ func (r *TaskRun) advance(ctx context.Context, index int) (int, tasks.Status, er
 	if step.Kind == workflows.StepApproval {
 		r.output.FlushUsage(ctx)
 		return 0, tasks.AwaitingApproval, r.gate(ctx, index)
+	}
+	if step.Send != nil {
+		return r.sendWork(ctx, step, index)
 	}
 	data, session, err := r.runStep(ctx, step, index, 0, nil)
 	if err != nil && step.Kind == workflows.StepCheck {
@@ -291,7 +304,11 @@ func (r *TaskRun) runStep(ctx context.Context, step workflows.Step, index, fixAt
 		}
 	}
 	if step.From == nil {
-		step.From = r.latestSteps(index)
+		var before []string
+		if r.branch != nil {
+			before = r.branch.latest
+		}
+		step.From = latestSteps(r.workflow.Steps[:index], r.evidence.Latest, before)
 	}
 	run := StepRun{TaskRun: r, Step: step, fixAttempt: fixAttempt, failure: failure}
 	if step.Wake != nil && r.evidence.Round.Wake > 0 {
@@ -329,20 +346,21 @@ func (r *TaskRun) runStep(ctx context.Context, step workflows.Step, index, fixAt
 	return data, run.Stream.ReviseSession, err
 }
 
-// latestSteps names the evidence that the step at position index reads when it
+// latestSteps names the evidence that the step after steps reads when it
 // declares none: the latest one, and for a check or a tool also the step before.
-func (r *TaskRun) latestSteps(index int) []string {
+// before is what comes ahead of the first of steps.
+func latestSteps(steps []workflows.Step, latest map[string]workflows.StepEvidence, before []string) []string {
 	var from []string
-	for _, prior := range slices.Backward(r.workflow.Steps[:index]) {
-		if _, ok := r.evidence.Latest[prior.ID]; !ok {
+	for _, prior := range slices.Backward(steps) {
+		if _, ok := latest[prior.ID]; !ok {
 			continue
 		}
 		from = slices.Insert(from, 0, prior.ID)
-		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool {
-			break
+		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool && prior.Send == nil {
+			return from
 		}
 	}
-	return from
+	return slices.Concat(before, from)
 }
 
 // runWithFallback runs an agent step of a profile with several models or

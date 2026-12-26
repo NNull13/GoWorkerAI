@@ -47,6 +47,15 @@ func (s *Store) Resume(ctx context.Context) error {
 func (s *Store) Recover(ctx context.Context) error {
 	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
 		return eachOrphan(ctx, tx, func(task tasks.Task, attemptNum int64) error {
+			if task.Status == tasks.Running {
+				sending, err := sendingWork(ctx, tx, task)
+				if err != nil {
+					return err
+				}
+				if sending {
+					return s.requeue(ctx, tx, task, attemptNum, true)
+				}
+			}
 			return s.finish(ctx, tx, task, attemptNum, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{}, storage.HoldAll)
 		})
 	})
@@ -60,6 +69,13 @@ func (s *Store) ResumeOrphans(ctx context.Context, limit int) error {
 		return eachOrphan(ctx, tx, func(task tasks.Task, attemptNum int64) error {
 			if task.Status == tasks.Cancelling {
 				return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{}, storage.HoldAll)
+			}
+			sending, err := sendingWork(ctx, tx, task)
+			if err != nil {
+				return err
+			}
+			if sending {
+				return s.requeue(ctx, tx, task, attemptNum, true)
 			}
 			var cuts int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ?
@@ -75,6 +91,18 @@ func (s *Store) ResumeOrphans(ctx context.Context, limit int) error {
 			return s.requeue(ctx, tx, task, attemptNum, true)
 		})
 	})
+}
+
+// sendingWork recognizes a durable send step with no provider process or
+// uncertain effect to reconcile.
+func sendingWork(ctx context.Context, tx *sql.Tx, task tasks.Task) (bool, error) {
+	var sending bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events
+  WHERE task_id = ?1 AND kind = ?2 AND step = ?3 AND ephemeral = 0
+  AND seq > (SELECT COALESCE(MAX(seq), 0) FROM events WHERE task_id = ?1
+  AND kind IN (?, ?, ?) AND ephemeral = 0))`,
+		task.Seq, tasks.WorkflowSending, task.Step, tasks.StepCompleted, tasks.StepDecided, tasks.StepSkipped).Scan(&sending)
+	return sending, err
 }
 
 // eachOrphan calls end with every running or cancelling task and its open

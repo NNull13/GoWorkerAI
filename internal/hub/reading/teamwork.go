@@ -6,6 +6,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/reading/report"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -31,7 +32,9 @@ func (h *Reader) TeamWork(ctx context.Context, days int) (client.TeamWork, error
 			}
 			pinned[task.Revision] = cat
 		}
-		out.Work = append(out.Work, report.Work(task, cat.Workflows[task.Workflow])...)
+		if !tasks.IsParallelWorkflow(task.Workflow) {
+			out.Work = append(out.Work, report.Work(task, cat.Workflows[task.Workflow])...)
+		}
 	}
 	return out, ctx.Err()
 }

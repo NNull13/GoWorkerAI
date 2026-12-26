@@ -7,6 +7,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
+// MaxTaskInputsBytes bounds the canonical inputs stored for a task.
+const MaxTaskInputsBytes = 128 << 10
+
 // Request describes a validated task admission request.
 type Request struct {
 	Workflow      string
@@ -19,9 +22,18 @@ type Request struct {
 	BaseTaskID    string // the task whose delivered commit this one starts from; may be empty
 	Acceptance    string // what must be true for the work to be accepted; may be empty
 	FollowUpLimit int
-	Trigger       *TriggerAdmission
+	// ParentAttempt fences submissions made by a running workflow step, which
+	// can use a revision that is not active any more.
+	ParentAttempt string
+	// WaitForChild records whether the step that sent the child waits for it, so
+	// that cancelling the parent cancels it. It needs ParentAttempt.
+	WaitForChild bool
+	// Branch pins an internal child to the parent revision and snapshot.
+	Branch  *tasks.BranchStart
+	Trigger *TriggerAdmission
 	// Mailbox posts the child's transitions to its parent even while the
-	// parent is not waiting. It is set for children launched by a wake step.
+	// parent is not waiting. It is set for children that a wake step asks for,
+	// also if an earlier step sent them.
 	Mailbox bool
 	// HoldStart makes the task wait for a person while the start approval is on.
 	// It is set for every task that no person asked for.
@@ -203,6 +215,8 @@ const (
 	// WakeDue marks a coordinator whose wake is due while its project has
 	// no free reservation. Queued tasks of the project wait behind it.
 	WakeDue = "coordinator_wake_due"
+	// SendWakeDue prefixes the waiting reason when a send is due to resume.
+	SendWakeDue = "project full, "
 )
 
 // MailboxEvent is an unconsumed mailbox entry of a waiting coordinator.

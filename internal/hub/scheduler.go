@@ -32,6 +32,9 @@ func (h *Hub) Run(ctx context.Context) error {
 	if err := h.recoverTasks(ctx); err != nil {
 		return fmt.Errorf("recover task state: %w", err)
 	}
+	if err := h.ResumeCancels(ctx); err != nil {
+		log.Printf("finish the cancellations that were cut: %v", err)
+	}
 	defer context.AfterFunc(ctx, h.stop)()
 	resume := h.RecoverDeliveries(ctx)
 	h.ClearRetriedWorkspaces(ctx)

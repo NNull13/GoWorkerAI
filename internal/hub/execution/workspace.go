@@ -14,13 +14,16 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
-// startCommit returns the commit the workspace of task starts from, empty for
+// startCommit returns the commit the workspace of the task starts from, empty for
 // the tip of the project's branch.
-func (h *Runner) startCommit(ctx context.Context, task tasks.Task) (string, error) {
-	if task.BaseTaskID == "" {
+func (r *TaskRun) startCommit(ctx context.Context) (string, error) {
+	if r.branch != nil {
+		return r.branch.start.Snapshot, nil
+	}
+	if r.task.BaseTaskID == "" {
 		return "", nil
 	}
-	base, err := h.Store.Get(ctx, task.BaseTaskID)
+	base, err := r.Runner.Store.Get(ctx, r.task.BaseTaskID)
 	if err != nil {
 		return "", err
 	}
@@ -60,7 +63,7 @@ func (r *TaskRun) openWorkspace(ctx context.Context) (created bool, err error) {
 	if err := h.Deliverer.WaitForDelivery(ctx, r.Tree.Path, r.project.Root); err != nil {
 		return false, err
 	}
-	start, err := h.startCommit(ctx, r.task)
+	start, err := r.startCommit(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -87,7 +90,12 @@ func (r *TaskRun) openWorkspace(ctx context.Context) (created bool, err error) {
 	if err := os.MkdirAll(r.Tree.Artifacts, 0o700); err != nil {
 		return false, err
 	}
-	r.Tree.Base, err = h.Workspaces.Base(ctx, r.project.Root, r.Tree.Path, r.Tree.Artifacts)
+	if r.Tree.Base, err = h.Workspaces.Base(ctx, r.project.Root, r.Tree.Path, r.Tree.Artifacts); err != nil {
+		return branch != "", err
+	}
+	if branch != "" && r.branch != nil {
+		err = r.saveInherited(ctx)
+	}
 	return branch != "", err
 }
 

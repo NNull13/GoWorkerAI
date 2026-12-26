@@ -2,11 +2,15 @@ package delivery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -135,9 +139,105 @@ func (h *Deliverer) DropWorkspace(id, project string, status tasks.Status) {
 	if status == tasks.Interrupted || project == "" {
 		return
 	}
-	if err := h.RemoveWorkspace(context.Background(), project, h.Files.Workspace(id)); err != nil {
+	if err := h.RemoveTaskWorkspace(context.Background(), id, project); err != nil {
 		log.Printf("remove the workspace of task %s, will retry: %v", id, err)
 	}
+}
+
+// RemoveTaskWorkspace removes the workspace of a task that does not go on, and
+// what its parallel branches left in the project. The workspace goes last:
+// while it is there, a removal is tried again.
+func (h *Deliverer) RemoveTaskWorkspace(ctx context.Context, id, project string) error {
+	if err := h.dropJoinedBranches(ctx, id, project); err != nil {
+		return err
+	}
+	if err := h.DropSnapshots(ctx, id, project, true); err != nil {
+		return err
+	}
+	return h.RemoveWorkspace(ctx, project, h.Files.Workspace(id))
+}
+
+// dropJoinedBranches deletes the Git branches of the parallel branches of a task
+// that succeeded, whose own branch has their work. After any other end they
+// stay. One that a person moved or checked out stays too.
+func (h *Deliverer) dropJoinedBranches(ctx context.Context, id, project string) error {
+	git, ok := h.Workspaces.(integrator)
+	if !ok {
+		return nil
+	}
+	task, err := h.Store.Get(ctx, id)
+	if err != nil || task.Status != tasks.Succeeded {
+		return err
+	}
+	children, err := h.Store.Children(ctx, id)
+	if err != nil {
+		return err
+	}
+	h.GitLock.Lock()
+	defer h.GitLock.Unlock()
+	for _, childID := range children {
+		child, err := h.Store.Get(ctx, childID)
+		if err != nil {
+			return err
+		}
+		if !tasks.IsParallelWorkflow(child.Workflow) || child.Status != tasks.Succeeded || child.Delivery == nil || child.Delivery.Branch == "" {
+			continue
+		}
+		if err := git.DeleteBranch(ctx, project, child.Delivery.Branch, child.Delivery.Commit); err != nil {
+			log.Printf("task %s: the joined branch %s stays: %v", id, child.Delivery.Branch, err)
+		}
+	}
+	return nil
+}
+
+// snapshotKeeper is a workspace adapter that keeps what parallel branches start from.
+type snapshotKeeper interface {
+	DropSnapshot(ctx context.Context, project, ref string) error
+}
+
+// DropSnapshots deletes the refs that keep the start of the parallel branches of
+// a task: those of the steps that are finished, which nothing joins again, and
+// when the task ended also the others.
+func (h *Deliverer) DropSnapshots(ctx context.Context, id, project string, ended bool) error {
+	keeper, ok := h.Workspaces.(snapshotKeeper)
+	if !ok {
+		return nil
+	}
+	events, err := h.Store.Events(ctx, id, tasks.WorkflowSending, tasks.StepCompleted)
+	if err != nil {
+		return err
+	}
+	var refs []string
+	open := make(map[int]string)
+	for _, event := range events {
+		if event.Kind == tasks.StepCompleted {
+			if ref := open[event.Step]; ref != "" {
+				refs = append(refs, ref)
+				delete(open, event.Step)
+			}
+			continue
+		}
+		var start tasks.BranchStart
+		if err := json.Unmarshal(event.Data, &start); err != nil {
+			return fmt.Errorf("decode %s event: %w", event.Kind, err)
+		}
+		if start.Ref != "" {
+			open[event.Step] = start.Ref
+		}
+	}
+	if ended {
+		refs = slices.AppendSeq(refs, maps.Values(open))
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	h.GitLock.Lock()
+	defer h.GitLock.Unlock()
+	var failures []error
+	for _, ref := range refs {
+		failures = append(failures, keeper.DropSnapshot(ctx, project, ref))
+	}
+	return errors.Join(failures...)
 }
 
 // RemoveWorkspace removes a workspace, one Git operation at a time.
@@ -162,10 +262,12 @@ func (h *Deliverer) CleanupTerminal(ctx context.Context, workers map[string]stri
 	}
 	var removeErr error
 	for _, entry := range entries {
-		if !entry.IsDir() || workers[entry.Name()] != "" {
+		// A daemon that died while it created a workspace leaves TASK.new.
+		id, _, _ := strings.Cut(entry.Name(), ".")
+		if !entry.IsDir() || workers[id] != "" {
 			continue
 		}
-		task, err := h.Store.Get(ctx, entry.Name())
+		task, err := h.Store.Get(ctx, id)
 		if errors.Is(err, storage.ErrNotFound) {
 			continue
 		}
@@ -183,7 +285,7 @@ func (h *Deliverer) CleanupTerminal(ctx context.Context, workers map[string]stri
 					continue
 				}
 			}
-			if err := h.RemoveWorkspace(ctx, root, filepath.Join(dir, task.ID)); err != nil {
+			if err := h.RemoveTaskWorkspace(ctx, task.ID, root); err != nil {
 				removeErr = errors.Join(removeErr, fmt.Errorf("task %s: %w", task.ID, err))
 			}
 		}

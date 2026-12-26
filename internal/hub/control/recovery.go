@@ -63,7 +63,10 @@ func (h *Control) Recovery(ctx context.Context, id string) (Recovery, error) {
 		out.Events = events[len(events)-20:]
 	}
 	if !reconciled {
-		out.Actions = []string{"discard", "keep", "retry"}
+		out.Actions = []string{"discard", "keep"}
+		if !tasks.IsParallelWorkflow(task.Workflow) {
+			out.Actions = append(out.Actions, "retry")
+		}
 	}
 	path := h.Files.Workspace(task.ID)
 	info, err := os.Lstat(path)
@@ -120,6 +123,9 @@ func (h *Control) RecoverAction(ctx context.Context, id, action string) (Recover
 	fields := map[string]string{}
 	remove := func() {}
 	if action == "retry" {
+		if tasks.IsParallelWorkflow(task.Workflow) {
+			return RecoveryActionResult{}, storage.Describe(storage.ErrConflict, "a parallel branch cannot be retried on its own; submit its parent workflow again")
+		}
 		remove = h.saveRetried(context.WithoutCancel(ctx), task)
 	} else {
 		root, err := h.Catalogs.ProjectRoot(ctx, task)
@@ -159,7 +165,7 @@ func (h *Control) saveRetried(ctx context.Context, task tasks.Task) (remove func
 		return func() { stays(err) }
 	}
 	return func() {
-		if err := h.Deliverer.RemoveWorkspace(ctx, root, path); err != nil {
+		if err := h.Deliverer.RemoveTaskWorkspace(ctx, task.ID, root); err != nil {
 			stays(err)
 		}
 	}
@@ -185,7 +191,7 @@ func (h *Control) ClearRetriedWorkspaces(ctx context.Context) {
 // RecoverAction owns recovery before this method takes the Git lock.
 func (h *Control) reconcileWorkspace(ctx context.Context, id, root, path, action string, fields map[string]string) error {
 	if action == "discard" {
-		return h.Deliverer.RemoveWorkspace(ctx, root, path)
+		return h.Deliverer.RemoveTaskWorkspace(ctx, id, root)
 	}
 	ws, ok := h.Workspaces.(recoveryWorkspace)
 	if !ok {
@@ -196,11 +202,11 @@ func (h *Control) reconcileWorkspace(ctx context.Context, id, root, path, action
 		return err
 	}
 	h.GitLock.Lock()
-	defer h.GitLock.Unlock()
 	branch, commit, err := ws.RecoverCommit(ctx, root, path, artifacts, delivery.BranchPrefix+"/"+id+"-recovered")
+	h.GitLock.Unlock()
 	if err != nil {
 		return err
 	}
 	fields["branch"], fields["commit"] = branch, commit
-	return h.Workspaces.Remove(ctx, root, path)
+	return h.Deliverer.RemoveTaskWorkspace(ctx, id, root)
 }

@@ -17,7 +17,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Joins the modules below it: publishes the configuration, dispatches tasks, and starts and stops everything. Each module holds one responsibility and reaches the others only through what it is given. |
 | `internal/hub/{intake,catalogs,budget}` | Admission of tasks with their target and pre-approval, the parsed configuration of each revision, and the budgets of the day. |
-| `internal/hub/execution` | Runs the steps of a task: workspace, agents, checks, decisions, pauses and restores. `members` and `models` choose who runs a step, `prompts` writes what an agent reads, `output` stores what it reports, and `handoff` reads its answer. |
+| `internal/hub/execution` | Runs the steps of a task: workspace, agents, checks, decisions, workflow sends, parallel branches, pauses and restores. `members` and `models` choose who runs a step, `prompts` writes what an agent reads, `output` stores what it reports, and `handoff` reads its answer. |
 | `internal/hub/{checks,patch,slots}` | What a check printed, what a Git patch changes, and how many tasks and commands run at once. |
 | `internal/hub/{approval,guard,evidence}` | Approvals with their automatic part in `approval/risk`, whether a task keeps the authority it started with, and what the steps of a task gave so far. |
 | `internal/hub/{delivery,retention}` | Delivery of finished work and the end of a task, and the removal of old files and events. |
@@ -116,8 +116,8 @@ stateDiagram-v2
   running --> paused: provider limit, login required, budget spent, step authority changed, or path to choose
   paused --> ready: resume time reached, resume after login, repin, or path chosen
   paused --> cancelled: cancel
-  running --> waiting: coordinator returns next wait
-  waiting --> ready: child events wake it
+  running --> waiting: coordinator returns next wait, or a step waits for its tasks or branches
+  waiting --> ready: child events wake it, or the tasks of its step ended
   waiting --> succeeded: no open children and no events
   waiting --> failed: its step has no wake configuration
   waiting --> cancelled: cancel
@@ -130,6 +130,7 @@ Slots and reservations:
 
 - Running and cancelling tasks hold execution slots, up to `max_slots`.
 - Awaiting approval, ready and paused tasks release the slot. They keep their project reservation under `max_parallel`. A task that waits for a person to choose the path of a decision gives it up, and gets one again like a queued task.
+- A task that waits for the tasks of a workflow step, or for the branches of a parallel step, gives up both. The branches take slots and reservations of their own.
 - Both limits default to one.
 - A role step waits in an in-memory member queue for a free team member of its role. The task keeps its slot and reservation while it waits. See [Role steps and member queues](CONFIGURATION.md#role-steps-and-member-queues).
 
@@ -151,7 +152,7 @@ Each task works in its own Git repository, checked out detached at the commit th
 
 - The repository lives in the workspace directory. It reads the objects of the project in place through Git alternates, so creating it copies only the files of the checkout.
 - It has no remote and no hook. It has a copy of the branch it starts from and of the tags in that history, and no other ref. Of the project settings it keeps only the identity and the line endings.
-- While the workspace exists, a ref under `refs/goworker/` in the project keeps the starting commit from being pruned.
+- While the workspace exists, a ref under `refs/goworker/` in the project keeps the starting commit from being pruned. The Git processes that change these refs or create a workspace hold a lock on the Git directory of the project. After a daemon is killed, the next one waits for the Git that still runs. A file system without `flock` has no such wait.
 - The daemon never opens the repository of a workspace once it exists. Evidence and delivery read the workspace files through the project's own repository with a temporary index. Nothing an agent does with Git in its workspace changes them.
 - Git runs with an argument vector and the allowlisted environment, so filters never see daemon secrets. It runs no hooks.
 - Agent adapters start commands the same way. Each command runs in its own process group with bounded output, a deadline and signal escalation.

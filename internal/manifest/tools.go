@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -284,7 +285,7 @@ func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
 		if !w.endsReviewed() {
 			errs.add(CodeInvalidValue, wp, "workflow %q must end with an approval step", id)
 		}
-		for _, s := range w.flat("") {
+		for _, s := range w.withBranches("") {
 			if s.Type != StepAgent {
 				continue
 			}
@@ -592,12 +593,15 @@ func sourceKind(w Workflow, pos int, step, from string, first map[string]int, or
 	}
 	switch {
 	case !known:
+		if why := cmp.Or(order.hidden[from], order.hidden[source]); why != "" {
+			return "", why
+		}
 		return "", fmt.Sprintf("%q is not input.NAME, STEP, STEP.FIELD, %s or %s", from, workflows.TaskID, workflows.TaskProject)
 	case at >= pos:
 		return "", fmt.Sprintf("step %q is not declared before this step", source)
 	case !order.sure(source, step):
 		return "", fmt.Sprintf("step %q does not always run before this step, so its answer may not exist", source)
-	case name == "" && w.Steps[at].Type != StepAgent && w.Steps[at].Type != StepTool:
+	case name == "" && w.Steps[at].Type != StepAgent && w.Steps[at].Type != StepTool && w.Steps[at].Type != StepWorkflow && w.Steps[at].Type != StepParallel:
 		return "", fmt.Sprintf("step %q gives no answer", source)
 	case name == "":
 		return functions.Text, ""
@@ -606,6 +610,9 @@ func sourceKind(w Workflow, pos int, step, from string, first map[string]int, or
 	}
 	for _, field := range w.Steps[at].Output.Fields {
 		if field.Name == name {
+			if field.Type == string(workflows.InputList) {
+				return "", fmt.Sprintf("%q is a list, which cannot be passed as an input", from)
+			}
 			return field.Type, ""
 		}
 	}

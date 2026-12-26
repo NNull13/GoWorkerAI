@@ -30,8 +30,8 @@ const (
 	approvalPrefix = "ap"
 	attemptPrefix  = "at"
 
-	maxRevisionBytes   = 2 << 20   // 2 MiB
-	maxInputsBytes     = 128 << 10 // 128 KiB
+	maxRevisionBytes   = 2 << 20 // 2 MiB
+	maxInputsBytes     = storage.MaxTaskInputsBytes
 	maxRequestKeyBytes = 128
 	maxEvidenceBytes   = 64 << 10  // 64 KiB
 	maxSubjectBytes    = 256 << 10 // 256 KiB

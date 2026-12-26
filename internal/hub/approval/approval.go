@@ -173,7 +173,7 @@ func (h *Approvals) Approve(ctx context.Context, id, hash, reason string) (tasks
 	if err != nil {
 		return tasks.Approval{}, err
 	}
-	steps := pinned.Workflows[task.Workflow].Steps
+	steps := pinned.TaskWorkflow(task.Project, task.Workflow).Steps
 	if item.Step >= len(steps) {
 		return tasks.Approval{}, fmt.Errorf("approval %s is outside its workflow", id)
 	}

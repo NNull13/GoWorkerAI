@@ -66,11 +66,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		if w.Rails, err = c.Workflows[id].Rails.catalog(joinPath(joinPath("workflows", id), "rails")); err != nil {
 			return workflows.Catalog{}, err
 		}
-		for i, step := range w.Steps {
-			if tool, ok := cat.ToolByName(step.Tool); ok && step.Tool != "" {
-				w.Steps[i].Output = workflows.ToolOutput(tool, step.GoOn)
-			}
-		}
+		setToolOutputs(cat, w.Steps)
 		cat.Workflows[id] = w
 	}
 	if len(c.Triggers) > 0 {
@@ -95,6 +91,17 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		}
 	}
 	return cat, nil
+}
+
+func setToolOutputs(cat workflows.Catalog, steps []workflows.Step) {
+	for i, step := range steps {
+		if tool, ok := cat.ToolByName(step.Tool); ok && step.Tool != "" {
+			steps[i].Output = workflows.ToolOutput(tool, step.GoOn)
+		}
+		for _, branch := range step.Parallel {
+			setToolOutputs(cat, branch.Steps)
+		}
+	}
 }
 
 func (p Project) domain(id string) (workflows.Project, error) {
@@ -234,7 +241,7 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	}
 	flat := w.flat("")
 	implicitChecks, read := make(map[string]string), make(map[string]bool)
-	for _, s := range flat {
+	for _, s := range w.withBranches("") {
 		for _, p := range s.Paths {
 			for _, rule := range p.Rules {
 				if step, _, ok := workflows.CutStepField(rule.Field); ok && !strings.HasPrefix(rule.Field, workflows.InputField) {
@@ -242,6 +249,8 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 				}
 			}
 		}
+	}
+	for _, s := range flat {
 		if s.hasImplicitCheck() {
 			implicitChecks[s.ID] = s.ID + implicitCheckSuffix
 		}
@@ -249,6 +258,10 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	for _, s := range flat {
 		step := s.domain(profiles[s.Profile])
 		step.In = s.in
+		for _, branch := range s.Branches {
+			local := Workflow{Steps: branch.Steps}
+			step.Parallel = append(step.Parallel, workflows.ParallelBranch{Name: branch.Name, Label: branch.Label, Steps: local.domain("", profiles).Steps})
+		}
 		for _, ref := range s.Of {
 			step.Of = append(step.Of, ref)
 			if checkID, ok := implicitChecks[ref]; ok {
@@ -276,6 +289,10 @@ func (s Step) domain(profile workflows.Profile) workflows.Step {
 		Prompt:        s.Prompt,
 		From:          cloneStrings(s.From),
 	}
+	if s.Type == StepParallel {
+		step.Send = &workflows.Send{ForEach: s.ID, OnFailure: s.OnFailure}
+		step.Output = step.Send.Output()
+	}
 	step.CompletionStatus = s.Type == StepAgent && profile.MaxContinues > 0
 	if s.FreshSession != nil {
 		step.FreshSession = *s.FreshSession
@@ -300,8 +317,14 @@ func (s Step) domain(profile workflows.Profile) workflows.Step {
 	if s.Rework != nil {
 		step.Rework = s.Rework.normalized().domain()
 	}
+	if s.Type == StepWorkflow {
+		step.Send = &workflows.Send{Workflow: s.Workflow, Project: s.Project, ForEach: s.ForEach, Wait: s.Wait, OnFailure: s.OnFailure}
+		step.Output = step.Send.Output()
+	}
 	if s.Type == StepTool {
 		step.Tool, step.GoOn = s.Tool, s.OnFailure == onFailureContinue
+	}
+	if s.Type == StepTool || s.Type == StepWorkflow {
 		for name, value := range s.With {
 			if step.With == nil {
 				step.With = make(map[string]workflows.Value, len(s.With))
@@ -329,12 +352,18 @@ func (c StepContext) domain() *workflows.StepContext {
 func (o Output) domain() *workflows.Output {
 	out := workflows.Output{MaxBytes: o.MaxBytes}
 	for _, f := range o.Fields {
-		out.Fields = append(out.Fields, workflows.Input{
-			Name: f.Name, Type: workflows.InputType(f.Type), Required: f.Required,
-			MaxBytes: f.MaxBytes, Enum: cloneStrings(f.Enum),
-		})
+		out.Fields = append(out.Fields, f.domain())
 	}
 	return &out
+}
+
+func (f OutputField) domain() workflows.Input {
+	field := workflows.Input{Name: f.Name, Type: workflows.InputType(f.Type), Required: f.Required,
+		MaxBytes: f.MaxBytes, Enum: cloneStrings(f.Enum), MaxItems: f.MaxItems}
+	for _, item := range f.Fields {
+		field.Fields = append(field.Fields, item.domain())
+	}
+	return field
 }
 
 const implicitCheckSuffix = ".check"

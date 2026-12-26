@@ -1,0 +1,30 @@
+# Replace the project root with a Git repository that has a commit.
+apiVersion: goworker/v1
+max_slots: 2
+
+projects:
+  app:
+    root: /absolute/path/to/project
+    max_parallel: 2
+
+profiles:
+  fake: {adapter: fake, access: read_only}
+
+workflows:
+  parallel-review:
+    projects: [app]
+    inputs:
+      task: {type: string, required: true, max_bytes: 8000}
+    steps:
+      - id: review
+        type: parallel
+        branches:
+          - name: correctness
+            label: Correctness
+            steps:
+              - {id: review-correctness, type: agent, profile: fake, prompt: Review the request for correctness.}
+          - name: tests
+            label: Tests
+            steps:
+              - {id: review-tests, type: agent, profile: fake, prompt: Review the relevant tests.}
+      - {id: gate, type: approval, of: [review]}

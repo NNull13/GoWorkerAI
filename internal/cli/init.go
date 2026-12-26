@@ -237,6 +237,38 @@ workflows:
             - {name: findings, type: string, max_bytes: 8000}
       - {id: approval, type: approval, of: [review]}
 
+  # Split independent work once, then send it to the implement workflow.
+  split-task:
+    projects: [{{.Project}}]
+    inputs:
+      task: {type: string, required: true, max_bytes: 8000}
+    steps:
+      - id: split
+        type: agent
+        role: Reviewer
+        prompt: |
+          Split the request into as few independent tasks as make sense. One is fine.
+          The tasks must be possible to do at the same time, with no overlap in the files they change.
+          Make every task complete on its own because the person or agent doing it sees nothing else.
+          Read the project if needed. Do not edit files or launch tasks. The next step sends them.
+        output:
+          max_bytes: 65536
+          fields:
+            - name: tasks
+              type: list
+              required: true
+              max_items: 20
+              fields:
+                - {name: title, type: string, required: true, max_bytes: 200}
+                - {name: task, type: string, required: true, max_bytes: 8000}
+      - id: send
+        type: workflow
+        workflow: implement
+        for_each: split.tasks
+        with:
+          task: {from: item.task}
+          summary: {from: item.title}
+
   # A big goal: the coordinator splits it into implement tasks and follows them.
   big-goal:
     projects: [{{.Project}}]
@@ -274,7 +306,7 @@ var initTemplates = map[string]initTemplate{
 	// The team that the window proposes on its first run, without its designer.
 	"starter": {
 		manifest:  template.Must(template.New("starter").Parse(initManifestHeader + starterInitManifest + initManifestApprovals)),
-		workflows: []string{"implement", "review-pr", "big-goal"},
+		workflows: []string{"implement", "review-pr", "split-task", "big-goal"},
 	},
 	"coordinator": {
 		manifest:  template.Must(template.New("coordinator").Parse(initManifestHeader + coordinatorInitManifest + initManifestApprovals)),
@@ -283,7 +315,7 @@ var initTemplates = map[string]initTemplate{
 }
 
 // renderManifest returns the manifest text for the repository at root.
-func renderManifest(manifest *template.Template, root, file string, team starterTeam) ([]byte, error) {
+func renderManifest(manifest *template.Template, root string, team starterTeam) ([]byte, error) {
 	language := repository.DetectLanguage(root)
 	argv := language.Check
 	detected := argv != nil
@@ -308,7 +340,7 @@ func renderManifest(manifest *template.Template, root, file string, team starter
 	err = manifest.Execute(&buf, struct {
 		initManifest
 		File string
-	}{initManifest{repository.ProjectID(root), string(quotedRoot), string(setup), string(check), detected, team}, file})
+	}{initManifest{repository.ProjectID(root), string(quotedRoot), string(setup), string(check), detected, team}, DefaultManifestName})
 	return buf.Bytes(), err
 }
 
@@ -347,7 +379,7 @@ func InitCommand(ctx context.Context, args []string) error {
 			team.Parallel = 3
 		}
 	}
-	data, err := renderManifest(selected.manifest, root, DefaultManifestName, team)
+	data, err := renderManifest(selected.manifest, root, team)
 	if err != nil {
 		return fmt.Errorf("render manifest: %w", err)
 	}

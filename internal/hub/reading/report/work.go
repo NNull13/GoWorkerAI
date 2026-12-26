@@ -65,7 +65,7 @@ func Work(task storage.TaskWork, workflow workflows.Workflow) []client.MemberWor
 }
 
 func (c *workCount) usage() {
-	title := workTitle(c.task.Task)
+	title := c.task.Title()
 	for _, u := range c.task.Steps {
 		at := slices.IndexFunc(c.workflow.Steps, func(s workflows.Step) bool { return s.ID == u.StepID })
 		if u.Member == "" || at < 0 {
@@ -251,30 +251,4 @@ func handoffVerdict(output string) string {
 	}
 	_ = json.Unmarshal([]byte(output), &fields) // A handoff without a verdict has none.
 	return fields.Verdict
-}
-
-// maxWorkTitle bounds the characters of a title.
-const maxWorkTitle = 120
-
-// workTitle names a task by its summary, or by the first line of its first text input.
-func workTitle(task tasks.Task) string {
-	var inputs map[string]any
-	_ = json.Unmarshal(task.Inputs, &inputs) // Admission validated them.
-	names := []string{"summary", "brief", "issue", "title", "goal", "prompt", "request"}
-	rest := make([]string, 0, len(inputs))
-	for name := range inputs {
-		rest = append(rest, name)
-	}
-	slices.Sort(rest)
-	for _, name := range append(names, rest...) {
-		text, _ := inputs[name].(string)
-		line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-		if runes := []rune(line); len(runes) > maxWorkTitle {
-			line = string(runes[:maxWorkTitle-1]) + "…"
-		}
-		if line != "" {
-			return line
-		}
-	}
-	return task.Workflow
 }

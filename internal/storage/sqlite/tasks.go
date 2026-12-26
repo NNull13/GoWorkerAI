@@ -46,6 +46,7 @@ func existing(ctx context.Context, db taskQueryer, key, signature string) (tasks
 }
 
 // Submit deduplicates before checking the active revision and queues a new request atomically.
+// A coordinator that asks for a child it already has waits for it from then on.
 func (s *Store) Submit(ctx context.Context, revision string, request storage.Request) (tasks.Task, error) {
 	if len(request.Inputs) > maxInputsBytes {
 		return tasks.Task{}, errors.New("task inputs exceed 128 KiB")
@@ -65,13 +66,40 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		var err error
 		task, err = existing(ctx, tx, request.Key, request.Signature)
 		if err == nil {
-			return false, nil
+			if !request.Mailbox || task.ParentID != request.ParentTaskID {
+				return false, nil
+			}
+			result, err := tx.ExecContext(ctx, "UPDATE tasks SET parent_mailbox = 1 WHERE id = ? AND parent_mailbox = 0", task.Seq)
+			if err != nil {
+				return false, err
+			}
+			linked, err := result.RowsAffected()
+			return linked > 0, err
 		}
 		if !errors.Is(err, storage.ErrNotFound) {
 			return false, err
 		}
-		if err := requireActive(ctx, tx, revision); err != nil {
-			return false, err
+		// A step that sends work recorded the revision of all its tasks before the first.
+		if request.ParentAttempt == "" {
+			if err := requireActive(ctx, tx, revision); err != nil {
+				return false, err
+			}
+		}
+		if request.Branch != nil {
+			if !tasks.IsParallelWorkflow(request.Workflow) || request.ParentAttempt == "" {
+				return false, errors.New("parallel branch requires a running parent")
+			}
+			parentID, err := parseID(taskPrefix, request.ParentTaskID)
+			if err != nil {
+				return false, err
+			}
+			parent, err := getTask(ctx, tx, parentID)
+			if err != nil {
+				return false, err
+			}
+			if parent.Revision != revision || parent.Project != request.Project {
+				return false, fmt.Errorf("%w: parallel branch must use the parent revision and project", storage.ErrConflict)
+			}
 		}
 		source := cmp.Or(request.Source, "operator")
 		parent, err := admitParent(ctx, tx, request)
@@ -98,7 +126,17 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		if err != nil {
 			return false, err
 		}
-		if err := record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Queued), nil, now); err != nil {
+		var queued json.RawMessage
+		if request.ParentAttempt != "" {
+			queued, err = json.Marshal(struct {
+				Wait   bool               `json:"wait_for_child"`
+				Branch *tasks.BranchStart `json:"branch_start,omitempty"`
+			}{request.WaitForChild, request.Branch})
+			if err != nil {
+				return false, err
+			}
+		}
+		if err := record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Queued), queued, now); err != nil {
 			return false, err
 		}
 		if request.HoldStart {
@@ -135,18 +173,51 @@ func requireActive(ctx context.Context, tx *sql.Tx, revision string) error {
 	return nil
 }
 
+// followUpsQuery counts the tasks launched for the objective of a task. Parallel
+// branches are part of the task that opened them: they do not count, and what
+// they launch does.
+const followUpsQuery = `WITH objective(id) AS (
+		SELECT CASE WHEN workflow GLOB 'parallel/*' THEN parent_task_id ELSE id END FROM tasks WHERE id = ?1),
+	senders(id) AS (
+		SELECT id FROM objective
+		UNION ALL
+		SELECT b.id FROM objective o CROSS JOIN tasks b INDEXED BY tasks_parent ON b.parent_task_id = o.id WHERE b.workflow GLOB 'parallel/*')
+	SELECT COUNT(*) FROM senders s CROSS JOIN tasks c INDEXED BY tasks_parent ON c.parent_task_id = s.id WHERE c.workflow NOT GLOB 'parallel/*'`
+
 // admitParent returns the row of the parent task, or nil without one. It fails
-// when the parent has launched as many tasks as the request allows.
+// when as many tasks as the request allows were launched for its objective.
 func admitParent(ctx context.Context, tx *sql.Tx, request storage.Request) (any, error) {
 	if request.ParentTaskID == "" {
 		return nil, nil
 	}
 	parentID, err := parseID(taskPrefix, request.ParentTaskID)
-	if err != nil || request.FollowUpLimit <= 0 {
-		return parentID, err
+	if err != nil {
+		return nil, err
+	}
+	if request.ParentAttempt != "" {
+		attempt, err := parseID(attemptPrefix, request.ParentAttempt)
+		if err != nil {
+			return nil, err
+		}
+		parent, err := ownedTask(ctx, tx, parentID, attempt)
+		if err != nil {
+			return nil, err
+		}
+		if parent.Status == tasks.Cancelling {
+			return nil, storage.ErrCancelRequested
+		}
+		if parent.Status != tasks.Running {
+			return nil, fmt.Errorf("%w: parent task is %s", storage.ErrConflict, parent.Status)
+		}
+		if err := checkAutonomy(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	if request.FollowUpLimit <= 0 {
+		return parentID, nil
 	}
 	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?", parentID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, followUpsQuery, parentID).Scan(&count); err != nil {
 		return nil, err
 	}
 	if count >= request.FollowUpLimit {
@@ -307,7 +378,8 @@ func (s *Store) ListPage(ctx context.Context, limit int, before string) (storage
 		if scanErr != nil {
 			return storage.TaskPage{}, scanErr
 		}
-		task.Superseded = superseded
+		// The parent of a parallel branch says what to do about its failure.
+		task.Superseded = superseded || task.Status == tasks.Failed && tasks.IsParallelWorkflow(task.Workflow)
 		if task.Status.Terminal() {
 			finished++
 		}

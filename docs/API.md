@@ -77,7 +77,7 @@ To keep the list small, a listed task's `inputs` holds only what a list shows. E
 
 `GET /tasks/{id}` returns the full `inputs`. Read it before resubmitting a task.
 
-A listed failed or interrupted task has `superseded: true` when a newer task, anywhere in the history, has the same workflow, project, parent, base task and inputs. A resubmission leaves them the same. `GET /tasks/{id}` and `POST /tasks` never set `superseded`.
+A listed failed or interrupted task has `superseded: true` when a newer task, anywhere in the history, has the same workflow, project, parent, base task and inputs. A resubmission leaves them the same. A failed parallel branch has it too, because its parent is the task to look at. `GET /tasks/{id}` and `POST /tasks` never set `superseded`.
 
 A listed task whose work was delivered into another branch has its `integration`, so a commit there leads back to its task.
 
@@ -93,7 +93,7 @@ Event     {seq, task_id, kind, step, data, at}
 Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `rejected`, `cancelled`, `interrupted`, `paused`, `waiting`.
 
 - `rejected` is terminal. It means the operator rejected the task's approval. An expired approval ends the task as `failed`.
-- A `waiting` task is a coordinator parked until its child tasks report. It holds no slot and no project reservation.
+- A `waiting` task holds no slot or project reservation. A coordinator waits for mail. A workflow step waits for its selected children or for autonomy to resume.
 - A `paused` task keeps its workspace and step and holds no slot. Its `reason` says what resumes it:
   - `provider_limit` or `retry_window`: a usage limit. The daemon queues the task again at `resume_at` (UTC RFC 3339).
   - `budget`: a daily budget is spent. The task has a `resume_at`: the start of the next day in the daemon's time zone.
@@ -144,7 +144,7 @@ Task `source` says who admitted the task. It is one of these:
 
 Revision `data` is the normalized manifest as base64-encoded JSON bytes.
 
-Event `data` is a JSON object whose fields depend on the event `kind`. A status change records an event whose `kind` is the new status, such as `queued`, `running`, `awaiting_approval`, `ready`, `paused`, `failed`, or `succeeded`. Its `data` can hold `attempt_id` and `reason`, and for `paused` also `resume_at`. A decision at an approval gate records the approval events below. Step completion events can include a bounded output excerpt and paths to the log and diff.
+Event `data` is a JSON object whose fields depend on the event `kind`. A workflow step emits `tasks_sent` with `step` (the step ID), `tasks` (the child IDs), and `wait` (a boolean). A parent waiting on workflow steps reports `status: waiting` and a readable `reason` identifying the children or explaining that sending is paused. The children have `source: workflow` and `parent_id`. Parallel branch tasks display the parent workflow and branch label in `workflow`. Submit the parent workflow to start a new run. A status change records an event whose `kind` is the new status, such as `queued`, `running`, `awaiting_approval`, `ready`, `paused`, `failed`, or `succeeded`. Its `data` can hold `attempt_id` and `reason`, and for `paused` also `resume_at`. A decision at an approval gate records the approval events below. Step completion events can include a bounded output excerpt and paths to the log and diff.
 
 Event `seq` is a global sequence number. `task_id` is a string for task events and `null` for hub events. `step` is the zero-based workflow step index and is zero for hub events. `at` is a UTC RFC 3339 timestamp.
 
@@ -231,7 +231,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `GET /agent/v1/tools/{name}` | Tool description and input schema. A tool that is not granted returns `TOOL_NOT_FOUND`. | Agent token |
 | `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. The body is the tool input, at most 64 KiB, and defaults to `{}`. Answers `{output, truncated}`. | Agent token |
 | `POST /agent/v1/tasks` | Submit `{workflow, project?, inputs?, base_task?, acceptance?}` as a child task. Without `project` it runs in the project of the calling task; another one must be in `projects` of the tool definition, else `TOOL_DENIED`. Body limit 64 KiB. `base_task` must be a task of the same mission, else `INPUT_INVALID`. The calling profile needs the `task.submit` grant with the workflow listed in its definition, else `TOOL_DENIED`. Replies `{id, workflow, project, status, step, source, parent_id, waits_for?, deduplicated?}`, with `source` set to `agent/<task_id>`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Agent token |
-| `GET /agent/v1/tasks/{id}` | Status of the calling task or a child it launched, as `{id, workflow, project, status, step, source}`. Any other task returns `NOT_FOUND`. | Agent token |
+| `GET /agent/v1/tasks/{id}` | Status of the calling task or a child sent by one of its agents or workflow steps, as `{id, workflow, project, status, step, source}`. A child sent by a workflow step has `source: workflow`. Any other task returns `NOT_FOUND`. | Agent token |
 | `POST /agent/v1/notes` | Append `{text}` as an `agent_note` event on the calling task. `text` is nonblank and at most 4 KiB, else `INPUT_INVALID`. Answers `{"accepted":true}`. | Agent token |
 | `GET /agent/v1/team` | `{members}`, each with only `{name, role, description}`. It never exposes profiles, tools, MCP servers, skills, models, or usage. | Agent token |
 

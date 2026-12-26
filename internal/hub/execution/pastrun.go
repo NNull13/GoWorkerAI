@@ -44,8 +44,8 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 		}
 		p.evidence.Add(step)
 		p.evidence.Started = ""
-		if _, i, ok := p.workflow.Step(step.Step); !ok || p.workflow.Steps[i].Kind != workflows.StepTool {
-			// A tool works outside the workspace.
+		if _, i, ok := p.workflow.Step(step.Step); !ok || (p.workflow.Steps[i].Kind != workflows.StepTool && p.workflow.Steps[i].Kind != workflows.StepWorkflow) {
+			// Tool and workflow steps leave this workspace alone.
 			p.approved = nil
 		}
 		if event.Kind == tasks.StepCompleted && p.revision != nil && p.revision.Step == step.Step {
@@ -91,12 +91,18 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 		default:
 			return nil
 		}
-		if event.Step < len(p.workflow.Steps) && p.workflow.Steps[event.Step].Kind == workflows.StepAgent && p.workflow.Route(event.Step, p.evidence.Taken) != workflows.RouteSkips {
+		if event.Step < len(p.workflow.Steps) && changesWorkspace(p.workflow.Steps[event.Step]) && p.workflow.Route(event.Step, p.evidence.Taken) != workflows.RouteSkips {
 			// The approved work was checked before this step, which may have changed it since.
 			p.approved = nil
 		}
 	}
 	return nil
+}
+
+// changesWorkspace reports whether a run of the step that was cut can have left
+// changes: those of an agent, or a part of what parallel branches bring.
+func changesWorkspace(step workflows.Step) bool {
+	return step.Kind == workflows.StepAgent || step.Kind == workflows.StepParallel
 }
 
 func (p *pastRun) approve(ctx context.Context, event tasks.Event) error {

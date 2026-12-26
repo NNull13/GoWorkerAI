@@ -54,11 +54,11 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1)
 				-- While autonomy is paused no wake comes, so a due one holds nothing.
 				AND ((SELECT autonomy_paused FROM hub_state) OR NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting
-					WHERE due.status = 'waiting' AND due.reason = ? AND due.project = t.project))
+					WHERE due.status = 'waiting' AND (due.reason = ? OR due.reason LIKE ?) AND due.project = t.project))
 				-- An unreconciled interruption holds its project.
 				AND NOT EXISTS (SELECT 1 FROM tasks held INDEXED BY tasks_unreconciled
 					WHERE held.status = 'interrupted' AND held.reconciled_at IS NULL AND held.project = t.project))
-			ORDER BY t.id LIMIT 1`, append(args, tasks.ReadyPathChosen, storage.WakeDue)...))
+			ORDER BY t.id LIMIT 1`, append(args, tasks.ReadyPathChosen, storage.WakeDue, storage.SendWakeDue+"%")...))
 		if err != nil {
 			return err
 		}
