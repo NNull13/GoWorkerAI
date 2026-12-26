@@ -16,7 +16,18 @@ import (
 	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
+// recoveryFixture has an interrupted task whose workspace has a change.
 func recoveryFixture(t *testing.T) (*hub.Hub, tasks.Task, string, string) {
+	t.Helper()
+	h, task, project, path := runningFixture(t)
+	if err := h.Intake.Store.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return h, task, project, path
+}
+
+// runningFixture is recoveryFixture as a killed daemon leaves it.
+func runningFixture(t *testing.T) (*hub.Hub, tasks.Task, string, string) {
 	t.Helper()
 	ctx := t.Context()
 	project, state := t.TempDir(), t.TempDir()
@@ -51,9 +62,6 @@ func recoveryFixture(t *testing.T) (*hub.Hub, tasks.Task, string, string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(path, "changed"), []byte("retained"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return h, task, project, path
@@ -161,6 +169,48 @@ func TestStartRemovesTheWorkspacesOfRetriedTasks(t *testing.T) {
 				t.Errorf("project refs = %q", refs)
 			}
 		})
+	}
+}
+
+// A daemon can die while it creates the workspace of a task that a person cancels.
+func TestStartRemovesTheWorkspacesOfCancelledTasks(t *testing.T) {
+	for _, tt := range []struct{ name, suffix string }{{"created", ""}, {"while it was created", ".new"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, task, project, path := runningFixture(t)
+			if tt.suffix != "" {
+				if err := os.Rename(path, path+tt.suffix); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := h.Cancel(t.Context(), task.ID); err != nil {
+				t.Fatal(err)
+			}
+			hubtest.StartHub(t, h)
+			hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.Cancelled)
+			hubtest.AwaitMaintenance()
+			if _, err := os.Stat(path + tt.suffix); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the workspace is still there: %v", err)
+			}
+			if refs := hubtest.RecoveryGit(t, project, "for-each-ref", "refs/goworker"); refs != "" {
+				t.Errorf("project refs = %q", refs)
+			}
+		})
+	}
+}
+
+// Git leaves its lock when it is stopped with the daemon at a bad moment.
+func TestATaskGoesOnAfterAStoppedGit(t *testing.T) {
+	h, task, project, path := runningFixture(t)
+	ref := hubtest.RecoveryGit(t, project, "for-each-ref", "--format=%(refname)", "refs/goworker")
+	if err := h.Deliverer.Workspaces.Remove(t.Context(), project, path); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(project, ".git", ref+".lock")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(lock), 0o700), os.WriteFile(lock, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Deliverer.Workspaces.Ensure(t.Context(), project, path, "", ""); err != nil {
+		t.Errorf("the workspace of %s cannot be created again: %v", task.ID, err)
 	}
 }
 
