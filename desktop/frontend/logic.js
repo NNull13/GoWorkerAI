@@ -1507,52 +1507,65 @@
     return `${baseName}-${n}`;
   }
 
-  // documentTemplate is a flow outside code: an agent reads a text, a decision looks at its answer,
-  // and nothing changes a file. Its names are texts of the window, because they are what a person
-  // reads and edits, and say gives them in its language.
-  function documentTemplate(kind, catalog, say) {
+  // mailTemplate is a flow outside code: an agent reads a text, a decision looks at its answer, and
+  // nothing changes a file. Its names are texts of the window, because they are what a person reads
+  // and edits, and say gives them in its language.
+  function mailTemplate(catalog, say) {
     const id = (key) => idFromText(say(key));
     const reader = (key, fields) => ({ id: id(key), type: "agent", profile: catalogReader(catalog), prompt: say(`${key}_prompt`), ...(fields && { output: { fields } }) });
-    const summary = { name: id("flowtpl.summary"), type: "string", required: true, max_bytes: 4000 };
-    // An amount or a kind that the agent is not sure of stays empty, and then the task asks the person.
-    const byAmount = (limit) => {
-      const read = reader(`flowtpl.${kind}.read`, [{ name: id("flowtpl.amount"), type: "decimal" }, summary]);
-      return [read, {
-        id: id("flowtpl.large"),
-        type: "decision",
-        paths: [{
-          name: id(`flowtpl.${kind}.large`),
-          label: say(`flowtpl.${kind}.large`),
-          rules: [{ field: `${read.id}.${id("flowtpl.amount")}`, is: "greater_than", value: limit }],
-          steps: [reader(`flowtpl.${kind}.check`)],
-        }],
-      }];
+    const kinds = ["automatic", "complaint", "question"].map((key) => ({ key, label: say(`flowtpl.mail.${key}`) }));
+    const field = id("flowtpl.kind");
+    // A kind that the agent is not sure of stays empty, and then the task asks the person.
+    const read = reader("flowtpl.mail.read", [
+      { name: field, type: "string", max_bytes: 100, enum: kinds.map(({ label }) => label) },
+      { name: id("flowtpl.summary"), type: "string", required: true, max_bytes: 4000 },
+    ]);
+    const route = {
+      id: id("flowtpl.mail.route"),
+      type: "decision",
+      paths: kinds.map(({ key, label }) => ({
+        name: idFromText(label),
+        label,
+        rules: [{ field: `${read.id}.${field}`, is: "equals", value: label }],
+        ...(key === "automatic" ? { then: "finish" } : { steps: [reader(`flowtpl.mail.${key}_answer`)] }),
+      })),
     };
-    const byKind = () => {
-      const kinds = ["automatic", "complaint", "question"].map((key) => ({ key, label: say(`flowtpl.mail.${key}`) }));
-      const field = id("flowtpl.kind");
-      const read = reader("flowtpl.mail.read", [{ name: field, type: "string", max_bytes: 100, enum: kinds.map(({ label }) => label) }, summary]);
-      return [read, {
-        id: id("flowtpl.mail.route"),
-        type: "decision",
-        paths: kinds.map(({ key, label }) => ({
-          name: idFromText(label),
-          label,
-          rules: [{ field: `${read.id}.${field}`, is: "equals", value: label }],
-          ...(key === "automatic" ? { then: "finish" } : { steps: [reader(`flowtpl.mail.${key}_answer`)] }),
-        })),
-      }];
-    };
-    const steps = {
-      invoice: () => byAmount("1000"),
-      mail: byKind,
-    }[kind]();
     return {
-      name: uniqueWorkflowName(id(`flowtpl.${kind}.name`), catalog),
+      name: uniqueWorkflowName(id("flowtpl.mail.name"), catalog),
       projects: catalogProjects(catalog),
-      inputs: { [id(`flowtpl.${kind}.input`)]: { type: "string", required: true, max_bytes: 64000 } },
-      steps: [...steps, { id: id("flowtpl.review"), type: "approval", of: [steps[0].id] }],
+      inputs: { [id("flowtpl.mail.input")]: { type: "string", required: true, max_bytes: 64000 } },
+      steps: [read, route, { id: id("flowtpl.review"), type: "approval", of: [read.id] }],
     };
+  }
+
+  // reworkTemplate has one agent do the work and another review it. What the review refuses goes back.
+  function reworkTemplate(catalog, { maker, reader, check }, say) {
+    const id = (key) => idFromText(say(`flowtpl.rework.${key}`));
+    const make = id("make"), review = id("review");
+    return {
+      name: uniqueWorkflowName(id("name"), catalog),
+      projects: catalogProjects(catalog),
+      inputs: { [id("input")]: { type: "string", required: true, max_bytes: 8000 } },
+      steps: [
+        { id: make, type: "agent", profile: maker, prompt: say("flowtpl.rework.make_prompt"), ...(check && { check: true, max_fix_attempts: 2 }) },
+        {
+          id: review, type: "agent", profile: reader, prompt: say("flowtpl.rework.review_prompt"),
+          output: {
+            fields: [
+              { name: "verdict", type: "string", required: true, max_bytes: 10, enum: ["approve", "changes"] },
+              { name: "findings", type: "string", max_bytes: 4000 },
+            ],
+          },
+          rework: { step: make, when: { field: "verdict", equals: "changes" }, max_rounds: 2 },
+        },
+        { id: id("approval"), type: "approval", of: [make, review], revise: make },
+      ],
+    };
+  }
+
+  // plays reports whether a member with the role has the profile.
+  function plays(catalog, role, profile) {
+    return Object.entries(catalog?.team ?? {}).some(([name, member]) => standardRole(member?.role) === role && (member.profile || name) === profile);
   }
 
   // catalogReader proposes who only has to read: a member that cannot change files, if there is one,
@@ -1560,15 +1573,16 @@
   function catalogReader(catalog) {
     const candidates = catalogProfileCandidates(catalog);
     const readers = candidates.filter((c) => c.access === "read_only");
-    return (readers.find((c) => !c.tools) ?? readers[0] ?? candidates[0])?.profile ?? "";
+    return (readers.find((c) => !c.tools && !plays(catalog, "coordinator", c.profile)) ?? readers.find((c) => !c.tools) ?? readers[0] ?? candidates[0])?.profile ?? "";
   }
 
   function workflowTemplate(kind, catalog, say = (key) => key) {
     const rawKind = typeof kind === "string" ? kind.trim() : "";
     const projects = catalogProjects(catalog);
     const candidates = catalogProfileCandidates(catalog);
-    // The step of a fix needs someone who can change files; the first by name may only read.
-    const editorProfile = (candidates.find((c) => c.access === "edit_and_run") ?? candidates.find((c) => c.access === "edit")
+    // A step that changes files needs someone who can; the first by name may only read.
+    const runners = candidates.filter((c) => c.access === "edit_and_run");
+    const editorProfile = (runners.find((c) => plays(catalog, "implementer", c.profile)) ?? runners[0] ?? candidates.find((c) => c.access === "edit")
       ?? candidates[0])?.profile ?? "";
     const readOnlyProfile = catalogReader(catalog);
     // A check needs a test command. A catalog that only names its projects does not say whether they have one.
@@ -1577,26 +1591,10 @@
     const checked = check.map(({ id }) => id);
 
     switch (rawKind) {
-      case "fix":
-      case "fix-issue":
-        return {
-          name: uniqueWorkflowName("fix-issue", catalog),
-          projects,
-          inputs: {
-            issue: { type: "string", required: true, max_bytes: 8000 },
-          },
-          steps: [
-            {
-              id: "implement",
-              type: "agent",
-              profile: editorProfile,
-              prompt: "Fix the reported issue with the smallest correct change.",
-            },
-            ...check,
-            { id: "review", type: "approval", of: ["implement", ...checked] },
-          ],
-        };
-      case "tests":
+      case "rework":
+        // Who launches a workflow has no step in it, so without anyone else to review, whoever did the work does.
+        return reworkTemplate(catalog, { maker: editorProfile, reader: plays(catalog, "coordinator", readOnlyProfile) ? editorProfile : readOnlyProfile, check: check.length > 0 }, say);
+      // The sample team has this one ready. It is not in the window's list of templates.
       case "write-tests":
         return {
           name: uniqueWorkflowName("write-tests", catalog),
@@ -1626,9 +1624,8 @@
       }
       case "review-angles":
         return { name: uniqueWorkflowName(idFromText(say("flowtpl.angles.name")), catalog), ...anglesWorkflow(projects, { profile: readOnlyProfile }, say) };
-      case "invoice":
       case "mail":
-        return documentTemplate(rawKind, catalog, say);
+        return mailTemplate(catalog, say);
       case "blank":
         return {
           name: "",

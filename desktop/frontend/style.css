@@ -939,6 +939,7 @@ button.card-trigger:hover { border-color: var(--line-strong); color: var(--text)
   border-color: var(--green-line);
   background: var(--green-bg);
 }
+.template-card-shape { color: var(--accent); font-size: var(--t-xs); font-weight: 600; }
 .template-card-title { font-size: var(--t-m); font-weight: 670; color: var(--text); }
 .template-card:hover .template-card-title,
 .template-card:focus-visible .template-card-title { color: var(--green); }
@@ -1452,6 +1453,7 @@ button.flow-tag.is-branch:hover { border-color: var(--green); }
 .is-live .flow-stop.is-skipped .flow-name { font-weight: 500; text-decoration: line-through; text-decoration-color: var(--line-strong); }
 .is-live .flow-tag.is-skipped { border-color: var(--line); }
 .is-live .flow-tag.is-done { border-color: var(--green-line); background: var(--green-bg); color: var(--green); }
+.flow-round { fill: none; stroke: var(--amber); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .flow-edge.is-done { stroke: var(--green); }
 .flow-edge.is-failed { stroke: var(--red); }
 .flow-edge.is-pending { stroke: var(--line-strong); stroke-dasharray: 1 6; }

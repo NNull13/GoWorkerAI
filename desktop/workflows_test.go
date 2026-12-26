@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -300,9 +301,9 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 	}
 }
 
-// TestDocumentTemplatesPublishAndDecide opens each template for documents as the picker does, in both
-// languages, publishes it without a change and tries its decision with the real program.
-func TestDocumentTemplatesPublishAndDecide(t *testing.T) {
+// TestMailTemplatePublishesAndDecides opens the template as the picker does, in both languages,
+// publishes it without a change and tries its decision with the real program.
+func TestMailTemplatePublishesAndDecides(t *testing.T) {
 	t.Parallel()
 	binary := buildGoworker(t)
 	texts := catalogs(t)
@@ -311,8 +312,6 @@ func TestDocumentTemplatesPublishAndDecide(t *testing.T) {
 		kind, lang, workflow, decision string
 		paths                          map[string]string
 	}{
-		{"invoice", "en", "check-invoice", "is-it-large", map[string]string{"1000.01": "large-invoice", "1000": "else", "": ""}},
-		{"invoice", "es", "controlar-factura", "es-grande", map[string]string{"6000": "factura-grande", "12.50": "else", "": ""}},
 		{"mail", "en", "answer-mail", "kind-of-mail", map[string]string{"Automatic reply": "automatic-reply", "Complaint": "complaint", "Question": "question", "": ""}},
 		{"mail", "es", "responder-mail", "tipo-de-mail", map[string]string{"Respuesta automática": "respuesta-automatica", "Reclamo": "reclamo", "Consulta": "consulta", "": ""}},
 	}
@@ -365,9 +364,6 @@ Object.assign(state, view.buildInitialEditorState("", %q, null));`, text, tt.kin
 				if value != "" {
 					field := steps[1].Paths[0].Rules[0].Field
 					values[field] = value
-					if tt.kind != "mail" {
-						values[field] = json.Number(value)
-					}
 				}
 				input, err := json.Marshal(values)
 				if err != nil {
@@ -395,6 +391,54 @@ Object.assign(state, view.buildInitialEditorState("", %q, null));`, text, tt.kin
 			}
 		})
 	}
+}
+
+// Each template of the picker shows its own way to build a flow, and together they fill its rows of three
+// and of two columns.
+func TestTemplatesOfThePickerAreAllDifferent(t *testing.T) {
+	t.Parallel()
+	page, err := os.ReadFile(filepath.Join("frontend", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, match := range regexp.MustCompile(`data-template="([^"]+)"`).FindAllStringSubmatch(string(page), -1) {
+		kinds = append(kinds, match[1])
+	}
+	if len(kinds) == 0 || len(kinds)%6 != 0 {
+		t.Errorf("the picker has %d templates, which leave a hole in a row", len(kinds))
+	}
+	list, err := json.Marshal(kinds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runSendPage(t, fmt.Sprintf(`
+const logic = require(process.argv[1]);
+const shape = (steps = []) => steps.map((step) => [step.type, Boolean(step.rework), (step.paths ?? step.branches ?? []).map((path) => shape(path.steps))]);
+const seen = new Map();
+for (const kind of %s) {
+  const drawn = JSON.stringify(shape(logic.workflowTemplate(kind, base([])).steps));
+  assert.equal(seen.get(drawn), undefined, kind + " repeats the structure of another template");
+  seen.set(drawn, kind);
+}`, list))
+}
+
+// The daemon takes the template with rounds as it comes, in both languages.
+func TestReworkTemplate(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, parallelPage+`
+for (const [lang, id, steps] of [["en", "correct-until-right", ["make", "review", "approval"]], ["es", "corregir-hasta-que-este-bien", ["hacer", "revisar", "aprobacion"]]]) {
+  const page = flowPage(base([agent("work", "reader")]), "plan", lang);
+  page.state = page.context.workflowEditorState = page.context.buildInitialEditorState("", "rework", null);
+  page.context.renderEditorSteps();
+  assert.equal(publishes(page), true, lang);
+  const config = saved(page);
+  assert.equal(daemonSays(config), "", lang);
+  const [make, review, approval] = config.workflows[id].steps;
+  same([make.id, review.id, approval.id], steps);
+  same([review.rework.step, review.rework.max_rounds, approval.revise], [make.id, 2, make.id]);
+}
+`)
 }
 
 // The triggers of a workflow are published with it: one keeps its inputs when their names change, a
@@ -668,16 +712,16 @@ process.stdout.write(JSON.stringify(order.map((step) => {
 		order       []string
 		launches    bool
 	}{
-		{"member then workflow", "", []string{"project", "member:implementer", "workflow:fix-issue"}, false},
-		{"member then workflow with tests", "go test ./...", []string{"project", "member:implementer", "workflow:fix-issue", "workflow:write-tests"}, false},
+		{"member then workflow", "", []string{"project", "member:implementer", "workflow:rework"}, false},
+		{"member then workflow with tests", "go test ./...", []string{"project", "member:implementer", "workflow:rework", "workflow:write-tests"}, false},
 		{"member with its workflow", "", []string{"project", "member:implementer:workflow", "member:reviewer:workflow"}, false},
 		{"workflow then member", "go test ./...", []string{"project", "workflow:check", "member:implementer"}, false},
-		{"coordinator first", "", []string{"project", "member:coordinator:workflow", "member:implementer", "workflow:fix-issue:launch"}, true},
-		{"coordinator first, not launching", "", []string{"project", "member:coordinator", "member:implementer", "workflow:fix-issue"}, false},
+		{"coordinator first", "", []string{"project", "member:coordinator:workflow", "member:implementer", "workflow:rework:launch"}, true},
+		{"coordinator first, not launching", "", []string{"project", "member:coordinator", "member:implementer", "workflow:rework"}, false},
 		{"coordinator last", "", []string{"project", "member:implementer:workflow", "member:coordinator:workflow"}, true},
 		{"coordinator last, without its workflow", "", []string{"project", "member:implementer:workflow", "member:coordinator", "workflow:write-tests:launch"}, true},
-		{"no project, then one", "", []string{"member:implementer", "workflow:fix-issue", "project"}, false},
-		{"no project, then one with tests", "go test ./...", []string{"member:coordinator", "member:implementer", "workflow:fix-issue:launch", "project"}, true},
+		{"no project, then one", "", []string{"member:implementer", "workflow:rework", "project"}, false},
+		{"no project, then one with tests", "go test ./...", []string{"member:coordinator", "member:implementer", "workflow:rework:launch", "project"}, true},
 		{"no project, workflow first", "go test ./...", []string{"workflow:check", "member:implementer", "project", "member:coordinator"}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -257,7 +257,7 @@ function openTemplatePicker(triggerEl) {
     card.querySelector(".template-card-flow")?.replaceChildren(flowMap(steps, { label: "", pathText: pathName }));
   }
   if (!dialog.open) dialog.showModal();
-  $("template-fix-issue")?.focus();
+  $("template-review-pr")?.focus();
 }
 
 function schemaToEditorField(name, schema, isNewRow = false) {
@@ -331,7 +331,7 @@ function stepToEditorStep(step) {
 function buildInitialEditorState(workflowName, templateKind, triggerEl) {
   const isNew = !workflowName;
   const source = isNew
-    ? GoWorkerLogic.workflowTemplate(templateKind || "fix-issue", currentConfig, t)
+    ? GoWorkerLogic.workflowTemplate(templateKind || "blank", currentConfig, t)
     : (currentConfig?.workflows?.[workflowName] ?? {});
 
   const inputsMap = source.inputs && typeof source.inputs === "object" ? source.inputs : {};

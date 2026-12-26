@@ -53,6 +53,16 @@ function place(node, left, top, width) {
   return node;
 }
 
+// roundsOf lists the reviews that send work back to an earlier step of the same line, as the two ends of
+// an arc below it. A line that opens in between has no room for one.
+function roundsOf(map) {
+  return map.nodes.flatMap((node) => {
+    const back = map.nodes.find(({ id }) => id === node.step?.rework?.step);
+    const open = !back || back.x >= node.x || back.y !== node.y || map.labels.some(({ x }) => x > back.x && x < node.x);
+    return open ? [] : [{ from: node.x, to: back.x, y: node.y + 14 }];
+  });
+}
+
 // flowMap draws the map. label is its sentence for a screen reader. name(step) gives the two lines under a
 // step, which named "trunk" keeps for the steps outside every path. onPick(key) makes every stop and
 // path a button; picked is the key of the one in use.
@@ -66,6 +76,9 @@ function flowMap(steps, { label, name = null, named = "all", pathText, states = 
     root.setAttribute("aria-hidden", "true");
   }
   if (!map.nodes.length) return root;
+  // With names below the steps there is no room for the arcs.
+  const rounds = name ? [] : roundsOf(map);
+  if (rounds.length) map.height = Math.max(map.height, ...rounds.map(({ y }) => y + 20));
   const canvas = element("div", "flow-map-canvas");
   canvas.style.width = `${map.width}px`;
   canvas.style.height = `${map.height}px`;
@@ -73,6 +86,7 @@ function flowMap(steps, { label, name = null, named = "all", pathText, states = 
   // What a task did goes over what it did not.
   const order = ["skipped", "pending", "", "done", "failed", "active"];
   for (const { d, state } of map.edges.toSorted((a, b) => order.indexOf(a.state) - order.indexOf(b.state))) svg.append(svgNode("path", { d, class: `flow-edge${state ? ` is-${state}` : ""}` }));
+  for (const { from, to, y } of rounds) svg.append(svgNode("path", { d: `M${from} ${y + 3}v5a8 8 0 0 1-8 8H${to + 8}a8 8 0 0 1-8-8v-4m-3.5 3.5L${to} ${y + 3}l3.5 3.5`, class: "flow-round" }));
   for (const { x, y, state, kind } of map.caps) svg.append(svgNode("circle", { cx: x, cy: y, r: kind === "start" ? 3 : 3.5, class: `flow-cap flow-cap-${kind}${state ? ` is-${state}` : ""}` }));
   canvas.append(svg);
   const stop = (key, className) => {

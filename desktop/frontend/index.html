@@ -672,47 +672,43 @@
             <div class="drawer-header">
               <div>
                 <h2 id="workflow-template-title" data-i18n="workflows.template.title">Choose a starting template</h2>
-                <p class="team-subtitle" data-i18n="workflows.template.subtitle">Pick a common pattern and customize every step before publishing.</p>
+                <p class="team-subtitle" data-i18n="workflows.template.subtitle">Each one shows a way to build a workflow. Change its steps, agents and texts for yours.</p>
               </div>
               <button type="button" id="workflow-template-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
             </div>
             <div id="workflow-template-grid" class="template-grid">
-              <button type="button" id="template-fix-issue" class="template-card" data-template="fix-issue">
-                <span class="template-card-title" data-i18n="workflows.template.fix_title">Fix a problem</span>
-                <span class="template-card-desc" data-i18n="workflows.template.fix_desc">An agent implements the fix, runs project checks, and waits for your review.</span>
-                <span class="template-card-flow"></span>
-              </button>
-              <button type="button" id="template-write-tests" class="template-card" data-template="write-tests">
-                <span class="template-card-title" data-i18n="workflows.template.tests_title">Write tests</span>
-                <span class="template-card-desc" data-i18n="workflows.template.tests_desc">An agent adds tests without touching production code, runs checks, and asks for your review.</span>
-                <span class="template-card-flow"></span>
-              </button>
-              <button type="button" id="template-split-task" class="template-card" data-template="split-task">
-                <span class="template-card-title" data-i18n="workflows.template.split_title">Split a task</span>
-                <span class="template-card-desc" data-i18n="workflows.template.split_desc">An agent divides a request into tasks, and each one goes to the workflow you choose.</span>
-                <span class="template-card-flow"></span>
-              </button>
               <button type="button" id="template-review-pr" class="template-card" data-template="review-pr">
+                <span class="template-card-shape" data-i18n="workflows.template.pull_shape">One step, then you</span>
                 <span class="template-card-title" data-i18n="workflows.template.pull_title">Review a pull request</span>
                 <span class="template-card-desc" data-i18n="workflows.template.pull_desc">A teammate reads the changes of a pull request or a branch, and you get what it found.</span>
                 <span class="template-card-flow"></span>
               </button>
+              <button type="button" id="template-rework" class="template-card" data-template="rework">
+                <span class="template-card-shape" data-i18n="workflows.template.rework_shape">With rounds</span>
+                <span class="template-card-title" data-i18n="workflows.template.rework_title">Correct until it is right</span>
+                <span class="template-card-desc" data-i18n="workflows.template.rework_desc">One agent does the work and another reviews it. What is wrong goes back, up to two times, and then you decide.</span>
+                <span class="template-card-flow"></span>
+              </button>
+              <button type="button" id="template-split-task" class="template-card" data-template="split-task">
+                <span class="template-card-shape" data-i18n="workflows.template.split_shape">One into many</span>
+                <span class="template-card-title" data-i18n="workflows.template.split_title">Split a task</span>
+                <span class="template-card-desc" data-i18n="workflows.template.split_desc">An agent divides a request into tasks, and each one goes to the workflow you choose.</span>
+                <span class="template-card-flow"></span>
+              </button>
               <button type="button" id="template-review-angles" class="template-card" data-template="review-angles">
+                <span class="template-card-shape" data-i18n="workflows.template.angles_shape">At the same time</span>
                 <span class="template-card-title" data-i18n="workflows.template.angles_title">Review from several angles</span>
                 <span class="template-card-desc" data-i18n="workflows.template.angles_desc">Three reviews at the same time: correctness, security and tests. Then one report for you.</span>
                 <span class="template-card-flow"></span>
               </button>
-              <button type="button" id="template-invoice" class="template-card" data-template="invoice">
-                <span class="template-card-title" data-i18n="workflows.template.invoice_title">Check invoices</span>
-                <span class="template-card-desc" data-i18n="workflows.template.invoice_desc">An agent reads the invoice. Large ones get a second check before your review.</span>
-                <span class="template-card-flow"></span>
-              </button>
               <button type="button" id="template-mail" class="template-card" data-template="mail">
+                <span class="template-card-shape" data-i18n="workflows.template.mail_shape">With decisions</span>
                 <span class="template-card-title" data-i18n="workflows.template.mail_title">Answer support mail</span>
                 <span class="template-card-desc" data-i18n="workflows.template.mail_desc">Sorts each mail and drafts the answer for you to send. Automatic replies end there.</span>
                 <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-blank" class="template-card" data-template="blank">
+                <span class="template-card-shape" data-i18n="workflows.template.blank_shape">From scratch</span>
                 <span class="template-card-title" data-i18n="workflows.template.blank_title">Blank</span>
                 <span class="template-card-desc" data-i18n="workflows.template.blank_desc">Start with an empty workflow and add the exact steps you want.</span>
                 <span class="template-card-blank" aria-hidden="true">+</span>

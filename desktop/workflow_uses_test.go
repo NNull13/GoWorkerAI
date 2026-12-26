@@ -24,7 +24,7 @@ const editing = (config, name, lang) => {
   Object.assign(context, { config, name, sent: null, pendingWorkflowAuthority: null, fitGraph() {}, currentSnapshot: { tasks: [] } });
   Object.assign(context, { publishConfig: async (next, options) => { context.sent = next; page.options = options; }, adoptConfig: async () => {}, setWorkflowsFeedback: (text) => { page.said = text; } });
   vm.runInContext("currentConfig = config;", context);
-  context.openWorkflowEditor(name || null, name ? null : "fix-issue", null);
+  context.openWorkflowEditor(name || null, name ? null : "rework", null);
   return Object.assign(page, {
     type: (text) => { $("workflow-name").value = text; vm.runInContext('workflowEditorState.name = $("workflow-name").value; syncRename(); syncPublish();', context); },
     tick: (on) => { $("workflow-launch").checked = on; vm.runInContext("syncPublish()", context); },

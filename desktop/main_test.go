@@ -525,21 +525,14 @@ assert.equal(logic.nextStepId("decision", ["agent"]), "decision");
 
 // workflowTemplate
 const testedConfig = { ...baseConfig, projects: { repo: { root: "/work/repo", check: { argv: ["go", "test"] } } } };
-const tplFix = logic.workflowTemplate("fix-issue", testedConfig);
-assert.equal(tplFix.name, "fix-issue");
-assert.deepEqual(tplFix.projects, ["repo"]);
-assert.deepEqual(tplFix.inputs, { issue: { type: "string", required: true, max_bytes: 8000 } });
-assert.deepEqual(tplFix.steps.map((s) => [s.id, s.type, s.profile || ""]), [
-  ["implement", "agent", "dev"],
-  ["test", "check", ""],
-  ["review", "approval", ""],
-]);
-assert.deepEqual(tplFix.steps[2].of, ["implement", "test"]);
-for (const [kind, maker] of [["fix-issue", "implement"], ["write-tests", "write"]]) {
-  const { steps } = logic.workflowTemplate(kind, baseConfig);
-  assert.deepEqual(steps.map(({ id }) => id), [maker, "review"], "without a test command there is nothing to check");
-  assert.deepEqual(steps[1].of, [maker]);
-}
+const say = (key) => key.split(".").at(-1);
+const tplRework = logic.workflowTemplate("rework", testedConfig, say);
+assert.equal(tplRework.name, "name");
+assert.deepEqual([tplRework.projects, Object.keys(tplRework.inputs)], [["repo"], ["input"]]);
+assert.deepEqual(tplRework.steps.map((s) => [s.id, s.type, s.profile || ""]), [["make", "agent", "dev"], ["review", "agent", "ops"], ["approval", "approval", ""]]);
+assert.deepEqual([tplRework.steps[0].check, tplRework.steps[1].rework.step, tplRework.steps[2].revise], [true, "make", "make"]);
+assert.equal(logic.workflowTemplate("rework", baseConfig, say).steps[0].check, undefined, "without a test command there is nothing to check");
+assert.deepEqual(logic.workflowTemplate("write-tests", baseConfig).steps.map(({ id }) => id), ["write", "review"]);
 
 const tplTests = logic.workflowTemplate("write-tests", baseConfig);
 assert.equal(tplTests.name, "write-tests");
@@ -549,7 +542,7 @@ assert.ok(tplTests.inputs.target);
 // A template that changes files does not propose a member that can only read, even first in the team.
 for (const [access, want] of [[["read_only", "edit"], "b"], [["edit", "edit_and_run"], "b"], [["read_only", "read_only"], "a"]]) {
   const team = { projects: {repo: {}}, team: { a: {}, b: {} }, profiles: { a: { access: access[0] }, b: { access: access[1] } } };
-  assert.equal(logic.workflowTemplate("fix-issue", team).steps[0].profile, want, String(access));
+  assert.equal(logic.workflowTemplate("rework", team).steps[0].profile, want, String(access));
   assert.equal(logic.workflowTemplate("write-tests", team).steps[0].profile, want, String(access));
 }
 
@@ -557,7 +550,17 @@ for (const [access, want] of [[["read_only", "edit"], "b"], [["edit", "edit_and_
 const readers = { projects: {repo: {}}, profiles: { boss: { access: "read_only", tools: ["task.submit"] }, reader: { access: "read_only" } } };
 assert.equal(logic.workflowTemplate("review-pr", readers).steps[0].profile, "reader");
 delete readers.profiles.reader;
-assert.equal(logic.workflowTemplate("invoice", readers).steps[0].profile, "boss");
+assert.equal(logic.workflowTemplate("mail", readers).steps[0].profile, "boss");
+
+// A coordinator reviews nothing, so that it can launch the workflow.
+const small = { projects: {repo: {}}, team: { boss: { profile: "boss", role: "Coordinator" }, dev: { profile: "dev" } }, profiles: { boss: { access: "read_only" }, dev: { access: "edit" } } };
+assert.deepEqual(logic.workflowTemplate("rework", small, say).steps.slice(0, 2).map(({ profile }) => profile), ["dev", "dev"]);
+small.team = { ...small.team, artist: { profile: "artist", role: "Designer" }, maker: { profile: "maker", role: "Implementer" } };
+Object.assign(small.profiles, { artist: { access: "edit_and_run" }, maker: { access: "edit_and_run" } });
+assert.equal(logic.workflowTemplate("rework", small, say).steps[0].profile, "maker", "the implementer before the designer");
+small.team.lens = { profile: "lens", role: "Reviewer" };
+small.profiles.lens = { access: "read_only" };
+assert.equal(logic.workflowTemplate("rework", small, say).steps[1].profile, "lens");
 
 const tplPull = logic.workflowTemplate("review-pr", baseConfig);
 assert.equal(tplPull.steps[0].profile, "ops");
@@ -569,9 +572,9 @@ assert.equal(renamedPull.workflows["review-pr"].starts_from, "change");
 const tplBlank = logic.workflowTemplate("blank", baseConfig);
 assert.deepEqual(tplBlank, { name: "", projects: ["repo"], inputs: {}, steps: [] });
 
-const collidingCatalog = { ...baseConfig, workflows: { "fix-issue": { projects: ["repo"], steps: [] } } };
-assert.equal(logic.workflowTemplate("fix-issue", collidingCatalog).name, "fix-issue-2");
-assert.deepEqual(logic.workflowTemplate("fix", null).projects, []);
+const collidingCatalog = { ...baseConfig, workflows: { name: { projects: ["repo"], steps: [] } } };
+assert.equal(logic.workflowTemplate("rework", collidingCatalog, say).name, "name-2");
+assert.deepEqual(logic.workflowTemplate("rework", null).projects, []);
 assert.throws(() => logic.workflowTemplate("unknown-kind", baseConfig), /unknown workflow template/);
 
 // applyWorkflowEdit: preserve unknown fields, no mutation, all input & step types
