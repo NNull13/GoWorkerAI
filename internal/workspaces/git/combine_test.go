@@ -80,6 +80,15 @@ func symlink(target, name string) edit {
 	}
 }
 
+func folder(name string) edit {
+	return func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func none(*testing.T, string) {}
 
 // contents maps each file of a workspace to what it holds. A symbolic link has
@@ -365,6 +374,12 @@ func TestCombine(t *testing.T) {
 			want:   map[string]string{".gitignore": "*.txt\n", "new.txt": "new\n"},
 		},
 		{
+			name:   "empty folder in place of a file",
+			before: folder("new/deep"),
+			works:  []edit{put("new", "new\n")},
+			want:   map[string]string{"new": "new\n"},
+		},
+		{
 			name:  "unusual names",
 			works: []edit{put("a\tb\nc", "x\n"), put(":(top)ñ *", "y\n")},
 			want:  map[string]string{"a\tb\nc": "x\n", ":(top)ñ *": "y\n"},
@@ -503,10 +518,10 @@ func TestCombineSurvivesAKill(t *testing.T) {
 	t.Parallel()
 	const files = 1500
 	w := newTask(t, combineRepo(t))
-	many := func(folder string) edit {
+	many := func(name string) edit {
 		return func(t *testing.T, dir string) {
 			for i := range files / 2 {
-				put(fmt.Sprintf("%s/%d.txt", folder, i), folder)(t, dir)
+				put(fmt.Sprintf("%s/%d.txt", name, i), name)(t, dir)
 			}
 		}
 	}
@@ -537,10 +552,10 @@ func TestCombineSurvivesAKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := contents(t, w.path)
-	for _, folder := range []string{"first", "second"} {
+	for _, name := range []string{"first", "second"} {
 		for i := range files / 2 {
-			if name := fmt.Sprintf("%s/%d.txt", folder, i); got[name] != folder {
-				t.Fatalf("%s = %q", name, got[name])
+			if file := fmt.Sprintf("%s/%d.txt", name, i); got[file] != name {
+				t.Fatalf("%s = %q", file, got[file])
 			}
 		}
 	}
@@ -562,6 +577,7 @@ func TestCombineRefusesAnotherWorkspace(t *testing.T) {
 		{name: "deleted file", since: remove("bin.dat")},
 		{name: "new file where a work has a folder", since: put("new", "mine\n")},
 		{name: "folder where a work has a file", since: edits(remove("a.txt"), put("a.txt/mine", "mine\n"))},
+		{name: "new file and new ignore rules", since: put("mine.txt", "mine\n"), work: put(".gitignore", "*.log\n")},
 		{name: "part of the result", since: put("a.txt", "two\n")},
 		{name: "ignored file of a work", before: edits(ignoring, put("x.log", "mine\n")), work: edits(put(".gitignore", ""), put("x.log", "x\n"))},
 		{name: "ignored folder in place of a file", before: edits(ignoring, put("build/mine", "mine\n")), work: edits(put(".gitignore", ""), put("build", "x\n"))},
@@ -626,6 +642,24 @@ func TestCombineRefusesOtherWorks(t *testing.T) {
 	}
 }
 
+// The files that Combine writes have the line endings that the project asks for.
+func TestCombineKeepsLineEndings(t *testing.T) {
+	t.Parallel()
+	project := combineRepo(t)
+	gitIn(t, project, "config", "core.autocrlf", "true")
+	w := newTask(t, project)
+	works := w.split(t, put("a.txt", "two\r\n"), put("new.txt", "new\r\n"))
+	for range 2 {
+		if err := w.combine(t.Context(), works); err != nil {
+			t.Fatal(err)
+		}
+		got := contents(t, w.path)
+		if got["a.txt"] != "two\r\n" || got["new.txt"] != "new\r\n" || got["dir/one.txt"] != "one\r\n" {
+			t.Fatalf("files = %q", got)
+		}
+	}
+}
+
 func TestCombineCancelled(t *testing.T) {
 	t.Parallel()
 	w := newTask(t, combineRepo(t))
@@ -668,6 +702,9 @@ func TestCombineTrustsNoWorkspace(t *testing.T) {
 		armRepository(t, dir, program)
 	}
 	put(".gitattributes", "* filter=evil merge=union\n")(t, w.path)
+	// A repository inside the workspace is a submodule for git.
+	gitIn(t, w.path, "clone", "-q", repo(t), "lib")
+	armRepository(t, filepath.Join(w.path, "lib"), program)
 	arm(t, w.path)
 	_ = os.Remove(mark)
 	works := w.split(t,
@@ -688,7 +725,7 @@ func TestCombineTrustsNoWorkspace(t *testing.T) {
 	if !missing(mark) {
 		t.Fatal("the daemon ran a program of a workspace")
 	}
-	if got := contents(t, w.path); got["lines.txt"] != "x\n" || got["dir/one.txt"] != "y\n" {
+	if got := contents(t, w.path); got["lines.txt"] != "x\n" || got["dir/one.txt"] != "y\n" || got["lib/a.txt"] != "two\n" {
 		t.Errorf("files = %q", got)
 	}
 }
