@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+// startSlack is how long before its record a process may have started. It covers
+// a busy machine, and is short so that a clock that was set does not mislead.
+const startSlack = 10 * time.Second
+
+// clockError is how much later than its record a process may seem to have
+// started, because the kernel rounds both times.
+const clockError = 50 * time.Millisecond
+
 type recordsKey struct{}
 
 // WithRecords returns a context under which Run keeps a file in dir for each
@@ -54,10 +62,14 @@ func endLeftover(path string) error {
 	if err != nil || pid <= 1 {
 		return fmt.Errorf("process: %s does not name a process", path)
 	}
+	started, err := startedAt(pid)
+	ours := err == nil && started == string(recorded)
 	if len(recorded) == 0 && !groupGone(pid) {
-		return fmt.Errorf("process %d may be of the previous daemon, which was killed while it started it: %w", pid, ErrUncertain)
+		if ours, err = startedForRecord(pid, path); err != nil || !ours {
+			return errors.Join(fmt.Errorf("process %d may be of the previous daemon, which was killed while it started it: %w", pid, ErrUncertain), err)
+		}
 	}
-	if started, err := startedAt(pid); err == nil && started == string(recorded) {
+	if ours {
 		_ = syscall.Kill(-pid, syscall.SIGTERM)
 		if !awaitGone(pid, DefaultTermGrace) {
 			_ = syscall.Kill(-pid, syscall.SIGKILL)
@@ -67,6 +79,24 @@ func endLeftover(path string) error {
 		}
 	}
 	return os.Remove(path)
+}
+
+// startedForRecord reports whether pid is the process that the empty record in
+// path was made for. That process had the number when the file was written, so
+// one with the number that started before the file is the same. One that seems
+// to have started later, or long before, proves nothing: the clock may have
+// been set.
+func startedForRecord(pid int, path string) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	started, err := startTime(pid)
+	if err != nil {
+		return false, err
+	}
+	before := info.ModTime().Sub(started)
+	return before >= -clockError && before <= startSlack, nil
 }
 
 func awaitGone(pgid int, d time.Duration) bool {

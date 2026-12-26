@@ -20,12 +20,16 @@ func TestEndLeftovers(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		record    func(started string) string
+		written   time.Duration // when the record was written, from the start of the process
 		wantEnd   bool
 		uncertain bool
 	}{
-		{"the recorded process", func(started string) string { return started }, true, false},
-		{"another process with its number", func(started string) string { return started + "0" }, false, false},
-		{"an unfinished record", func(string) string { return "" }, false, true},
+		{"the recorded process", func(started string) string { return started }, 0, true, false},
+		{"another process with its number", func(started string) string { return started + "0" }, 0, false, false},
+		{"an unfinished record", func(string) string { return "" }, 0, true, false},
+		{"an unfinished record on a busy machine", func(string) string { return "" }, 5 * time.Second, true, false},
+		{"an unfinished record from before the process", func(string) string { return "" }, -time.Minute, false, true},
+		{"an unfinished record from long after the start", func(string) string { return "" }, time.Minute, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "processes")
@@ -37,6 +41,7 @@ func TestEndLeftovers(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
+			written := time.Now().Add(tt.written)
 			ended := make(chan struct{})
 			go func() { _ = cmd.Wait(); close(ended) }()
 			t.Cleanup(func() { _ = cmd.Process.Kill(); <-ended })
@@ -46,6 +51,9 @@ func TestEndLeftovers(t *testing.T) {
 			}
 			path := filepath.Join(dir, strconv.Itoa(cmd.Process.Pid))
 			if err := os.WriteFile(path, []byte(tt.record(started)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, written, written); err != nil {
 				t.Fatal(err)
 			}
 

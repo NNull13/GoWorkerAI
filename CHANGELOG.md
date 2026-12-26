@@ -6,6 +6,7 @@ User-visible changes on `develop`.
 
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.
 - A task goes on when an agent does its work but writes its answer badly, such as without a quote: it is asked for the answer once more.
+- Work goes on by itself also when the daemon is killed in the instant when it starts an agent. Before, every task that was running stayed `interrupted` until a person recovered it.
 - A task recovers after the daemon is killed while Claude Code uses a connection. The file left behind made it fail.
 - **Share your setup** in one file, from **Settings**: the team, the workflows, the tools, the skills and the rules, without keys, accounts or folders. A teammate opens it in **Settings**, or in the first run, looks at what it brings, code included, says where the projects are and which accounts to use, and has the same team. It never takes the place of something with the same name unless you say so, and its triggers only start if you turn them on.
 - Give each member its **skills**, the guides in Markdown that it reads when they help: in the form of a member in **Team**, write one, open `.md` files or a folder with a `SKILL.md`, and choose which ones it has. Before, only a manifest could add them.
