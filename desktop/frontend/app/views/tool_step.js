@@ -192,8 +192,9 @@ function toolStepFields(step) {
   return nodes.filter(Boolean);
 }
 
-// stepInput is one input of a tool, or of the workflow that gets the work, with what it receives.
-function stepInput(step, input, sources) {
+// stepInput is one input of a tool, or of the workflow that gets the work, with what it receives
+// and a note about it.
+function stepInput(step, input, sources, note) {
   const id = `tool-step-${step.uid}-${input.name}`;
   const value = step.with[input.name];
   const redraw = (next) => {
@@ -218,7 +219,9 @@ function stepInput(step, input, sources) {
   const fixed = value && "fixed" in value && exampleValue(`${id}-value`, input, value.fixed, (next) => { step.with[input.name] = { fixed: next }; });
   if (fixed) fixed.setAttribute("aria-label", t("tool_step.fixed_value", { name: input.name }));
   const problem = build("p", { id: `step-input-error-${step.uid}-${input.name}`, className: "field-error dynamic-field-error", role: "alert", hidden: true });
-  return build("div", { className: "example-field" }, build("label", { htmlFor: id }, input.name), build("div", { className: "tool-step-value" }, select, fixed, problem), input.description && element("small", "", input.description));
+  const words = note && build("p", { id: `${id}-note`, className: "step-input-note" }, note);
+  if (words) select.setAttribute("aria-describedby", `${id}-note`);
+  return build("div", { className: "example-field" }, build("label", { htmlFor: id }, input.name), build("div", { className: "tool-step-value" }, select, fixed, words, problem), input.description && element("small", "", input.description));
 }
 
 // unseenWarning says that what the tool sends goes out without a person, and offers a review before it.

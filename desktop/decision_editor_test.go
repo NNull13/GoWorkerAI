@@ -314,7 +314,7 @@ function flowPage(config, name, lang = "en") {
     return { add() {}, remove() {}, toggle: (name, on) => { (this.on ??= {})[name] = on; } };
   } });
   Object.assign(context.FakeNode.prototype, { querySelector(name) { return byClass(name.slice(1), this)[0]; }, querySelectorAll: () => [], showModal() { this.open = true; }, close() { this.onclose?.(); } });
-  Object.assign(context, { Intl, currentConfig: config, workflowEditorState: null });
+  Object.assign(context, { Intl, TextEncoder, currentConfig: config, workflowEditorState: null });
   load(context, ...process.argv.slice(1));
   Object.assign(context, { addHint() {}, focusFlow: (uid, ...selectors) => { lastFocus = [uid, ...selectors]; } });
   const state = context.workflowEditorState = context.buildInitialEditorState(name, null, null);

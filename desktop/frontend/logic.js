@@ -4626,6 +4626,7 @@
     sendRefusal,
     workflowFieldForPath,
     configReason,
+    utf8ByteLength,
     isValidManifestId,
     providerChoices,
     usableProviders,

@@ -5,6 +5,8 @@
 // the step, so the steps and the decisions after it read it like any other.
 
 const itemSource = "item:";
+// The most bytes of what comes back from the tasks.
+const maxSentAnswer = 65536;
 
 // sendToEditor reads the settings of a send step. Its values stay as the configuration writes them
 // until linkSends ties them to their fields.
@@ -17,13 +19,13 @@ function sendToEditor(step) {
 // syncSendStep gives the step the answers that come back. A field that stays is still the same one.
 function syncSendStep(step) {
   const back = step.wait ? [["succeeded", "integer"], ["failed", "integer"], ["ok", "boolean"], ...(step.forEach ? [] : ["task", "status", "branch", "result"].map((name) => [name, "string"]))] : [];
-  step.outputFields = [["total", "integer"], ...back].map(([name, type]) => ({ ...schemaToEditorField(name, { type, required: true }), uid: step.outputFields.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
+  step.outputFields = [["total", "integer"], ...back].map(([name, type]) => ({ ...schemaToEditorField(name, { type, required: true, max_bytes: maxSentAnswer }), uid: step.outputFields.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
 }
 
 // sendInputs lists what the workflow that gets the work asks for. The kinds must be the same ones.
 function sendInputs(step) {
   return Object.entries(currentConfig?.workflows?.[step.target]?.inputs ?? {}).sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, { type, required, enum: choices }]) => ({ name, type, optional: !required, choices, exact: true }));
+    .map(([name, { type, required, enum: choices, max_bytes: most }]) => ({ name, type, optional: !required, choices, most, exact: true }));
 }
 
 // sendLists lists the lists that an agent always answers before the step.
@@ -42,6 +44,36 @@ function sendSourcesFor(step, input) {
   const items = (listOfSend(step)?.field.fields ?? []).filter((field) => field.name.trim() && fitsInput(input, typeOfField(field)))
     .map((field) => [itemSource + field.uid, inputLabelText(field.name.trim()), t("send_step.from.item"), `item.${field.name.trim()}`]);
   return [...items, ...toolSourcesFor(step, input)];
+}
+
+// sourceField finds the field that an input receives, and whether each item of the list has its own.
+function sourceField(step, key) {
+  const ofItem = key.startsWith(itemSource);
+  const fields = ofItem ? listOfSend(step)?.field.fields ?? []
+    : [workflowEditorState.inputs, ...GoWorkerLogic.placedSteps(workflowEditorState.steps).map((place) => place.step.outputFields)].flat();
+  const field = fields.find(({ uid }) => uid === (ofItem ? key.slice(itemSource.length) : key));
+  return field && { field, ofItem, most: Number(field.max_bytes) || (workflowEditorState.inputs.includes(field) ? 4000 : 2000) };
+}
+
+// sendInputNote says what can go wrong with what an input receives, as {text, refused}, or null. The
+// daemon refuses a part that an item may lack when the input is required, and warns of the rest: a
+// longer text, or a value that is not one of the options.
+function sendInputNote(step, input) {
+  const value = step.with[input.name];
+  const source = sourceField(step, value ? value.source ?? "" : sameName(input));
+  if (!source) return null;
+  const { field, ofItem, most } = source;
+  const params = { name: field.name.trim(), target: step.target };
+  if (!input.optional && !field.required) return { text: t(ofItem ? "send_step.note.item_missing" : "send_step.note.missing", params), refused: ofItem };
+  const choices = field.kind === "choice" ? fieldChoices(field) : null;
+  if (input.choices) {
+    const others = (choices ?? []).filter((choice) => !input.choices.map(String).includes(choice));
+    if (choices && !others.length) return null;
+    return { text: others.length ? t("send_step.note.other_choices", { ...params, choices: joinNames(others) }) : t("send_step.note.choices", { ...params, choices: joinNames(input.choices.map(String), "disjunction") }) };
+  }
+  const longest = choices ? Math.max(0, ...choices.map((choice) => GoWorkerLogic.utf8ByteLength(choice))) : most;
+  if (input.type !== "string" || !input.most || longest <= input.most) return null;
+  return { text: t("send_step.note.longer", { ...params, most: formatNumber(input.most), can: formatNumber(longest) }) };
 }
 
 // linkSends ties the list and what the tasks receive to their fields, so that they follow when a
@@ -114,7 +146,9 @@ function sendStepProblem(step) {
   if (refused) return { field: "target", text: refused };
   if (step.forEach && !listOfSend(step)) return { field: "list", text: t("send_step.list_gone") };
   const missing = sendInputs(step).find((input) => !input.optional && !isGiven(step.with[input.name], sendSourcesFor(step, input), input));
-  return missing ? { field: "input", input: missing.name, text: t("tool_step.input_required", { name: missing.name }) } : null;
+  if (missing) return { field: "input", input: missing.name, text: t("tool_step.input_required", { name: missing.name }) };
+  const refusedInput = sendInputs(step).map((input) => ({ field: "input", input: input.name, note: sendInputNote(step, input) })).find(({ note }) => note?.refused);
+  return refusedInput ? { field: "input", input: refusedInput.input, text: refusedInput.note.text } : null;
 }
 
 // askForList puts an agent right before the step that divides the work into a list of tasks.
@@ -178,7 +212,7 @@ function sendStepFields(step) {
   const inputs = sendInputs(step);
   if (step.target) {
     nodes.push(stepBlock("tool-step-in", t(step.forEach ? "send_step.in_each" : "send_step.in"), t(inputs.length ? "tool_step.in_hint" : "send_step.in_nothing"),
-      ...inputs.map((input) => stepInput(step, input, sendSourcesFor(step, input)))));
+      ...inputs.map((input) => stepInput(step, input, sendSourcesFor(step, input), sendInputNote(step, input)?.text))));
   }
   nodes.push(stepBlock("tool-step-out", t("tool_step.out"), t("tool_step.out_hint"), element("p", "tool-step-fields", step.outputFields.map(({ name }) => name).join(", "))), sendOptions(step, redraw));
   return nodes;

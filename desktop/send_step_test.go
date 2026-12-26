@@ -263,3 +263,54 @@ same(saved(page).workflows["split-task"].steps[1], { id: "send", type: "workflow
 assert.equal(daemonSays(saved(page)), "");
 `)
 }
+
+// What may not fit in the other workflow shows next to its field, and only a part that an item may
+// lack stops the publication.
+func TestSendStepNotes(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, `
+const field = (name, more) => ({ name, ...text(80, { required: true }), ...more });
+const missing = /may come without “from”/, late = /“from” may be missing/;
+for (const [name, target, from, want, refused] of [
+  ["it fits", { required: true, max_bytes: 80 }, {}, null],
+  ["longer", { max_bytes: 10 }, {}, /“from” can have up to 80 bytes, and build takes 10/],
+  ["optional to optional", {}, { required: false }, null],
+  ["optional to required", { required: true }, { required: false }, missing, true],
+  ["choices that fit", { enum: ["a", "b"] }, { enum: ["b"] }, null],
+  ["other choices", { enum: ["a", "b"] }, { enum: ["b", "c", "d"] }, /build does not take c and d/],
+  ["any text to choices", { enum: ["a", "b"] }, {}, /build only takes a or b/],
+  ["choices are as long as the longest one", { max_bytes: 4 }, { enum: ["ñandú"] }, /up to 7 bytes, and build takes 4/],
+  ["short choices", { max_bytes: 4 }, { enum: ["yes"] }, null],
+  ["numbers", { type: "integer", max_bytes: undefined, required: true }, { type: "integer", max_bytes: undefined }, null],
+  ["numbers to choices", { type: "integer", max_bytes: undefined, enum: ["1", "2"] }, { type: "integer", max_bytes: undefined, enum: ["2", "3"] }, /build does not take 3/],
+]) {
+  const input = { ...text(80), ...target };
+  for (const each of [true, false]) {
+    const config = base([
+      agent("split", "reader", { output: { fields: [each ? list({ fields: [field("from", from)] }) : field("from", from)] } }),
+      { id: "send", type: "workflow", workflow: "build", ...(each && { for_each: "split.tasks" }), with: { to: { from: each ? "item.from" : "split.from" } } },
+    ]);
+    config.workflows.build = { projects: ["app"], inputs: { to: input }, steps: [agent("work", "reader")] };
+    const page = flowPage(config, "plan");
+    const send = page.state.steps[1];
+    const note = page.context.sendInputNote(send, page.context.sendInputs(send)[0]);
+    const words = !each && want === missing ? late : want;
+    if (words) assert.match(note.text, words, name);
+    else assert.equal(note, null, name);
+    const shown = page.byClass("step-input-note", page.card(send.uid));
+    same(shown.map((node) => node.children[0]), note ? [note.text] : [], name);
+    const problem = page.context.sendStepProblem(send);
+    same(problem && [problem.field, problem.input], refused && each ? ["input", "to"] : null, name);
+    // The daemon never refuses what the editor takes.
+    if (!problem) assert.equal(daemonSays(saved(page)), "", name);
+  }
+}
+
+// The data of the task with the same name goes by itself, and it may not fit either.
+const page = flowPage(base([{ id: "send", type: "workflow", workflow: "implement" }], { task: text(9000) }), "plan");
+const [send] = page.state.steps;
+assert.match(page.context.sendInputNote(send, page.context.sendInputs(send).find(({ name }) => name === "task")).text, /“task” may be missing/);
+page.state.inputs[0].required = true;
+assert.match(page.context.sendInputNote(send, page.context.sendInputs(send).find(({ name }) => name === "task")).text, /up to 9,000 bytes, and implement takes 8,000/);
+`)
+}

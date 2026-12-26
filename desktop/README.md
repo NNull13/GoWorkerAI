@@ -53,7 +53,7 @@ If you started without a project, use **Connect a project** in Team, Workflows, 
 2. Choose one task, or one task for each item of a list that an earlier agent answers. When there is no list, **Ask an agent for a list** adds that agent before the step. In the answers of an agent, a **List** has its most items, up to 50, and what each item holds.
 3. Say what each task receives. Data with the same name goes by itself.
 
-Under **More options**, the task can go on without waiting, a failed task can stop it or not, and the work can go to another project. The types of the data must be the same. The editor does not compare their length limits, so an item that is too long for the other workflow makes the step fail when it runs.
+Under **More options**, the task can go on without waiting, a failed task can stop it or not, and the work can go to another project. The types of the data must be the same. A part that an item may lack cannot fill something that the other workflow always needs: tick **Always** next to that part. When a text can be longer than the other workflow takes, or a value may not be one of its choices, the editor says so next to the field and you can still publish. If one like that arrives, the step fails.
 
 The page of the task shows what each step sent, how each task goes, who works on it, and how many it still waits for. A task that another one sent links to it. Cancelling a task also stops the tasks it waits for, and the window lists them before you confirm.
 

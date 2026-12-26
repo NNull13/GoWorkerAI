@@ -2215,6 +2215,7 @@ i.work-other { background: var(--line-strong); }
 .tool-step-pick { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-2) var(--s-4); }
 .tool-step-pick > .form-field { flex: 1 1 220px; }
 .tool-step-value { display: grid; gap: 6px; min-width: 0; }
+.step-input-note { color: var(--amber); font-size: var(--t-xs); overflow-wrap: anywhere; }
 .tool-step-fields { font: 500 var(--t-s) var(--mono); overflow-wrap: anywhere; }
 
 /* The setup that people share */
