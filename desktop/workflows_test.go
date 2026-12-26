@@ -428,15 +428,21 @@ func TestReworkTemplate(t *testing.T) {
 	t.Parallel()
 	runSendPage(t, parallelPage+`
 for (const [lang, id, steps] of [["en", "correct-until-right", ["make", "review", "approval"]], ["es", "corregir-hasta-que-este-bien", ["hacer", "revisar", "aprobacion"]]]) {
-  const page = flowPage(base([agent("work", "reader")]), "plan", lang);
-  page.state = page.context.workflowEditorState = page.context.buildInitialEditorState("", "rework", null);
-  page.context.renderEditorSteps();
-  assert.equal(publishes(page), true, lang);
-  const config = saved(page);
-  assert.equal(daemonSays(config), "", lang);
-  const [make, review, approval] = config.workflows[id].steps;
-  same([make.id, review.id, approval.id], steps);
-  same([review.rework.step, review.rework.max_rounds, approval.revise], [make.id, 2, make.id]);
+  for (const hasCheck of [false, true]) {
+    const source = base([agent("work", "reader")]);
+    if (hasCheck) source.projects.app.check = { argv: ["true"] };
+    const page = flowPage(source, "plan", lang);
+    page.state = page.context.workflowEditorState = page.context.buildInitialEditorState("", "rework", null);
+    page.context.renderEditorSteps();
+    assert.equal(publishes(page), true, lang);
+    const config = saved(page);
+    assert.equal(daemonSays(config), "", lang);
+    const [make, review, approval] = config.workflows[id].steps;
+    same([make.id, review.id, approval.id], steps);
+    same([review.rework.step, review.rework.max_rounds, approval.revise], [make.id, 2, make.id]);
+    assert.equal(make.check ?? false, hasCheck);
+    assert.equal(make.max_fix_attempts ?? 0, hasCheck ? 2 : 0);
+  }
 }
 `)
 }

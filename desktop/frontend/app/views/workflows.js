@@ -293,6 +293,7 @@ function stepToEditorStep(step) {
     originalId: step?.id || "",
     role: step?.role || "",
     crossProvider: step?.cross_provider === true,
+    check: step?.check === true,
     prompt: step?.prompt ?? "",
     from: Array.isArray(step?.from) ? [...step.from] : [],
     of: Array.isArray(step?.of) ? [...step.of] : [],
@@ -901,7 +902,7 @@ function agentStepFields(stepObj) {
   promptField.append(stepProblem("prompt"));
 
   const { list, index } = placeOf(stepObj);
-  const beforeCheck = list[index + 1]?.type === "check" || stepObj.max_fix_attempts !== "";
+  const beforeCheck = stepObj.check || list[index + 1]?.type === "check" || stepObj.max_fix_attempts !== "";
   return [
     buildMemberField(stepObj), promptField,
     ...receivesBlock(stepObj), handsOverBlock(stepObj), ...loopBlock(stepObj), ...(beforeCheck ? [fixBlock(stepObj)] : []),
@@ -1194,6 +1195,7 @@ function editorStateToEditPayload(state, forPreview = false) {
       type: "agent",
       profile: s.profile,
       role: s.role,
+      ...(s.check && { check: true }),
       prompt: s.prompt,
       from: [...s.from],
       output: validOutputFields.length > 0
