@@ -781,6 +781,28 @@ type TeamResponse struct {
 	Members []TeamMember `json:"members"`
 }
 
+// LimitsReport describes the latest usage readings for the real providers.
+type LimitsReport struct {
+	Providers []ProviderLimits `json:"providers"`
+}
+
+// ProviderLimits contains the status and last good reading of one provider.
+type ProviderLimits struct {
+	ID      string        `json:"id"`
+	State   string        `json:"state"`
+	ReadAt  *time.Time    `json:"read_at,omitempty"`
+	Plan    string        `json:"plan,omitempty"`
+	Windows []LimitWindow `json:"windows"`
+}
+
+// LimitWindow shows how much of a provider usage window has been used.
+type LimitWindow struct {
+	Group       string     `json:"group"`
+	Minutes     int        `json:"minutes"`
+	UsedPercent float64    `json:"used_percent"`
+	ResetsAt    *time.Time `json:"resets_at,omitempty"`
+}
+
 // ProviderReport describes the latest connection checks and active quota pauses.
 type ProviderReport struct {
 	CheckedAt time.Time  `json:"checked_at"`

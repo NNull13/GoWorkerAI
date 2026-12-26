@@ -1,14 +1,66 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 )
+
+func TestLimitsRoute(t *testing.T) {
+	t.Parallel()
+	h := hub.New(hub.Deps{
+		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": func(context.Context) agents.Connection {
+			return agents.Connection{Installed: true, Auth: agents.AuthSignedIn}
+		}},
+		LimitReaders: map[string]agents.LimitReader{"codex": func(context.Context) (agents.Limits, error) {
+			return agents.Limits{Plan: "plus", Windows: []agents.LimitWindow{{Minutes: 300, UsedPercent: 31.26}}}, nil
+		}},
+	})
+	handler := NewHandler(h, nil, testOperatorToken)
+	for _, tt := range []struct {
+		method, path string
+		operator     bool
+		want         int
+	}{
+		{http.MethodGet, "/limits", false, http.StatusUnauthorized},
+		{http.MethodPost, "/limits", true, http.StatusMethodNotAllowed},
+		{http.MethodGet, "/limits?refresh=0", true, http.StatusBadRequest},
+		{http.MethodGet, "/limits?refresh=1&refresh=1", true, http.StatusBadRequest},
+		{http.MethodGet, "/limits?refresh=1", true, http.StatusOK},
+	} {
+		r := httptest.NewRequest(tt.method, tt.path, http.NoBody)
+		if tt.operator {
+			r = operatorRequest(tt.method, tt.path, nil)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tt.want {
+			t.Fatalf("%s %s = %d %s, want %d", tt.method, tt.path, w.Code, w.Body, tt.want)
+		}
+		if tt.want == http.StatusOK {
+			var report client.LimitsReport
+			if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil || len(report.Providers) != 3 || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("limits = %s, %v", w.Body, err)
+			}
+			row := report.Providers[0]
+			if row.ID != "codex" || row.Plan != "plus" || row.State != "ok" || row.ReadAt == nil ||
+				len(row.Windows) != 1 || row.Windows[0].UsedPercent != 31.3 || row.Windows[0].ResetsAt != nil {
+				t.Fatalf("codex = %+v", row)
+			}
+			if !strings.Contains(w.Body.String(), `"windows":[]`) || strings.Contains(w.Body.String(), `"resets_at"`) {
+				t.Fatalf("limits = %s", w.Body)
+			}
+		}
+	}
+}
 
 func TestProviderQueryValidation(t *testing.T) {
 	s := &server{}

@@ -34,7 +34,7 @@ func withOutput(ctx context.Context, args []string, globals string) (context.Con
 // to give.
 func readsJSONFlag(args []string) bool {
 	switch args[0] {
-	case "inbox", "next", "team", "report", "init", "diff", "logs", "version":
+	case "inbox", "next", "team", "limits", "report", "init", "diff", "logs", "version":
 		return true
 	case "config":
 		return len(args) > 1 && args[1] == "validate"

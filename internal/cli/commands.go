@@ -76,6 +76,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return inboxCommand(ctx, c, args, globals)
 	case "recover":
 		return recoverCommand(ctx, c, args[1:])
+	case "limits":
+		return limitsReport(ctx, c, args[1:], os.Stdout)
 	case "usage":
 		return usageReport(ctx, c, args[1:])
 	case "report":

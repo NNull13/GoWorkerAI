@@ -39,7 +39,12 @@ func daemonDeps(stateDir string) serveDeps {
 	files := statedir.New(stateDir, "")
 	workshop := code.New(files.Tools(), (&access.Access{Files: files}).Secret)
 	return serveDeps{
-		Dir:            stateDir,
+		Dir: stateDir,
+		LimitReaders: map[string]agents.LimitReader{
+			"codex":       func(ctx context.Context) (agents.Limits, error) { return codex.Limits(ctx, "codex") },
+			"claude":      func(ctx context.Context) (agents.Limits, error) { return claude.Limits(ctx, "claude") },
+			"antigravity": func(ctx context.Context) (agents.Limits, error) { return antigravity.Limits(ctx, "agy") },
+		},
 		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": codex.Connection, "claude": claude.Connection, "antigravity": antigravity.Connection},
 		NewBrokerForHub: func(getHub func() *hub.Hub) sessions.BrokerFactory {
 			return func(c workflows.Catalog, a tools.Auditor, task tasks.Task) *tools.Broker {

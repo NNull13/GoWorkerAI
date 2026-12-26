@@ -84,6 +84,12 @@ func stubMux(rec *recorder) *http.ServeMux {
 	mux.HandleFunc("GET /approvals", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.ApprovalList{Approvals: []client.Approval{{ID: "a_1", TaskID: "t_2", Hash: "fullhash", State: client.ApprovalPending, Subject: json.RawMessage(`{}`), ExpiresAt: at}}})
 	}))
+	mux.HandleFunc("GET /limits", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r, r.URL.RawQuery)
+		reply(w, http.StatusOK, client.LimitsReport{Providers: []client.ProviderLimits{{
+			ID: "codex", State: "ok", Windows: []client.LimitWindow{{Minutes: 300, UsedPercent: 26.5}},
+		}}})
+	})
 	mux.HandleFunc("GET /hub", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		revision := "rev1"
 		reply(w, 200, client.HubStatus{Revision: &revision, ActiveTasks: []string{"t_1", "t_2"}, MaxSlots: 3, Queued: 3})
@@ -128,6 +134,13 @@ func stubMux(rec *recorder) *http.ServeMux {
 			return
 		}
 		reply(w, 200, client.Task{ID: "t_1", Status: client.TaskReady})
+	}))
+	mux.HandleFunc("POST /tasks/{id}/resolve", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "t_done" {
+			reply(w, 409, client.ErrorResponse{Code: "CONFLICT", Message: "no delivery conflict"})
+			return
+		}
+		reply(w, 200, client.Task{ID: "t_fix", Status: client.TaskReady, Resolves: r.PathValue("id"), ResolvedBy: []string{"t_followup"}})
 	}))
 	mux.HandleFunc("POST /tasks/{id}/deliver", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") == "t_conflict" {
@@ -324,6 +337,39 @@ func TestCancelAndResume(t *testing.T) {
 	}
 	if !rec.has("POST /tasks/t_2/cancel") || !rec.has("POST /tasks/t_2/repin") || !rec.has("POST /resume") {
 		t.Fatalf("requests = %v", rec.reqs)
+	}
+}
+
+func TestResolveRoute(t *testing.T) {
+	b, rec := newStubBackend(t)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, Native{})
+	for _, tt := range []struct {
+		id, body string
+		status   int
+		want     string
+	}{
+		{"t_conflict", `{"into":"develop"}`, http.StatusOK, `"resolves":"t_conflict"`},
+		{"t_done", `{}`, http.StatusConflict, "CONFLICT"},
+		{"t_bad", `{"into":`, http.StatusBadRequest, ""},
+		{"t_large", `{"into":"` + strings.Repeat("a", client.MaxResolveConflictBytes) + `"}`, http.StatusBadRequest, ""},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tasks/"+tt.id+"/resolve", strings.NewReader(tt.body)))
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("resolve %s = %d %s, want %d %s", tt.id, w.Code, w.Body, tt.status, tt.want)
+		}
+		if tt.status == http.StatusOK && (!strings.Contains(w.Body.String(), `"id":"t_fix"`) || !strings.Contains(w.Body.String(), `"resolved_by":["t_followup"]`)) {
+			t.Errorf("mapped task = %s", w.Body)
+		}
+	}
+	rec.mu.Lock()
+	got := rec.body["POST /tasks/t_conflict/resolve"]
+	rec.mu.Unlock()
+	if got != `{"into":"develop"}` {
+		t.Errorf("forwarded body = %s", got)
+	}
+	if rec.has("POST /tasks/t_bad/resolve") || rec.has("POST /tasks/t_large/resolve") {
+		t.Fatal("invalid body reached daemon")
 	}
 }
 
@@ -845,6 +891,24 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/usage?days=999", http.NoBody))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_REQUEST") {
 		t.Fatalf("invalid days = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestLimitsRouteForwardsRefresh(t *testing.T) {
+	b, rec := newStubBackend(t)
+	h := NewAssetHandler(http.NotFoundHandler(), b, Native{})
+	for _, query := range []string{"", "refresh=1"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/limits?"+query, http.NoBody))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"used_percent":26.5`) {
+			t.Fatalf("GET /limits?%s = %d %s", query, w.Code, w.Body)
+		}
+		rec.mu.Lock()
+		got := rec.body["GET /limits"]
+		rec.mu.Unlock()
+		if got != query {
+			t.Errorf("query = %q, want %q", got, query)
+		}
 	}
 }
 

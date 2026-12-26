@@ -27,6 +27,7 @@ Work
   logs             Show the logs of the steps of a task
   diff             Show the changes a task made
   team             Show the team members and their roles
+  limits           Show provider usage windows and when they reset
   usage            Show the tokens and cost used in the last days
 
 Decide

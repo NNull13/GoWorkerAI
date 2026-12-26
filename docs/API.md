@@ -220,6 +220,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | `operate` |
 | `GET /team` | `{members}`, the team roster sorted by name. See [Provider connections](#provider-connections). Each member has `name`, `role`, `description`, `profile`, `adapter`, `model`, `models`, `model_strategy`, `alternates`, `adapter_strategy`, `model_state`, `access`, `network`, `tools`, `mcp` (server names, never env or args), `skills`, `usage_7d`, and its load. `usage_7d` holds the usage of the last 7 days, and a value is `null` when unknown. The load is `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order). A task that may run on any member of its role is queued under each of them. | `operate` |
 | `GET /team/work` | What each member did in the tasks that ended lately. See [Work of the team](#work-of-the-team). | `operate` |
+| `GET /limits` | Provider subscription usage and reset times. See [Provider usage limits](#provider-usage-limits). | `operate` |
 | `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | `operate` |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | `operate` |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required |
@@ -348,6 +349,8 @@ A delivery records `delivery_started`, `delivered`, and `delivery_failed` events
 It fails with `409 CONFLICT` when the task has no work to deliver, was already delivered, or merges cleanly into the branch, and with `400 INPUT_INVALID` for a branch that does not exist. The new task cannot be copied: submitting its `base_task` with its `acceptance` fails with `400 INPUT_INVALID`, and recovering it with `retry` fails with `409 CONFLICT`. After it failed, was rejected or cancelled, or was recovered with `keep` or `discard`, this request creates a new one.
 
 It records a `conflict_returned` event on the original task, with `{task, into}`. The `queued` event of the new task holds in `resolve` the commits of both sides and the conflicting files.
+
+The desktop API forwards `POST /tasks/{id}/resolve` and returns the queued task in the desktop task format. Desktop tasks include `resolves` and `resolved_by` when the daemon supplies them.
 
 ### Event feed
 
@@ -562,3 +565,11 @@ The pause and resume routes take no body and return `{"accepted":true}`. Both ro
 `GET /team` returns `alternates`, each with `adapter` and `model`, and `adapter_strategy` when the profile has more than one provider. It returns `models` in profile order, and `model_strategy` when the profile has more than one model. `model` is the first configured model, or an empty string for the adapter default. `model_state` lists each named model with its observed quota state. `max_parallel` is 1 unless the member sets it.
 
 `GET /providers` returns `checked_at` and a `providers` array ordered as codex, claude, antigravity, and fake. Each row contains `id`, `installed`, nullable `version`, `auth`, nullable `login_command`, `quota`, and `models` (named models in the active configuration, sorted by name). Each model entry includes `model` and the same quota fields as the provider. An adapter with named models shows available quota while any named model is available. When all are exhausted, the adapter shows the earliest reset. Available quota has only `state`; an active pause also has `exhausted_at`, `renews_at`, and `reason`. Times are UTC. Connection results are cached for 60 seconds; quota is read on each request. Model exhaustion is tracked in memory and relearned after a daemon restart: until a model is refused again, only pauses of tasks still waiting for a limit mark it exhausted. `refresh=1` requests a fresh connection check, subject to a five-second cooldown. Other query parameters are rejected. Responses have `Cache-Control: no-store`.
+
+## Provider usage limits
+
+`GET /limits` returns a `providers` array ordered as Codex, Claude and Antigravity. Each row has `id`, `state` and `windows`, plus `read_at` for a successful reading and `plan` when reported. Each window has `group` (empty for the default group), `minutes` (zero for an unknown duration), `used_percent` (0 to 100, rounded to one decimal place), and `resets_at` when known. Times are UTC and windows whose reset time has passed are omitted.
+
+The states are `ok`, `not_installed`, `signed_out`, `unsupported` and `unreadable`. If a reading fails, `unreadable` can still carry the last good windows and their original `read_at`. An uninstalled or signed-out CLI has no windows. Claude Code needs version 2.1.358 or later. If Claude fails to confirm it ran usage locally with zero turns, the daemon reports it as unsupported until restart.
+
+The daemon asks the signed-in CLIs for usage without starting a model request. It keeps good readings in memory for five minutes and retries failed readings after 30 seconds. `?refresh=1` requests a refresh after a 30-second cooldown. A request waits for the first report. Later requests return the last report while any update runs in the background. The desktop API forwards the same route. Responses from the daemon have `Cache-Control: no-store`.

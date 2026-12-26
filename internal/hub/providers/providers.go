@@ -20,12 +20,14 @@ type Monitor struct {
 	Store        storage.Store
 	Now          func() time.Time
 	Probes       map[string]func(context.Context) agents.Connection
+	LimitReaders map[string]agents.LimitReader
 	ProbeContext context.Context
 	Catalogs     *catalogs.Catalogs
 	quotas       modelQuotas
 	mu           sync.Mutex
 	cache        ProviderReport
 	flight       chan struct{}
+	limits       limitCache
 }
 
 // ProbeTimeout bounds one provider connection probe.

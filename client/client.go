@@ -59,8 +59,8 @@ type Client struct {
 }
 
 // New creates a client for socketPath, typically STATE_DIR/hub.sock.
-// It connects on the first request. Requests time out after 12 seconds and
-// callers can use a context for cancellation or an earlier deadline.
+// It connects on the first request. Most requests time out after 12 seconds.
+// Callers can use a context for cancellation or an earlier deadline.
 //
 // Every request carries the operator token that the daemon keeps next to the
 // socket (see OperatorTokenPath). The client reads the file on each request, so

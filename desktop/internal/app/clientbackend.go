@@ -158,6 +158,12 @@ func (b *ClientBackend) TeamWork(ctx context.Context, days int) (client.TeamWork
 	return work, b.mapError(err)
 }
 
+// Limits returns the daemon's provider usage report.
+func (b *ClientBackend) Limits(ctx context.Context, refresh bool) (client.LimitsReport, error) {
+	report, err := b.api.Limits(ctx, refresh)
+	return report, b.mapError(err)
+}
+
 // Providers returns the cached provider checks and active quota pauses; it never forces a probe.
 func (b *ClientBackend) Providers(ctx context.Context, refresh bool) (client.ProviderReport, error) {
 	report, err := b.api.Providers(ctx, refresh)
@@ -187,6 +193,12 @@ func (b *ClientBackend) Team(ctx context.Context) (teamView, error) {
 func (b *ClientBackend) CancelTask(ctx context.Context, id string) error {
 	_, err := b.api.CancelTask(ctx, id)
 	return b.mapError(err)
+}
+
+// ResolveConflict sends a delivery conflict back to the team.
+func (b *ClientBackend) ResolveConflict(ctx context.Context, id string, req client.ResolveConflictRequest) (task, error) {
+	value, err := b.api.ResolveConflict(ctx, id, req)
+	return viewTask(value), b.mapError(err)
 }
 
 // DeliverTask merges the work of a succeeded task into a local branch.

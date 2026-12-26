@@ -46,6 +46,7 @@ var commandUsage = map[string]string{
 	"reject":          usagePrefix + "reject TASK|APPROVAL --reason REASON [--hash HASH]",
 	"request-changes": usagePrefix + "request-changes TASK|APPROVAL [--hash HASH] --feedback TEXT|- | --feedback-file FILE|-",
 	"recover":         usagePrefix + "recover show|discard|keep|retry TASK",
+	"limits":          usagePrefix + "limits [--refresh] [--json]",
 	"usage":           usagePrefix + "usage [--days N]",
 	"team":            usagePrefix + "team [--json]",
 	"tools":           usagePrefix + "tools list | show NAME | save NAME FILE|- | check NAME | try NAME FILE|- | on NAME [--yes] | discard NAME | install go",

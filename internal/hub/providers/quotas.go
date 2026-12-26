@@ -72,6 +72,7 @@ func (h *Monitor) MarkQuota(adapter, model string, cause error) (QuotaKey, Quota
 	}
 	key := QuotaKey{adapter, model}
 	h.quotas.remember(key, window)
+	h.forgetLimits(adapter)
 	return key, window
 }
 

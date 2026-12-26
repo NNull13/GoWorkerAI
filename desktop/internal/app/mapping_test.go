@@ -28,6 +28,7 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		Steps:       steps, Deduplicated: true, Handled: true,
 		Source: "agent", ParentID: "t_0", BaseTask: "t_9", Superseded: true,
 		Decisions: decisions, Question: question,
+		Resolves: "t_conflict", ResolvedBy: []string{"t_followup"},
 	}
 	want := task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
@@ -38,6 +39,7 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		Steps:       steps, Deduplicated: true, Handled: true,
 		Source: "agent", ParentID: "t_0", BaseTask: "t_9", Superseded: true,
 		Decisions: decisions, Question: question,
+		Resolves: "t_conflict", ResolvedBy: []string{"t_followup"},
 	}
 	if got := viewTasks([]client.Task{ct}); !reflect.DeepEqual(got, []task{want}) {
 		t.Fatalf("viewTasks = %+v, want %+v", got, want)

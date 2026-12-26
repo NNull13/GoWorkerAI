@@ -109,6 +109,28 @@ func TestRecoveryRequests(t *testing.T) {
 	}
 }
 
+func TestLimitsRequest(t *testing.T) {
+	t.Parallel()
+	var uri string
+	c := &Client{http: &http.Client{Transport: deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		uri = r.Method + " " + r.URL.RequestURI()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"providers":[{"id":"codex","state":"ok","windows":[{"group":"","minutes":300,"used_percent":100}]}]}`))}, nil
+	})}}
+	for _, refresh := range []bool{false, true} {
+		report, err := c.Limits(t.Context(), refresh)
+		if err != nil || len(report.Providers) != 1 || len(report.Providers[0].Windows) != 1 || report.Providers[0].Windows[0].UsedPercent != 100 {
+			t.Fatalf("limits = %+v, %v", report, err)
+		}
+		want := "GET /limits"
+		if refresh {
+			want += "?refresh=1"
+		}
+		if uri != want {
+			t.Fatalf("request = %q, want %q", uri, want)
+		}
+	}
+}
+
 func TestProvidersRequest(t *testing.T) {
 	var path string
 	c := &Client{http: &http.Client{Transport: deadlineTransport(func(r *http.Request) (*http.Response, error) {

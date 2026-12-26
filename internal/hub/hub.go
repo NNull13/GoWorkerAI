@@ -45,6 +45,7 @@ import (
 // Deps supplies the ports and paths used by the hub.
 type Deps struct {
 	ProviderProbes map[string]func(context.Context) agents.Connection
+	LimitReaders   map[string]agents.LimitReader
 	ProbeContext   context.Context
 	BrokerFactory  sessions.BrokerFactory
 	NewBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker // For factories that need no attempt identity.
@@ -131,7 +132,7 @@ func New(deps Deps) *Hub {
 	h.Access = &access.Access{Store: db, Files: h.files, Now: now, PolicyLock: h.policy, ProbeTool: deps.ProbeTool}
 	h.Toolbox = &toolbox.Toolbox{Files: h.files, Catalogs: h.Catalogs, Workshop: deps.Workshop}
 	h.Budgets = &budget.Budgets{Store: db, Now: now, Catalogs: h.Catalogs}
-	h.Monitor = &providers.Monitor{Store: db, Now: now, Probes: deps.ProviderProbes, ProbeContext: deps.ProbeContext, Catalogs: h.Catalogs}
+	h.Monitor = &providers.Monitor{Store: db, Now: now, Probes: deps.ProviderProbes, LimitReaders: deps.LimitReaders, ProbeContext: deps.ProbeContext, Catalogs: h.Catalogs}
 	h.Intake = &intake.Intake{Store: db, Workspaces: ws, Notify: h.notify, Catalogs: h.Catalogs, Switch: h.Switch, AdmissionLock: &h.Admission, PolicyLock: h.policy}
 	h.Sessions = sessions.New(db, deps.BrokerFactory, h.Catalogs, h.Intake)
 	h.Reader = &reading.Reader{

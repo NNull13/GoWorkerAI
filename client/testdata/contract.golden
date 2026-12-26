@@ -325,6 +325,13 @@ type Integration.Protected bool json:"protected,omitempty"
 type Integration.Reason string json:"reason,omitempty"
 type Integration.State string json:"state,omitempty"
 type Integration.Untested bool json:"untested,omitempty"
+type LimitWindow struct
+type LimitWindow.Group string json:"group"
+type LimitWindow.Minutes int json:"minutes"
+type LimitWindow.ResetsAt *time.Time json:"resets_at,omitempty"
+type LimitWindow.UsedPercent float64 json:"used_percent"
+type LimitsReport struct
+type LimitsReport.Providers []ProviderLimits json:"providers"
 type ListTasksOptions struct
 type ListTasksOptions.Before string json:""
 type ListTasksOptions.Limit int json:""
@@ -362,6 +369,12 @@ type Provider.LoginCommand *string json:"login_command"
 type Provider.Models []ModelQuota json:"models"
 type Provider.Quota ProviderQuota json:"quota"
 type Provider.Version *string json:"version"
+type ProviderLimits struct
+type ProviderLimits.ID string json:"id"
+type ProviderLimits.Plan string json:"plan,omitempty"
+type ProviderLimits.ReadAt *time.Time json:"read_at,omitempty"
+type ProviderLimits.State string json:"state"
+type ProviderLimits.Windows []LimitWindow json:"windows"
 type ProviderQuota struct
 type ProviderQuota.ExhaustedAt *time.Time json:"exhausted_at,omitempty"
 type ProviderQuota.Reason string json:"reason,omitempty"

@@ -62,6 +62,8 @@ No branch moves until you run `goworker deliver NEWTASK`, also under `rails.git.
 | `start_approval` | The [start approval](CONFIGURATION.md#start-approval) is on, and an agent, a trigger or a token created the task. | `goworker approve TASK`, or `goworker reject TASK --reason "..."`. |
 | `budget` | A daily budget is spent. | Wait for the next day, or `goworker cancel TASK`. |
 
+`goworker limits` shows how much of each provider's usage windows is used and when they reset, without spending tokens. `--refresh` asks for a new reading, which the next run of the command shows.
+
 ## When something goes wrong
 
 | In the inbox | Meaning | What to do |

@@ -22,6 +22,7 @@ var parityRoutes = map[string][]string{
 	"GET /hub":                           {"Hub"},
 	"GET /inbox":                         {"Inbox"},
 	"GET /providers":                     {"Providers"},
+	"GET /limits":                        {"Limits"},
 	"GET /tasks":                         {"ListTasks"},
 	"POST /tasks":                        {"SubmitTask"},
 	"GET /tasks/{id}":                    {"GetTask"},
@@ -95,6 +96,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /decisions/try": "goworker config try reads a decision from a file, without a daemon.",
 	},
 	"mcp": {
+		"GET /limits":                        "Subscription usage is shown to the operator in the window and CLI.",
 		"GET /config":                        "Not offered yet: an external coordinator cannot read the active configuration.",
 		"POST /config":                       humanOnly,
 		"POST /decisions/try":                "An external coordinator cannot edit a workflow, so it has no decision to try.",
@@ -147,7 +149,6 @@ var parityGaps = map[string]map[string]string{
 		"GET /tokens":                "Scoped tokens are managed in the CLI only.",
 		"POST /tokens":               "Scoped tokens are managed in the CLI only.",
 		"POST /tokens/{name}/revoke": "Scoped tokens are managed in the CLI only.",
-		"POST /tasks/{id}/resolve":   "Not offered yet: the window gets this action in a task of its own.",
 	},
 }
 

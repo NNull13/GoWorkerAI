@@ -87,19 +87,25 @@ type providerProbe struct {
 // unless capture is set. ok says that it ended by itself within the limits.
 func (p providerProbe) run(ctx context.Context, capture bool, args ...string) (output string, code int, ok bool) {
 	out := &probeOutput{}
-	spec := process.Spec{Argv: append([]string{p.path}, args...), Dir: p.home, Stdout: out, Timeout: p.runner.timeout, TermGrace: 250 * time.Millisecond, KillWait: 500 * time.Millisecond, PipeDelay: 250 * time.Millisecond}
-	if !capture {
-		spec.Stdout = nil
+	spec := p.spec(args)
+	spec.Timeout = p.runner.timeout
+	if capture {
+		spec.Stdout = out
 	}
 	// agy prints its help on stderr, so its help check reads both streams.
 	if p.provider == "antigravity" && len(args) == 2 && args[1] == "--help" {
 		spec.Stderr = out
 	}
+	outcome, err := process.Run(ctx, spec)
+	return out.buf.String(), outcome.ExitCode(), err == nil && outcome.Err() == nil && !out.overflow
+}
+
+func (p providerProbe) spec(args []string) process.Spec {
+	spec := process.Spec{Argv: append([]string{p.path}, args...), Dir: p.home, TermGrace: 250 * time.Millisecond, KillWait: 500 * time.Millisecond, PipeDelay: 250 * time.Millisecond}
 	if p.provider == "codex" {
 		spec.EnvKeys = []string{"CODEX_HOME"}
 	}
-	outcome, err := process.Run(ctx, spec)
-	return out.buf.String(), outcome.ExitCode(), err == nil && outcome.Err() == nil && !out.overflow
+	return spec
 }
 
 func (p providerProbe) version(ctx context.Context) *string {

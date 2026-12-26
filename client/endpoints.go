@@ -353,6 +353,18 @@ func (c *Client) Team(ctx context.Context) (TeamResponse, error) {
 	return call[TeamResponse](ctx, c, http.MethodGet, "/team", nil, 0)
 }
 
+// Limits returns subscription usage read by the daemon from the provider CLIs.
+func (c *Client) Limits(ctx context.Context, refresh bool) (LimitsReport, error) {
+	path := "/limits"
+	if refresh {
+		path += "?refresh=1"
+	}
+	// Allow the daemon's full 12-second reading budget and HTTP overhead.
+	httpClient := *c.http
+	httpClient.Timeout = 15 * time.Second
+	return call[LimitsReport](ctx, &Client{http: &httpClient, tokenPath: c.tokenPath}, http.MethodGet, path, nil, 0)
+}
+
 // Providers returns connection checks and active quota pauses.
 func (c *Client) Providers(ctx context.Context, refresh bool) (ProviderReport, error) {
 	path := "/providers"

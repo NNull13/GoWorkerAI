@@ -58,8 +58,10 @@ type task struct {
 	Question  *client.TaskDecision  `json:"question,omitempty"`
 	// Source is who admitted the task (operator, agent, or recovery) and
 	// ParentID the task that launched it, so the app can nest subtasks.
-	Source   string `json:"source,omitempty"`
-	ParentID string `json:"parent_id,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	ParentID   string   `json:"parent_id,omitempty"`
+	Resolves   string   `json:"resolves,omitempty"`
+	ResolvedBy []string `json:"resolved_by,omitempty"`
 	// BaseTask is the task whose delivered commit this one starts from.
 	BaseTask string `json:"base_task,omitempty"`
 	// Acceptance says what must be true for the work to be accepted.
@@ -140,6 +142,7 @@ type backend interface {
 	SetStartApproval(ctx context.Context, on bool) error
 	// TryDecision gives the path that a decision takes for some values, without a task.
 	TryDecision(ctx context.Context, req client.TryDecisionRequest) (client.TaskDecision, error)
+	ResolveConflict(ctx context.Context, id string, req client.ResolveConflictRequest) (task, error)
 	DeliverTask(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error)
 	CancelTree(context.Context, string) ([]string, error)
 	PauseHub(context.Context, string) error
@@ -153,6 +156,7 @@ type backend interface {
 	Recover(context.Context, string, string) (client.RecoveryResult, error)
 	Usage(context.Context, int) (client.UsageReport, error)
 	TeamWork(context.Context, int) (client.TeamWork, error)
+	Limits(ctx context.Context, refresh bool) (client.LimitsReport, error)
 	Providers(ctx context.Context, refresh bool) (client.ProviderReport, error)
 	Team(context.Context) (teamView, error)
 	Triggers(context.Context) ([]triggerView, error)
@@ -383,6 +387,10 @@ func handleReports(mux *http.ServeMux, data backend) {
 		work, err := data.TeamWork(r.Context(), days)
 		writeResult(w, work, err)
 	})
+	mux.HandleFunc("GET /limits", func(w http.ResponseWriter, r *http.Request) {
+		report, err := data.Limits(r.Context(), r.URL.Query().Get("refresh") == "1")
+		writeResult(w, report, err)
+	})
 	mux.HandleFunc("GET /providers", func(w http.ResponseWriter, r *http.Request) {
 		report, err := data.Providers(r.Context(), r.URL.Query().Get("refresh") == "1")
 		writeResult(w, report, err)
@@ -546,6 +554,14 @@ func handleTaskActions(mux *http.ServeMux, data backend) {
 			return
 		}
 		value, err := data.TryDecision(r.Context(), req)
+		writeResult(w, value, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/resolve", func(w http.ResponseWriter, r *http.Request) {
+		var req client.ResolveConflictRequest
+		if !decodeJSON(w, r, &req, client.MaxResolveConflictBytes) {
+			return
+		}
+		value, err := data.ResolveConflict(r.Context(), r.PathValue("id"), req)
 		writeResult(w, value, err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/deliver", func(w http.ResponseWriter, r *http.Request) {
