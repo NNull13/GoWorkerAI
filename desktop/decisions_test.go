@@ -86,10 +86,9 @@ const waiting = {id: "t_1", workflow: "intake", project: "app", status: "paused"
 assert.equal(logic.taskStatus(waiting), "paused_decision_needed");
 assert.deepEqual(logic.taskStopBanner(waiting), {kind: "paused_decision_needed", tone: "amber"});
 assert.deepEqual(logic.boardColumns([waiting]).needs, [waiting]);
-const [alert] = logic.cockpitAlerts({tasks: [waiting], inbox: {items: [{kind: "paused", task_id: "t_1", reason: "decision_needed",
-  next_actions: ["goworker choose t_1 big", "goworker choose t_1 zero", "goworker choose t_1 else", "goworker cancel t_1"]}]}});
+const [alert] = logic.attention({tasks: [waiting], inbox: {items: [{kind: "paused", task_id: "t_1", reason: "decision_needed",
+  next_actions: ["goworker choose t_1 big", "goworker choose t_1 zero", "goworker choose t_1 else", "goworker cancel t_1"]}]}}).decisions;
 assert.equal(alert.kind, "decision_needed");
-assert.deepEqual(alert.actions.map((action) => action.kind), ["path", "cancel"]);
 
 const running = {...waiting, status: "running", reason: "", step: 2};
 const lanes = (task, taskEvents) => logic.cockpitLanes({tasks: [task], eventsByTask: {t_1: taskEvents}, workflows: {intake: {steps}}, members: [], nowMs: 0})[0];

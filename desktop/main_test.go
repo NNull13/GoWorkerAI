@@ -1006,16 +1006,6 @@ assert.deepEqual([lanes[0].taskId, lanes[0].profile, lanes[0].stepId, lanes[0].s
 assert.equal(lanes[0].elapsedMs, 40 * 60000);
 assert.equal(lanes[0].overBudget, true); // 40 min against a 20 min budget
 const members = [{name: "dev-a", profile: "dev", adapter: "codex", role: "implementer"}, {name: "rev", profile: "reviewer", adapter: "claude", role: "reviewer"}, {name: "idle", profile: "other", adapter: "codex"}];
-const approvals = [{id: "a1", task_id: "t_5", state: "pending"}, {id: "a0", task_id: "t_9", state: "approved"}];
-const kpis = logic.cockpitKpis({tasks, approvals, members, workflows, usage: report, eventsByTask, nowMs: now});
-assert.deepEqual(kpis.tasks, {running: 1, queued: 1});
-assert.deepEqual(kpis.agents.counts, {working: 1, idle: 2, paused: 0});
-assert.deepEqual(logic.memberStates({members, tasks: [t5, {...t7, status: "paused", step: 3}], workflows}).counts, {working: 0, idle: 2, paused: 1});
-assert.equal(kpis.approvals.oldestMs, 20 * 60000);
-const noRoster = logic.cockpitKpis({tasks, approvals, members: null, workflows, usage: null, eventsByTask, nowMs: now});
-assert.equal(noRoster.agents.rosterKnown, false);
-assert.equal(noRoster.tokens.available, false);
-assert.equal(logic.cockpitKpis({tasks: [], approvals: [], members, workflows, eventsByTask, nowMs: now}).approvals.oldestMs, null);
 
 // Attribution from the team's running and queued lists (a real daemon payload).
 const teamPayload = {members: [
@@ -1028,52 +1018,7 @@ const attributed = logic.cockpitLanes({tasks: live, eventsByTask: new Map(), wor
 assert.deepEqual(attributed.map((lane) => [lane.taskId, lane.member, lane.profile]), live.map((task) => [task.id, "implementer-claude", "claude-dev"]));
 const unattributed = logic.cockpitLanes({tasks: live, eventsByTask: new Map(), workflows: {}, members: [], nowMs: now});
 assert.deepEqual(unattributed.map((lane) => [lane.member, lane.profile]), [[null, null], [null, null], [null, null]]);
-// Only implementer-claude works; frontend shares its profile but is free.
-assert.deepEqual(logic.cockpitKpis({tasks: live, approvals: [], members: teamPayload.members, workflows: {}, usage: null, eventsByTask: new Map(), nowMs: now}).agents.counts, {working: 1, idle: 2, paused: 0});
-assert.deepEqual(logic.memberStates({members: teamPayload.members, tasks: [], workflows: {}}).counts, {working: 1, idle: 2, paused: 0});
 
-// Providers and alerts.
-const gaugeReport = {providers: [
-  {id: "codex", installed: true, auth: "signed_in", quota: {state: "available"}},
-  {id: "claude", installed: true, auth: "signed_in", quota: {state: "exhausted", renews_at: new Date(now + 125 * 60000).toISOString()}},
-  {id: "agy", installed: false, auth: "", quota: {state: "available"}},
-  {id: "gem", installed: true, auth: "signed_out", quota: {state: "available"}},
-  {id: "odd", installed: true, auth: "unknown", quota: {state: "available"}},
-  {id: "fake", installed: true, auth: "signed_in", quota: {state: "available"}},
-]};
-// The fake test adapter and any provider no member and no profile uses stay out; a profile alone counts.
-const gauges = logic.providerGauges({members, profiles: {a: {adapter: "agy"}, b: {adapter: "gem"}, c: {adapter: "odd"}}, nowMs: now, report: gaugeReport});
-assert.deepEqual(logic.providerGauges({members, nowMs: now, report: gaugeReport}).map((g) => g.id), ["codex", "claude"]);
-assert.deepEqual(logic.providerGauges({members: null, nowMs: now, report: gaugeReport}).map((g) => g.id), ["codex", "claude", "agy", "gem", "odd", "fake"]);
-assert.deepEqual(logic.providerGauges({members: [], profiles: {a: {adapter: "fake"}}, nowMs: now, report: gaugeReport}).map((g) => g.id), ["fake"]);
-// A provider with no recorded quota pause is signed in, never "available".
-assert.deepEqual(gauges.map((g) => [g.id, g.state]), [["codex", "signed_in"], ["claude", "exhausted"], ["agy", "missing"], ["gem", "signed_out"], ["odd", "unknown"]]);
-// Green works, amber needs a sign-in, red cannot work now. Trouble with a provider that nobody uses has no colour.
-const everyone = gaugeReport.providers.map((provider) => ({name: "m-" + provider.id, adapter: provider.id}));
-assert.deepEqual(logic.providerGauges({members: everyone, nowMs: now, report: gaugeReport}).map((g) => [g.id, g.tone]),
-  [["codex", "green"], ["claude", "red"], ["agy", "red"], ["gem", "amber"], ["odd", "neutral"], ["fake", "green"]]);
-assert.deepEqual(gauges.map((g) => [g.id, g.tone]), [["codex", "green"], ["claude", "red"], ["agy", "neutral"], ["gem", "neutral"], ["odd", "neutral"]]);
-assert.deepEqual(gauges[0].members, ["dev-a", "idle"]);
-assert.deepEqual(gauges[1].countdown, {key: "task.countdown.hm", params: {hours: 2, minutes: 5}});
-assert.equal(gauges[0].countdown, null);
-const inbox = {items: [
-  {kind: "approval", task_id: "t_5", status: "awaiting_approval", next_actions: ["goworker approve t_5", "goworker request-changes t_5 --feedback -", "goworker reject t_5 --reason \"...\""]},
-  {kind: "failure", task_id: "t_6", status: "failed", reason: "check failed\nsecond line", next_actions: ["goworker handle t_6 --note \"...\"", "goworker resubmit t_6"]},
-  {kind: "failure", task_id: "t_8", status: "interrupted", summary: "Gone task", next_actions: []},
-  {kind: "paused", task_id: "t_7", status: "paused", reason: "provider_limit", next_actions: ["goworker resubmit t_7 --cancel"]},
-  {kind: "paused", task_id: "t_11", status: "paused", reason: "config_changed", next_actions: ["goworker repin t_11", "goworker cancel t_11"]},
-  {kind: "coordinator", task_id: "t_9", status: "waiting", summary: "Plan", next_actions: []},
-]};
-const alerts = logic.cockpitAlerts({inbox, tasks, gauges, lanes});
-assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "interrupted", "quota", "config_changed", "coordinator", "provider", "stuck"]);
-assert.equal(alerts[4].reason, "");
-assert.deepEqual(alerts[4].actions.map((a) => [a.kind, a.labelKey]), [["repin", "task.repin"], ["cancel", "task.cancel"]]);
-assert.deepEqual(alerts[3].actions.map((a) => [a.kind, a.verb]), [["copy", "resubmit"]]); // it cancels first
-assert.equal(alerts[0].taskId, "t_5");
-assert.deepEqual(alerts[0].actions.map((a) => [a.kind, a.mode, a.labelKey]), [
-  ["decide", "approve", "approvals.approve"], ["decide", "changes", "approvals.request_changes"], ["decide", "reject", "approvals.reject"],
-]);
-assert.deepEqual(alerts[1].actions.map((a) => [a.kind, a.verb, a.labelKey]), [["handle", "handle", "task.handle"], ["retry", "resubmit", "task.retry"]]);
 // Only a task that ended without success, or whose delivery failed, and that nobody handled can be marked handled.
 for (const [task, want] of [
   [{status: "failed"}, true], [{status: "interrupted"}, true], [{status: "cancelled"}, true],
@@ -1091,24 +1036,12 @@ assert.equal(logic.loginCommand([{provider: "fake"}, {provider: "claude"}], prov
 for (const [steps, report] of [[undefined, providerList], [[], providerList], [[{provider: "fake"}], providerList], [[{provider: "claude"}], null]]) {
   assert.equal(logic.loginCommand(steps, report), "");
 }
-const quotaPause = {kind: "paused", task_id: "t_1", reason: "provider_limit", next_actions: ["goworker resubmit t_1 --cancel"]};
-assert.deepEqual(logic.cockpitAlerts({inbox: {items: [quotaPause, {...quotaPause, resume_at: "2026-12-23T06:00:00Z"}]}}).map((a) => a.actions.length), [1, 0]);
 // The limits count bytes of the trimmed text, so accents and emoji weigh more than one.
 assert.deepEqual(logic.boundedText("  hola  ", 10), {value: "hola", bytes: 4, max: 10, over: false});
 assert.deepEqual(logic.boundedText("ñ".repeat(3), 5), {value: "ñññ", bytes: 6, max: 5, over: true});
 assert.equal(logic.boundedText("x".repeat(500), 500).over, false);
 assert.equal(logic.boundedText("x".repeat(501), 500).over, true);
 assert.deepEqual(logic.boundedText(undefined, 5), {value: "", bytes: 0, max: 5, over: false});
-// What the desktop cannot do stays a command to copy; status is the Open button; a login pause resumes the hub.
-const actionKinds = (item) => logic.alertActions(item).map((a) => [a.kind, a.verb]);
-assert.deepEqual(actionKinds({kind: "paused", task_id: "t_1", next_actions: ["goworker resume"]}), [["resume", "resume"]]);
-assert.deepEqual(actionKinds({kind: "coordinator", task_id: "t_1", next_actions: ["goworker status t_1", "goworker cancel t_1 --tree"]}), [["copy", "cancel"]]);
-assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker recover show t_1"]}), []); // the banner recovers it
-assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker approve t_1"]}), [["copy", "approve"]]);
-assert.equal(alerts[1].reason, "check failed\nsecond line");
-assert.equal(alerts[2].params.title, "Gone task");
-assert.deepEqual(logic.cockpitAlerts({inbox: {items: []}, tasks: [], gauges: [], lanes: []}), []);
-assert.deepEqual(logic.cockpitAlerts({tasks: [], gauges: [], lanes: []}), []);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {
@@ -1136,7 +1069,7 @@ func TestLoadOlderButtonIsWiredAndBilingual(t *testing.T) {
 
 func TestCockpitIsWiredAndBilingual(t *testing.T) {
 	html := readFrontend(t, "index.html")
-	for _, id := range []string{"cockpit", "cockpit-alert-list", "cockpit-kpis", "cockpit-providers", "cockpit-window", "cockpit-agents", "cockpit-relays"} {
+	for _, id := range []string{"cockpit", "attention-list", "cabin-cells", "bell", "notices", "cockpit-providers", "cockpit-window", "cockpit-agents", "cockpit-relays"} {
 		if !strings.Contains(html, `id="`+id+`"`) {
 			t.Errorf("index.html has no #%s", id)
 		}
@@ -1147,10 +1080,8 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 	c := catalogs(t)
 	// Every cockpit string the view builds from a variable key must exist in both languages.
 	for _, key := range []string{
-		"cockpit.alert.approval", "cockpit.alert.failed", "cockpit.alert.interrupted", "cockpit.alert.provider", "cockpit.alert.stuck",
-		"cockpit.kpi.agents_working", "cockpit.kpi.tasks_running", "cockpit.kpi.tokens_label",
-		"cockpit.providers.signed_in", "cockpit.providers.signed_out", "cockpit.providers.unknown", "cockpit.providers.exhausted", "cockpit.providers.missing",
-		"cockpit.alert.quota", "cockpit.alert.coordinator", "cockpit.alert.copy_title", "cockpit.alert.copied", "team.card.tokens_value",
+		"cockpit.providers.signed_out", "cockpit.providers.missing",
+		"cabin.decisions", "notices.title", "cockpit.alert.copied", "team.card.tokens_value",
 		"outcome.working", "outcome.needs_you", "outcome.to_deliver", "outcome.delivered", "outcome.done", "outcome.queued",
 		"outcome.paused", "outcome.rejected", "outcome.failed", "outcome.cancelled",
 		"relay.state.done", "relay.state.back", "relay.state.failed", "relay.state.ok", "relay.state.rejected", "relay.state.stopped",
@@ -1367,7 +1298,10 @@ func readFrontendApp(t *testing.T) string {
 // swallow a click, so the views that redraw on every event patch them.
 func TestLiveViewsKeepTheirElements(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"app/views/cockpit.js", "app/views/board.js"} {
+	for _, name := range []string{
+		"app/views/attention.js", "app/views/notices.js", "app/views/status.js", "app/views/crew.js", "app/views/quota.js",
+		"app/views/flight.js", "app/views/flight_log.js", "app/views/decisions_log.js", "app/views/relay.js", "app/views/board.js",
+	} {
 		view := readFrontend(t, name)
 		if !strings.Contains(view, "patchChildren(") {
 			t.Errorf("%s does not patch its lists", name)
@@ -1492,14 +1426,6 @@ const logic = require(process.argv[1]);
 const base = Date.parse("2026-12-21T12:00:00Z");
 const at = (minutes) => new Date(base + minutes * 60000).toISOString();
 
-// More than three alerts of one kind fold into one line; smaller groups stay as they are.
-const failed = (n) => ({kind: "failed", tone: "red", taskId: "t_" + n});
-const mixed = [{kind: "approval", tone: "amber", taskId: "a"}, ...[1, 2, 3, 4, 5, 6, 7].map(failed), {kind: "provider", tone: "amber"}];
-assert.deepEqual(logic.groupAlerts(mixed, 3), [
-  {kind: "approval", tone: "amber", taskId: "a"}, {kind: "failed", tone: "red", grouped: true, count: 7}, {kind: "provider", tone: "amber"},
-]);
-assert.equal(logic.groupAlerts([1, 2, 3].map(failed), 3).length, 3);
-assert.deepEqual(logic.groupAlerts([], 3), []);
 
 // Approvals wait oldest first; one whose wait the feed has not shown goes last.
 const tasks = [{id: "t_1"}, {id: "t_2"}, {id: "t_3"}, {id: "t_4"}];
@@ -1937,13 +1863,6 @@ assert.deepEqual(ids(logic.boardColumns(pauses).needs), ["p2", "p3"], "a repin o
 const closed = ["failed", "interrupted", "cancelled"].map((status, seq) => ({id: status, seq, status, handled: true}));
 assert.deepEqual(ids(logic.boardColumns([...closed, {id: "again", seq: 9, status: "failed", superseded: true}]).done), ["again", "cancelled", "interrupted", "failed"]);
 assert.deepEqual(ids(logic.boardColumns([{id: "u", status: "unknown"}, {id: "r", status: "rejected"}]).needs), ["u"], "a status it does not know is never hidden");
-const needs = logic.needsYou({items: [{kind: "delivery", task_id: "s2"}, {kind: "budget", task_id: "p"}, {kind: "paused", task_id: "c", resume_at: "2026-12-26T00:00:00Z"},
-  {kind: "trigger", task_id: ""}, {kind: "failure", task_id: "not_loaded"}], ready: [{kind: "ready", task_id: "s1"}]}, tasks);
-assert.deepEqual([...needs.ids], ["s2", "s1"], "what goes on by itself does not need you");
-assert.deepEqual(needs.items.map((item) => item.kind), ["delivery", "trigger", "failure", "ready"]);
-const finished = logic.boardColumns(tasks, needs.ids);
-assert.deepEqual([ids(finished.needs), ids(finished.done)], [["s1", "s2"], ["x", "i", "f", "h"]], "a delivery that failed waits for you; a failure that you closed does not");
-assert.equal(logic.needsYou(null, tasks).ids.size, 0);
 assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], needs: [], done: []});
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
@@ -2177,17 +2096,7 @@ assert.deepEqual(done.params, {branch: "develop", commit: "0123456"});
 assert.equal(done.into, undefined);
 assert.equal(done.branchDeleted, true);
 assert.equal(view({state: "delivered", into: "develop", keep_branch: true}).branchDeleted, false);
-const [alert] = logic.cockpitAlerts({inbox: {items: [{kind: "delivery", task_id: "t_1", status: "succeeded", reason: "check failed",
-  next_actions: ["goworker deliver t_1 --into develop --merge"]}]}});
-assert.equal(alert.kind, "delivery");
-assert.equal(alert.tone, "red");
-assert.equal(alert.reason, "check failed");
-assert.deepEqual(alert.actions.map((a) => [a.kind, a.verb]), [["copy", "deliver"]]);
-// Finished work comes after everything that stops something.
 const inbox = {items: [{kind: "failure", task_id: "t_2", status: "failed"}], ready: [{kind: "ready", task_id: "t_3", summary: "Dark theme", into: "main"}]};
-const listed = logic.cockpitAlerts({inbox, gauges: [{id: "codex", exhausted: true}]});
-assert.deepEqual(listed.map((a) => a.kind), ["failed", "provider", "ready"]);
-assert.deepEqual([listed[2].tone, listed[2].params.title], ["green", "Dark theme"]);
 assert.deepEqual([[...logic.readyIds(inbox)], logic.readyIds(null).size], [["t_3"], 0]);
 `
 	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, "./"+filepath.Join("frontend", "logic.js"))
@@ -2220,7 +2129,7 @@ func TestCockpitPolishIsWired(t *testing.T) {
 		// The roster loads with the first snapshot and follows the feed on every tab.
 		{"app/views/hub.js", []string{"void loadRoster();", "$(\"cockpit-hub\").hidden = !paused"}},
 		{"app/api.js", []string{"function loadRoster()", "currentMembers = data?.members", "void loadRoster();"}},
-		{"app/views/cockpit.js", []string{"function formatUsageTokens(", "alertActionButton(alert, action)", "mainAlertAction(alert)"}},
+		{"app/views/cockpit.js", []string{"function formatUsageTokens("}},
 		{"app/views/team.js", []string{"memberPerformance(member.name)"}},
 	}
 	for _, tt := range tests {
@@ -2365,21 +2274,7 @@ const inbox = {items: [
   {kind: "budget", task_id: "t_2", reason: "", resume_at: "2026-12-23T00:00:00Z", next_actions: ["goworker cancel t_2"]},
   {kind: "mystery", task_id: "t_3", next_actions: []},
 ]};
-const alerts = logic.cockpitAlerts({inbox, tasks: [], autonomy: {by: "operator", why: "release"}});
-assert.deepEqual(alerts.map((a) => a.kind), ["autonomy_paused", "rail_blocked", "needs_human", "approval", "budget", "other"]);
-assert.equal(alerts[0].reason, "release");
-assert.deepEqual(alerts[0].actions.map((x) => [x.kind, x.labelKey]), [["autonomy_resume", "autonomy.resume"]]);
-assert.equal(alerts[1].reason, "");
-assert.deepEqual([alerts[4].resumeAt, alerts[4].actions.map((x) => x.kind)], ["2026-12-23T00:00:00Z", ["cancel"]]);
-assert.equal(words("en", alerts[1].facts[0]), "Blocked · forbidden path: .env matches .env");
-// The daemon's own item has no task, is not repeated, and offers its command.
-const own = logic.cockpitAlerts({inbox: {items: [{kind: "autonomy_paused", task_id: "", reason: "release", next_actions: ["goworker autonomy resume"]}]}, autonomy: {by: "operator"}});
-assert.deepEqual(own.map((x) => [x.kind, x.taskId, x.reason, x.actions.map((y) => y.kind)]), [["autonomy_paused", "", "release", ["autonomy_resume"]]]);
-// A trigger that stopped working names its workflow and leads to its form.
-const stopped = logic.cockpitAlerts({inbox: {items: [{kind: "trigger", task_id: "", trigger_id: "mail", workflow: "review", reason: "no network", next_actions: ["goworker triggers log mail"]}]}});
-assert.deepEqual(stopped.map((x) => [x.kind, x.tone, x.params, x.reason, x.actions.map((y) => y.kind)]), [["trigger", "red", {id: "mail", workflow: "review"}, "no network", ["trigger"]]]);
-// Any other autonomy command stays a command to copy.
-assert.deepEqual(logic.alertActions({kind: "autonomy_paused", next_actions: ["goworker autonomy pause"]}).map((x) => x.kind), ["copy"]);
+assert.deepEqual(logic.attention({inbox}).decisions.map((row) => row.kind), ["rail_blocked", "needs_human", "approval", "other"]);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {
@@ -2393,7 +2288,7 @@ assert.deepEqual(logic.alertActions({kind: "autonomy_paused", next_actions: ["go
 
 func TestAutonomyVisibilityIsWired(t *testing.T) {
 	html := readFrontend(t, "index.html")
-	for _, id := range []string{"autonomy-chip", "cockpit-intake", "cockpit-log"} {
+	for _, id := range []string{"automatic-pause", "cockpit-intake", "cockpit-log"} {
 		if !strings.Contains(html, `id="`+id+`"`) {
 			t.Errorf("index.html has no %q", id)
 		}
@@ -2482,7 +2377,7 @@ const context = {
 vm.createContext(context);
 vm.runInContext(source.slice(start, end) + "\nthis.formatAPIError = formatAPIError;", context);
 for (const [payload, status, want] of [
-  [{code: "DELIVERY_FAILED", message: "merge conflicts in a.go"}, 409, "TEXT[errors.DELIVERY_FAILED] merge conflicts in a.go (DELIVERY_FAILED)"],
+  [{code: "DELIVERY_FAILED", message: "merge conflicts in a.go"}, 409, "TEXT[errors.DELIVERY_FAILED] (DELIVERY_FAILED)"],
   [{code: "RAIL_BLOCKED", message: "rail max_changed_files blocked it"}, 409, "TEXT[errors.RAIL_BLOCKED] rail max_changed_files blocked it (RAIL_BLOCKED)"],
   [{code: "DELIVERY_FAILED"}, 409, "TEXT[errors.DELIVERY_FAILED] (DELIVERY_FAILED)"],
   [{code: "TRIGGER_PAUSED", message: "trigger t is paused"}, 409, "TEXT[errors.TRIGGER_PAUSED] (TRIGGER_PAUSED)"],

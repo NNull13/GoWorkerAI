@@ -236,6 +236,8 @@ async function watchFeed() {
         if (event.seq <= after) continue;
         after = event.seq;
         if (stateKinds.has(event.kind)) refresh = true;
+        if (event.kind === "hub_paused") hubPausedAt = event.at;
+        if (event.kind === "hub_resumed") hubPausedAt = null;
         news.add(event.kind);
         if (GoWorkerLogic.isAutonomyEvent(event.kind)) {
           autonomyEvents.push(event);

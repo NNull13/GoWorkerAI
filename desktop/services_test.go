@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -95,4 +98,32 @@ for (const [, src] of fs.readFileSync(process.argv[1], "utf8").matchAll(/<script
 }
 vm.runInContext('patchChildren = () => {}; currentSnapshot = { hub: {}, tasks: [], approvals: [], workflows: {} }; renderCockpit()', context);
 `, "index.html")
+}
+
+// The scripts of the page share one scope: of two functions with one name, the last one answers for both.
+func TestScriptsDoNotShareNames(t *testing.T) {
+	t.Parallel()
+	page, err := os.ReadFile("frontend/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := regexp.MustCompile(`<script defer src="([^"]+)"`).FindAllSubmatch(page, -1)
+	if len(sources) == 0 {
+		t.Fatal("index.html loads no script")
+	}
+	names := regexp.MustCompile(`(?m)^(?:async function\*?|function\*?|const|let|class) ([A-Za-z_$][\w$]*)`)
+	owner := map[string]string{}
+	for _, source := range sources {
+		path := string(source[1])
+		script, err := os.ReadFile(filepath.Join("frontend", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names.FindAllSubmatch(script, -1) {
+			if first, taken := owner[string(name[1])]; taken {
+				t.Errorf("%s is declared in %s and in %s", name[1], first, path)
+			}
+			owner[string(name[1])] = path
+		}
+	}
 }

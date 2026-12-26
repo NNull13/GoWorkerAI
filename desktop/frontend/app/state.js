@@ -93,6 +93,7 @@ const taskPaths = new Map();
 let currentProviders = null;
 let currentMembers = null;
 let currentInbox = null;
+let hubPausedAt = null;
 // The automatic decisions the feed has shown, oldest first.
 const autonomyEvents = [];
 const maxAutonomyEvents = 100;

@@ -47,11 +47,23 @@ If you started without a project, use **Connect a project** in Team, Workflows, 
 
 ## The five tabs
 
-- **Cockpit** lists what needs you, with the reason and one button that takes you to the decision, and the finished work that is ready to deliver. Below it shows who worked on what, the **Automatic decisions** with their reasons, and the providers.
-- **Tasks** is a board with four columns: queued, working, needs you and finished. A card opens its task, which reads from top to bottom: your decision, what changed file by file, how it went round by round, and the words of the agent. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
+- **Cockpit** answers four questions in its first line: how many decisions wait for you, how many agents are working, whether a provider ran out of quota, and what happens next. Each answer takes you to its panel, described in [The Cockpit](#the-cockpit).
+- **Tasks** is a board with four columns: pending, working, needs you and finished. A card opens its task, which reads from top to bottom: your decision, what changed file by file, how it went round by round, and the words of the agent. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
 - **Team** shows what each member does now and how well it works, and edits its provider, access, model, tools, skills and instructions. **Compare** puts two models or two members side by side.
 - **Workflows** edits the workflows as a graph and publishes them. Drag a step from the bar to the line where it goes, and choose a step to see its settings. Add triggers with **+ Trigger** in the graph of the workflow. A workflow can have several triggers, including a schedule, commits on a branch, a pull request, a labelled GitHub issue, an email, or a request from another program. The **Triggers** overview shows status and history, lets you pause or resume a trigger, and opens its workflow for editing. **+ Decision** splits a workflow into paths, each with its rules and steps. **+ Send to a workflow** starts tasks of another workflow, and **+ At the same time** works on several parts at once. **View YAML** shows the result.
 - **Tools** gives your team something new to use: a tool with code in Go or Python, or a connection such as mail, a webhook, GitHub or an MCP server.
+
+### The Cockpit
+
+- **Your decisions** lists up to three, the oldest first, each with the reason and one button. A line below counts failures and work ready to deliver. The rest is behind the bell: see [Notifications](#notifications).
+- **Agents** has a row for each member: what it does now, on which step, for how long, and what it waits for. Open a row for its last actions, its queue, its configured models and its tokens of the last seven days. With more than six members, the free ones share one line.
+- **Quota** shows each provider that the team uses: the models it is configured with, how much of each window is used, when it renews and which members stop or go on with another provider. Bars warn at 75% and 90%. **Read now** asks again. Reading comes from the CLI of each provider and uses no tokens. After 15 minutes a reading is old, and its bar turns grey and striped. After the renewal time the percentage goes away until the next reading. The percentage includes what you use outside GoWorkerAI; the tokens below it do not.
+- **Tasks under way** lists every unfinished task and every failure, with its turns, its state and what comes next. The buttons above filter by state.
+- **Flight log** starts closed. It has the finished tasks, the decisions made without you with their reasons, and who started each task, for the last 1, 6 or 24 hours.
+
+When the disk is running out of room, a line at the top says how much is left and whether new tasks still start.
+
+If the daemon stops answering, the Cockpit goes grey and says since when it shows the last known state.
 
 ### Renaming and deleting a workflow
 
@@ -96,6 +108,15 @@ A change that gives an agent more authority asks for confirmation before it is p
 **Language.** English by default; **EN | ES** in the settings switches it. What agents write, diffs and logs are never translated.
 
 ## Notifications
+
+Press **I**, select the bell or choose **Notifications** in search from any tab. The bell and the Tasks tab count only decisions, including those you postponed. A dot without a number means there are notices and no decisions.
+
+- **Later** brings the item back in one hour, four hours or tomorrow morning, within 24 hours. A changed item comes back sooner.
+- **Dismiss** hides a notice only in this browser. Use **Undo** within ten seconds or **Show again** in History. Only ready work has **Dismiss all**. The Tasks board still shows the work.
+- **Mark handled** saves a note for everyone and closes the item in the daemon’s inbox. Ready work stays on its branch. An interrupted task that holds its project still needs a recovery decision.
+- If a delivery has conflicts, **Send back to the team** opens the task that will resolve them. The two tasks link to each other. You can also retry delivery from the original task.
+
+History shows up to 50 recent dismissals and closures from the last seven days. It is local to the browser. Open **Full record** for the task itself. The window keeps an item visible when it lacks the event or approval details needed to recognize it.
 
 While the window is open or minimized, it notifies when a task needs approval, fails, pauses, or finishes a goal. Each kind has a switch in the settings, and a click opens the task.
 

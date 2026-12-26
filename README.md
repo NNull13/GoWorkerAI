@@ -44,7 +44,7 @@ Go puts it in `$(go env GOPATH)/bin`, which must be on your `PATH`. The released
 1. Choose your repository. It needs at least one commit.
 2. Confirm the team that the window proposes from the agent CLIs you have signed in to, and click **Start**.
 3. Describe the work in **New task**.
-4. If it appears under **Needs you**, read the diff and the test result, and click **Approve**. Low-risk work that the reviewer approves does not wait for you.
+4. If it appears under **Your decisions** on the Cockpit, open it with **Review**, read the diff and the test result, and click **Approve**. Low-risk work that the reviewer approves does not wait for you.
 5. Click **Deliver to BRANCH** to merge it.
 
 The daemon goes on working when you close the window; `goworker stop` stops it. See the [desktop guide](desktop/README.md).

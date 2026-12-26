@@ -39,12 +39,12 @@ function onboardingMemberRow(member, team, choices) {
   tool.id = `onboarding-member-${member.index}`;
   tool.setAttribute("aria-label", t("onboarding.tool_label", { role: name }));
   const providers = GoWorkerLogic.starterProviders(choices, member.role);
-  tool.append(...providers.map((id) => option(id, providerName(id))));
+  tool.append(...providers.map((id) => option(id, onboardingProviderName(id))));
   // With two or more, they can also share the work, the current one first.
   const first = member.provider === "fake" ? providers[0] : member.provider;
   const sharing = [first, ...providers.filter((id) => ![first, "fake"].includes(id))];
   if (sharing.length > 1) {
-    const names = sharing.map(providerName);
+    const names = sharing.map(onboardingProviderName);
     tool.append(option(`${first}/rotate`, t("team.provider.in_turns", { names: joinNames(names) })),
       option(`${first}/fallback`, t("onboarding.by_priority", { names: names.join(" → ") })));
   }
@@ -89,7 +89,7 @@ function renderOnboardingMembers(team, choices) {
   $("onboarding-parallel").textContent = hints.join(" ");
 }
 
-function providerName(id) {
+function onboardingProviderName(id) {
   return id === "fake" ? t("onboarding.simulated") : t(`team.provider.${id}`);
 }
 
@@ -132,9 +132,9 @@ function renderOnboardingTeam() {
   } else {
     const ready = choices.length > 1 && choices.every(({ state }) => state === "ready");
     const tones = { ready: "tone-green", unchecked: "tone-amber", signed_out: "tone-amber" };
-    list.replaceChildren(...(ready ? [element("li", "tone-green", t("onboarding.providers_ready", { tools: joinNames(choices.map(({ id }) => providerName(id))) }))] : choices.map((choice) => {
+    list.replaceChildren(...(ready ? [element("li", "tone-green", t("onboarding.providers_ready", { tools: joinNames(choices.map(({ id }) => onboardingProviderName(id))) }))] : choices.map((choice) => {
       const item = element("li", tones[choice.state] ?? "");
-      item.append(element("strong", "", providerName(choice.id)), element("span", "", t(`onboarding.provider.${choice.state}`)));
+      item.append(element("strong", "", onboardingProviderName(choice.id)), element("span", "", t(`onboarding.provider.${choice.state}`)));
       if (choice.loginCommand) item.append(element("code", "", choice.loginCommand));
       return item;
     })));
@@ -153,7 +153,7 @@ function renderOnboardingTeam() {
 function renderOnboardingMap() {
   if (onboardingStep === 2 && onboardingStart === "empty") return;
   const team = onboardingStep === 2 && !onboardingProvidersLoading ? onboardingTeam() : null;
-  const tools = (role) => [...new Set((team ?? []).filter((member) => member.role === role).flatMap(({ provider, partners = [] }) => [provider, ...partners].map(providerName)))].join(", ");
+  const tools = (role) => [...new Set((team ?? []).filter((member) => member.role === role).flatMap(({ provider, partners = [] }) => [provider, ...partners].map(onboardingProviderName)))].join(", ");
   const projects = onboardingPicker?.projects() ?? [];
   const commands = [...new Set(projects.map(({ check }) => GoWorkerLogic.commandText(check)).filter(Boolean))];
   const steps = [

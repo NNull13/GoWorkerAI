@@ -17,11 +17,8 @@ Object.assign(context, {
 load(context, ...process.argv.slice(2));
 context.patchChildren = (target, children) => target.replaceChildren(...children);
 vm.runInContext("renderFirstSteps([], []);", context);
-const rows = $("first-steps-list").children;
-assert.deepEqual(rows.map(({dataset}) => dataset.key), ["project", "workflow", "task", "approve"]);
-assert.match(rows[0].className, /is-done/);
-assert.match(rows[1].className, /is-next/);
-rows[1].children.at(-1).onclick();
+assert.equal($("first-step").textContent, "first.workflow");
+$("first-open").onclick();
 assert.deepEqual(tabs, ["workflows"]);
 assert.equal(focused.at(-1), $("tab-workflows"));
 `, "logic.js", "app/ui.js", "app/views/cockpit.js")

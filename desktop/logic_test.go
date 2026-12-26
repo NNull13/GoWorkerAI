@@ -299,7 +299,7 @@ assert.deepEqual(states("skipped", []), {write: "skipped", read: "skipped", test
 
 // When a branch fails, only its task asks for the person: the daemon leaves the branches out and says so.
 const failed = [{...plan, status: "failed"}, ...["a", "b", "c"].map((id) => ({...part(id, "The code", "failed"), superseded: true}))];
-const {ids: needs} = logic.needsYou({items: [{kind: "failed", task_id: "p"}]}, failed);
+const needs = new Set(logic.attention({inbox: {items: [{kind: "failure", task_id: "p"}]}, tasks: failed}).notices.map((row) => row.taskId));
 assert.deepEqual([...needs], ["p"]);
 for (const known of [needs, null]) {
   const columns = logic.boardColumns(failed, known);
@@ -321,5 +321,70 @@ for (const [reason, code, params] of [
   assert.equal(found.code, code);
   for (const [name, value] of Object.entries(params)) assert.equal(found.params[name], value);
 }
+`, "logic.js")
+}
+
+func TestAttention(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const { attention, returnTime, canRetry, cabinStatus } = require(process.argv[1]);
+const nowMs = Date.parse("2026-12-26T15:30Z");
+const approval = {kind:"approval", task_id:"a", approval_id:"ap", hash:"old"};
+const failure = {kind:"failure", task_id:"b", status:"failed", reason:"checks", step:0};
+const ready = {kind:"ready", task_id:"r", status:"succeeded", step:2};
+const at = new Date(nowMs - 1000).toISOString();
+const eventsByTask = {b:[{kind:"failed", at}], r:[{kind:"succeeded", at}]};
+const inbox = {items:[approval, failure], ready:[ready]};
+const state = (stored, time = nowMs) => attention({inbox, stored, eventsByTask, nowMs:time});
+const { decisions:[a], notices:[b,r] } = state();
+const save = (row, action, until = action === "dismiss" ? null : nowMs + 3600000) => ({[row.key]:{print:row.print, action, at:nowMs, until}});
+for (const [name, stored, later] of [
+  ["dismiss cannot hide a decision", save(a,"dismiss"), 0],
+  ["later", save(a,"later"), 1],
+  ["tomorrow", save(a,"later",returnTime(0, nowMs)), 1],
+  ["wrong type", save(a,"later","tomorrow"), 0],
+  ["too long", save(a,"later",nowMs+86400001), 0],
+  ["damaged", {[a.key]: null}, 0],
+]) {
+  const result = state(stored);
+  assert.equal(result.decisions.length, 1, name);
+  assert.equal(result.later.length, later, name);
+}
+const postponed = save(a,"later");
+assert.equal(state(postponed, returnTime(1, nowMs)).decisions[0].returned, true);
+approval.hash = "new";
+assert.equal(state(postponed).decisions[0].changed, true);
+assert.equal(state(postponed).later.length, 0);
+approval.hash = "";
+assert.equal(state(postponed).decisions[0].print, "");
+const hidden = {...save(b,"dismiss"), ...save(r,"dismiss")};
+assert.equal(state(hidden).dismissed.length, 2);
+assert.deepEqual(state(save(r,"dismiss")).notices.map(row => row.kind), ["failed"]);
+eventsByTask.b.push({kind:"failed", at:new Date(nowMs).toISOString()}, {kind:"agent_message",at});
+assert.equal(state(hidden).notices[0].changed, true);
+eventsByTask.b = [];
+assert.equal(state(hidden).notices[0].print, "");
+assert.equal(canRetry({status:"failed", resolves:"t"}), false);
+for (const [item, want] of [
+  [{kind:"failure",status:"interrupted",holds:"repo"}, "decisions"],
+  [{kind:"failure",status:"interrupted"}, "notices"],
+  [{kind:"trigger",trigger_id:"mail"}, "notices"],
+  [{kind:"delivery",conflicts:["a"]}, "notices"],
+  [{kind:"budget"}, "decisions"], [{kind:"budget",resume_at:at}, null],
+  [{kind:"coordinator"}, "decisions"], [{kind:"autonomy_paused"}, null], [{kind:"disk",reason:"full"}, null],
+  [{kind:"paused",reason:"login_required"}, "decisions"],
+  [{kind:"paused",reason:"provider_limit",resume_at:at}, null],
+]) {
+  const result = attention({inbox:{items:[item]},nowMs});
+  assert.deepEqual(Object.keys(result).filter(k => result[k].length), want ? [want] : [], JSON.stringify(item));
+}
+const tasks = [{id:"first",seq:1,status:"queued"}, {id:"later",seq:2,status:"queued"}];
+const members = [{name:"dev", queued:["first"]}];
+const gauge = {id:"codex", exhausted:true, members:["dev"], renewsAt:new Date(nowMs+60000).toISOString()};
+const status = gauges => cabinStatus({tasks, members, gauges, nowMs});
+assert.equal(status([gauge]).next.provider, "codex");
+assert.equal(status([{...gauge, members:[]}]).next.member, "dev");
+assert.equal(status([]).next.task.id, "first");
 `, "logic.js")
 }

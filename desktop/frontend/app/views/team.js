@@ -96,7 +96,7 @@ function memberActivityText(activity) {
         ? t("team.activity.working_step", { title, n: formatNumber(activity.stepNumber), total: formatNumber(activity.stepTotal) })
         : t("team.activity.working", { title });
       if (activity.elapsedMs !== null && activity.elapsedMs !== undefined) {
-        text += ` · ${GoWorkerLogic.formatStepDuration(activity.elapsedMs, formatNumber, formatDecimal)}`;
+        text += ` · ${ageText(activity.elapsedMs)}`;
       }
       break;
     }

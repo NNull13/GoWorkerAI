@@ -15,6 +15,7 @@ function paletteCommands() {
     command("palette.do", "agent", t("palette.new_member"), "", () => { setTab("team"); $("team-add-card").click(); }),
     command("palette.do", "code", t("tools.new.title"), "", () => { setTab("tools"); openNewTool($("tools-add")); }),
     ...tabNames.map((name) => command("palette.go", "go", $("tab-" + name).textContent.trim(), "", () => { setTab(name); $("tab-" + name).focus(); })),
+    command("palette.go", "go", t("notices.title"), "I", openNotices),
     command("palette.go", "go", t("settings.title"), "", openSettings),
     command("palette.go", "go", t("shortcuts.title"), "?", openShortcuts),
     ...Object.keys(currentConfig?.workflows ?? {}).map((name) => command("palette.flows", "decision", name, t("palette.edit"), () => { setTab("workflows"); openWorkflowEditor(name); })),
@@ -83,6 +84,7 @@ function openShortcuts() {
   const command = isMac() ? "⌘" : "Ctrl";
   const keys = [
     ["palette.open", [command, "K"]],
+    ["notices.title", ["I"]],
     ["palette.new_task", ["N"]],
     ["approvals.approve", ["A"]],
     ["approvals.request_changes", ["C"]],

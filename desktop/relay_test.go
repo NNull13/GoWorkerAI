@@ -87,15 +87,20 @@ assert.deepEqual(besides("x · The code", "running", 0, ["member_assigned", 0, {
 const folded = logic.foldRuns([1, 1, 2, 3, 3].map((round) => ({round})));
 assert.deepEqual([folded.hidden, folded.runs.length], [1, 3]);
 
-// The list of the Cockpit: what works, what waits for the person, and then the newest.
+// The finished tab puts the last one to end first, whatever its place in the list.
 const done = story(ada, made, rex, reviewed, asked, auto("approve"), ["approval_approved", 3, byRules], ["succeeded", 4]);
-const tasks = [{id: "old", status: "succeeded", integration: {state: "delivered"}}, {id: "ship", status: "succeeded"}, {id: "gate", status: "awaiting_approval", step: 3}, {id: "live", status: "running", step: 0}, {id: "new", status: "queued", step: 0}]
+const after = (seconds, events, ...more) => [...events, ...more.map((kind, i) => ({seq: 90 + i, kind, step: 4, at: events.at(-1).at}))]
+  .map((event) => ({...event, at: new Date(Date.parse(event.at) + seconds * 1000).toISOString()}));
+const tasks = [{id: "old", status: "succeeded", integration: {state: "delivered"}}, {id: "ship", status: "succeeded"}, {id: "stuck", status: "succeeded"}, {id: "gate", status: "awaiting_approval", step: 3}, {id: "live", status: "running", step: 0}, {id: "new", status: "queued", step: 0}]
   .map((task) => ({step: 4, workflow: "w", inputs: {}, ...task}));
-const eventsByTask = new Map([["old", done], ["ship", done], ["gate", story(ada, made, rex, reviewed, asked)], ["live", story(ada)]]);
-const list = (hours) => logic.whoWorked({tasks, eventsByTask, workflows, members, needs: new Set(["gate", "ship"]), ready: new Set(["ship"]), nowMs: base + 2 * 3600000, windowMs: hours * 3600000});
-assert.deepEqual(list(6).rows.map((row) => [row.task.id, row.outcome]), [["live", "working"], ["gate", "needs_you"], ["ship", "to_deliver"], ["old", "delivered"]]);
-assert.deepEqual(list(6).agents.map(({name, tasks}) => [name, tasks]), [["ada", 4], ["rex", 3]]);
-assert.deepEqual(list(1).rows.map((row) => row.task.id), ["live", "gate"], "what is open stays however old it is");
+const eventsByTask = new Map([["old", done], ["ship", after(5, done)], ["stuck", after(3, done, "delivery_started", "delivery_failed")], ["gate", story(ada, made, rex, reviewed, asked)], ["live", story(ada)]]);
+const list = (hours) => logic.whoWorked({tasks, eventsByTask, workflows, members, ready: new Set(["ship"]), nowMs: base + 2 * 3600000, windowMs: hours * 3600000});
+assert.deepEqual(list(6).rows.map((row) => [row.task.id, row.outcome]), [["ship", "to_deliver"], ["stuck", "delivery_failed"], ["old", "delivered"]]);
+// The work of a delivery that conflicted arrives with the task that resolved it.
+const fixed = {id: "fix", workflow: "w", status: "succeeded", step: 3, resolves: "stuck", integration: {state: "delivered"}};
+assert.equal(logic.whoWorked({tasks: [...tasks, fixed], eventsByTask, workflows, members, ready: new Set(), nowMs: base + 2 * 3600000, windowMs: 6 * 3600000}).rows.find((row) => row.task.id === "stuck").outcome, "delivered");
+assert.deepEqual(list(6).agents.map(({name, tasks}) => [name, tasks]), [["ada", 3], ["rex", 3]]);
+assert.deepEqual(list(1).rows.map((row) => row.task.id), [], "only recent finished tasks belong in the log");
 
 // A task that waits belongs to the member who made the change, not to the one who read it last.
 const waiting = logic.waitingByMember({ids: new Set(["gate", "ship"]), tasks, eventsByTask, members});

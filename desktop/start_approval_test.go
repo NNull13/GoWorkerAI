@@ -47,8 +47,7 @@ func TestCockpitLeadsToATaskThatWaitsToStart(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const waiting = {id: "t_2", workflow: "intake", project: "app", status: "paused", reason: "start_approval"};
-const [alert] = logic.cockpitAlerts({tasks: [waiting], inbox: {items: [{kind: "paused", task_id: "t_2", reason: "start_approval", next_actions: ["goworker approve t_2", 'goworker reject t_2 --reason "..."']}]}});
+const [alert] = logic.attention({tasks: [waiting], inbox: {items: [{kind: "paused", task_id: "t_2", reason: "start_approval", next_actions: ["goworker approve t_2", 'goworker reject t_2 --reason "..."']}]}}).decisions;
 assert.equal(alert.kind, "start_approval");
-assert.deepEqual(alert.actions.map(({ kind }) => kind), ["start"]);
 `, "logic.js")
 }

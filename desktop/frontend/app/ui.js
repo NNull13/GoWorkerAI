@@ -300,8 +300,8 @@ function retryButton(retry) {
   return button;
 }
 
-// For these codes the daemon's message says why (which rail, what refused the delivery), so it follows the text.
-const DETAIL_CODES = new Set(["RAIL_BLOCKED", "DELIVERY_FAILED"]);
+// For these codes the daemon's message says why (which rail, what it conflicts with), so it follows the text.
+const DETAIL_CODES = new Set(["RAIL_BLOCKED", "CONFLICT"]);
 
 // The daemon's message is a technical detail in English; known codes are shown in the selected language.
 function formatAPIError(payload, status) {

@@ -26,8 +26,8 @@ function runTime(run) {
   return run.fixes ? [time, tn("relay.fixes", { count: run.fixes })].filter(Boolean).join(" · ") : time;
 }
 
-function runBlock(run, { late = false, showProviders = false } = {}) {
-  const block = element("span", `run is-${run.state}${late && run.state === "live" ? " is-late" : ""}`);
+function runBlock(run, { showProviders = false } = {}) {
+  const block = element("span", `run is-${run.state}`);
   block.title = runWords(run);
   const initial = element("span", "run-initial", run.kind === "member" ? runName(run).slice(0, 1).toUpperCase() : undefined);
   initial.setAttribute("aria-hidden", "true");
@@ -42,14 +42,14 @@ function runBlock(run, { late = false, showProviders = false } = {}) {
 }
 
 // relay draws the turns. mini keeps the initials only, and only dims the turns of the other members.
-function relay(runs, { mini = false, only = "", late = false } = {}) {
+function relay(runs, { mini = false, only = "" } = {}) {
   const line = element("span", `relay${mini ? " is-mini" : ""}`);
   line.setAttribute("role", "img");
   line.setAttribute("aria-label", runs.map(runWords).join(", "));
   const { hidden, runs: shown } = GoWorkerLogic.foldRuns(runs);
   if (hidden) line.append(element("span", "run is-fold", mini ? `+${formatNumber(hidden)}` : tn("relay.before", { count: hidden })));
   for (const run of shown) {
-    const block = runBlock(run, { late });
+    const block = runBlock(run);
     if (only && run.who !== only && run.state !== "need") block.classList.add("is-dim");
     line.append(block);
   }
@@ -58,7 +58,7 @@ function relay(runs, { mini = false, only = "", late = false } = {}) {
 
 const outcomeLooks = {
   working: ["blue", "start"], needs_you: ["amber", "approval"], to_deliver: ["green", "ship"], delivered: ["green", "done"], done: ["green", "done"],
-  queued: ["neutral", "schedule"], paused: ["neutral", "pause"], rejected: ["red", "failed"], failed: ["red", "failed"], cancelled: ["neutral", "stop"],
+  queued: ["neutral", "schedule"], paused: ["neutral", "pause"], rejected: ["red", "failed"], failed: ["red", "failed"], delivery_failed: ["red", "failed"], cancelled: ["neutral", "stop"],
 };
 
 // outcomeNode is how a task stands: a shape, one or two words, and their colour.
@@ -74,7 +74,7 @@ let relayAgent = "";
 let relayOpen = false;
 
 // renderWhoWorked draws the tasks of the last hours, each with its turns, and the agents that filter them.
-function renderWhoWorked({ rows, agents }, lateTasks) {
+function renderWhoWorked({ rows, agents }) {
   if (!agents.some(({ name }) => name === relayAgent)) relayAgent = "";
   const chips = rows.length > 1 ? agents : [];
   patchChildren($("cockpit-agents"), chips.map(({ name, tasks, ms }) => {
@@ -84,7 +84,7 @@ function renderWhoWorked({ rows, agents }, lateTasks) {
     chip.setAttribute("aria-pressed", String(name === relayAgent));
     chip.onclick = () => {
       relayAgent = name === relayAgent ? "" : name;
-      renderCockpit();
+      renderCockpit(true);
     };
     const initial = element("span", "run-initial", name.slice(0, 1).toUpperCase());
     initial.setAttribute("aria-hidden", "true");
@@ -101,13 +101,11 @@ function renderWhoWorked({ rows, agents }, lateTasks) {
     const button = element("button", "relay-row");
     button.type = "button";
     button.onclick = () => openTask(row.task.id);
-    const late = lateTasks.has(row.task.id);
     const end = element("span", "relay-end");
-    end.append(outcomeNode(row.outcome), element("span", "numeric", late ? t("relay.late") : row.ended ? clockTime(row.at)
-      : row.outcome === "working" ? "" : spanText(Math.max(0, Date.now() - row.at))));
+    end.append(outcomeNode(row.outcome), element("span", "numeric", clockTime(row.at)));
     const title = element("span", "relay-title", row.title);
     title.append(...projectNote(row.task));
-    button.append(title, relay(row.runs, { only: relayAgent, late }), end);
+    button.append(title, relay(row.runs, { only: relayAgent }), end);
     item.append(button);
     return item;
   }));
@@ -117,6 +115,6 @@ function renderWhoWorked({ rows, agents }, lateTasks) {
   more.textContent = relayOpen ? t("cockpit.log.less") : tn("cockpit.log.more", { count: mine.length - relayRows });
   more.onclick = () => {
     relayOpen = !relayOpen;
-    renderCockpit();
+    renderCockpit(true);
   };
 }

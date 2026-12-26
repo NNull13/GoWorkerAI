@@ -19,6 +19,13 @@
     <script defer src="./app/views/hub.js"></script>
     <script defer src="./app/views/relay.js"></script>
     <script defer src="./app/views/decisions_log.js"></script>
+    <script defer src="./app/views/attention.js"></script>
+    <script defer src="./app/views/notices.js"></script>
+    <script defer src="./app/views/status.js"></script>
+    <script defer src="./app/views/quota.js"></script>
+    <script defer src="./app/views/crew.js"></script>
+    <script defer src="./app/views/flight.js"></script>
+    <script defer src="./app/views/flight_log.js"></script>
     <script defer src="./app/views/cockpit.js"></script>
     <script defer src="./app/views/recovery.js"></script>
     <script defer src="./app/views/task_story.js"></script>
@@ -62,18 +69,43 @@
       <div class="masthead-state">
         <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
         <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span></span>
-        <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Automatic actions paused</span></span>
       </div>
       <button type="button" id="palette-button" class="palette-button" data-i18n-aria-label="palette.open" aria-keyshortcuts="Meta+K Control+K"><span class="palette-word" data-i18n="palette.open">Search or do</span><kbd id="palette-key"></kbd></button>
       <div class="masthead-tools">
-        <button type="button" id="hub-toggle-button" class="action-button action-danger" aria-pressed="false">
+        <button type="button" class="icon-button" id="bell" aria-keyshortcuts="I" aria-haspopup="dialog" data-i18n-title="notices.title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21h4M12 2v1"/></svg>
+          <span class="sr-only" data-i18n="notices.title">Notifications</span><span id="bell-count" class="numeric" hidden></span>
+        </button>
+        <button type="button" id="hub-toggle-button" class="action-button" aria-pressed="false">
           <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
         </button>
-        <button id="new-task-button" type="button" class="action-button action-primary" data-i18n="new.button">+ New task</button>
+        <button id="new-task-button" type="button" class="action-button" data-i18n="new.button" data-i18n-aria-label="new.button">+ New task</button>
         <button type="button" id="settings-button" class="icon-button" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><span aria-hidden="true">⚙</span></button>
       </div>
     </header>
+    <div class="sr-only" id="notice-announcement" aria-live="polite"></div>
+    <dialog id="notices" class="team-drawer" aria-labelledby="notices-title">
+      <header class="drawer-header">
+        <h2 id="notices-title" tabindex="-1" data-i18n="notices.title">Notifications</h2>
+        <button type="button" class="icon-button" id="notices-close" data-i18n-aria-label="notices.close" autofocus>×</button>
+      </header>
+      <div id="notices-update" hidden></div>
+      <div id="notices-body"></div>
+      <footer class="drawer-footer" data-i18n="notices.local"></footer>
+    </dialog>
     <main>
+      <div id="cabin-loading" aria-hidden="true">
+        <div class="panel" id="cabin-loading-cells">
+          <span data-i18n="cabin.you"></span><span data-i18n="cabin.agents"></span>
+          <span data-i18n="cabin.quota"></span><span data-i18n="cabin.next"></span>
+        </div>
+        <div class="panel" data-i18n="cabin.decisions"></div>
+        <div class="cockpit-grid">
+          <div class="panel" data-i18n="cabin.agents"></div>
+          <div class="panel" data-i18n="cabin.quota"></div>
+        </div>
+        <div class="panel" data-i18n="flight.title"></div>
+      </div>
       <section class="load-notice" id="load-notice">
         <p id="load-status" role="status" data-i18n="load.connecting">Connecting…</p>
         <p id="load-note" class="load-note" hidden></p>
@@ -192,69 +224,111 @@
             <span data-i18n="projects.connect_needed">Connect a project to start working</span>
             <button type="button" class="action-button" data-connect-project data-i18n="projects.connect">Connect a project</button>
           </div>
-          <section id="cockpit-hub" class="panel cockpit-hub" aria-labelledby="cockpit-hub-heading">
+          <section id="cockpit-hub" class="panel cockpit-hub is-paused" aria-labelledby="cockpit-hub-heading">
             <div class="cockpit-hub-text">
               <h3 id="cockpit-hub-heading" class="cockpit-label" data-i18n="hub.heading">Paused</h3>
-              <p id="cockpit-hub-state" role="status"></p>
+              <p id="cockpit-hub-state"></p>
             </div>
             <div class="cockpit-hub-actions">
-              <button type="button" id="cockpit-hub-button" class="action-button"></button>
+              <button type="button" id="cockpit-hub-button" data-needs-daemon class="action-button"></button>
             </div>
           </section>
-          <section id="first-steps" class="panel first-steps" aria-labelledby="first-steps-heading" hidden>
-            <div class="cockpit-card-head">
-              <h3 id="first-steps-heading" class="cockpit-label" data-i18n="first.heading">First steps</h3>
-              <button type="button" id="first-steps-hide" class="text-button" data-i18n="first.hide">Hide</button>
-            </div>
-            <ol id="first-steps-list"></ol>
+          <section class="panel cockpit-hub is-paused" id="disk-warning" role="status" hidden>
+            <h3 class="cockpit-label" id="disk-title"></h3>
+            <span id="disk-detail"></span>
           </section>
-          <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
-            <div class="cockpit-card-head">
-              <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
-              <small id="cockpit-alerts-oldest" class="cockpit-note"></small>
+          <section class="panel cockpit-hub is-paused" id="automatic-pause" hidden>
+            <h3 class="cockpit-label" data-i18n="autonomy.chip">Automatic actions paused</h3>
+            <span id="automatic-detail"></span>
+            <button type="button" class="action-button" id="automatic-resume" data-needs-daemon data-i18n="autonomy.resume">Resume</button>
+          </section>
+          <section id="cabin" class="panel">
+            <h3 class="sr-only" data-i18n="cockpit.kpi.label">Overview</h3>
+            <div id="cabin-cells"></div>
+          </section>
+          <section id="first-steps" class="panel cabin-line" hidden>
+            <h3 id="first-steps-heading" class="cockpit-label"></h3>
+            <span id="first-step"></span>
+            <button type="button" id="first-open" class="action-button" data-i18n="cockpit.alert.open">Open</button>
+            <button type="button" id="first-steps-hide" class="text-button" data-i18n="first.hide">Hide</button>
+          </section>
+          <section id="attention" class="panel" aria-labelledby="attention-heading">
+            <div class="cabin-line">
+              <h3 id="attention-heading" class="cockpit-label" tabindex="-1" data-i18n="cabin.decisions">Your decisions</h3>
+              <span id="attention-later"></span>
+              <button type="button" id="attention-all" class="text-button" data-i18n="notices.all">See all</button>
             </div>
-            <ul id="cockpit-alert-list" class="cockpit-alert-list"></ul>
-            <p id="cockpit-alerts-clear" class="cockpit-clear" data-i18n="cockpit.alerts.clear">Nothing needs you right now.</p>
-          </div>
-          <div id="cockpit-kpis" class="panel cockpit-kpis" role="group" data-i18n-aria-label="cockpit.kpi.label"></div>
+            <ul id="attention-list" class="matter-list"></ul>
+            <div class="cabin-line" id="attention-summary" hidden>
+              <span id="attention-totals"></span>
+              <button type="button" id="attention-open" class="text-button" data-i18n="cockpit.alert.open">Open</button>
+            </div>
+          </section>
           <div class="cockpit-grid">
-            <div class="cockpit-column">
-              <section id="cockpit-relays-card" class="panel cockpit-card" aria-labelledby="cockpit-relays-heading">
-                <div class="cockpit-card-head">
-                  <h3 id="cockpit-relays-heading" class="cockpit-label" data-i18n="relay.heading">Who worked on what</h3>
-                  <div id="cockpit-window" class="segmented" role="group" data-i18n-aria-label="cockpit.window"></div>
-                </div>
-                <div id="cockpit-agents" class="agent-chips" role="group" data-i18n-aria-label="cockpit.kpi.agents" hidden></div>
+            <section id="crew" class="panel cockpit-card" aria-labelledby="crew-heading">
+              <div class="cockpit-card-head">
+                <h3 id="crew-heading" class="cockpit-label" data-i18n="cabin.agents">Agents</h3>
+                <small id="crew-count" class="cockpit-note numeric"></small>
+              </div>
+              <ul id="crew-list" class="row-list"></ul>
+            </section>
+            <section id="cockpit-providers-card" class="panel cockpit-card" aria-labelledby="quota-heading">
+              <div class="cockpit-card-head">
+                <h3 id="quota-heading" class="cockpit-label" data-i18n="cabin.quota">Quota</h3>
+                <button type="button" id="quota-read" class="action-button" data-i18n="quota.read" data-i18n-title="quota.read_title">Read now</button>
+              </div>
+              <p id="quota-error" class="empty" hidden data-i18n="quota.error">Could not read the quota</p>
+              <ul id="cockpit-providers" class="row-list"></ul>
+              <details id="quota-unused" hidden>
+                <summary data-i18n="cockpit.providers.nobody">Not used by the team</summary>
+                <ul class="row-list" id="unused-list"></ul>
+              </details>
+              <div class="quota-foot">
+                <button type="button" id="cabin-usage" class="text-button numeric"></button>
+                <button type="button" id="quota-help" class="icon-button" aria-expanded="false" aria-controls="quota-note" data-i18n-aria-label="quota.spent_help">?</button>
+              </div>
+              <small id="quota-note" class="cockpit-note" hidden data-i18n="quota.spent_help"></small>
+            </section>
+            <section id="flight" class="panel cockpit-card" aria-labelledby="flight-heading">
+              <div class="cockpit-card-head">
+                <h3 id="flight-heading" class="cockpit-label" data-i18n="flight.title">Tasks under way</h3>
+                <div id="flight-filters" class="instrument-options" role="group" aria-labelledby="flight-heading"></div>
+              </div>
+              <ul id="flight-list" class="row-list"></ul>
+              <p id="flight-empty" class="empty" hidden data-i18n="flight.empty"></p>
+              <button id="flight-new" type="button" class="action-button" data-i18n="new.button" hidden>+ New task</button>
+              <button id="flight-more" type="button" class="text-button" aria-controls="flight-list" hidden></button>
+            </section>
+          </div>
+          <section id="flight-log" class="panel cockpit-card" aria-labelledby="log-heading">
+            <h3 id="log-heading" class="cockpit-label">
+              <button type="button" id="log-toggle" aria-expanded="false" aria-controls="log-content">
+                <span data-i18n="log.title">Flight log</span><small class="numeric" id="log-summary"></small>
+              </button>
+            </h3>
+            <div id="log-content" hidden>
+              <div class="cockpit-card-head">
+                <div id="log-tabs" class="instrument-options" role="group" aria-labelledby="log-heading"></div>
+                <div id="cockpit-window" class="segmented" role="group" data-i18n-aria-label="cockpit.window"></div>
+              </div>
+              <div id="log-finished">
+                <div id="cockpit-agents" class="agent-chips" role="group" data-i18n-aria-label="cabin.agents" hidden></div>
                 <p id="cockpit-relays-empty" class="empty" hidden></p>
-                <ol id="cockpit-relays" class="relay-list"></ol>
+                <ul id="cockpit-relays" class="relay-list"></ul>
                 <button type="button" id="cockpit-relays-more" class="text-button" aria-controls="cockpit-relays" hidden></button>
-              </section>
-              <section class="panel cockpit-card" aria-labelledby="cockpit-log-heading">
-                <div class="cockpit-card-head">
-                  <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Automatic decisions</h3>
-                  <span class="cockpit-note" data-i18n="decisions.subtitle">What was decided without you</span>
-                </div>
+              </div>
+              <div id="log-auto" hidden>
                 <div id="cockpit-log-types" class="agent-chips" role="group" data-i18n-aria-label="decisions.filter" hidden></div>
                 <p id="cockpit-log-empty" class="empty" data-i18n="cockpit.log.empty" hidden>Nothing was decided without you yet.</p>
-                <ol id="cockpit-log" class="row-list"></ol>
+                <ul id="cockpit-log" class="row-list"></ul>
                 <button type="button" id="cockpit-log-more" class="text-button" aria-controls="cockpit-log" hidden></button>
-              </section>
-            </div>
-            <div class="cockpit-column">
-              <section id="cockpit-providers-card" class="panel cockpit-card" aria-labelledby="cockpit-providers-heading" hidden>
-                <div class="cockpit-card-head">
-                  <h3 id="cockpit-providers-heading" class="cockpit-label" data-i18n="cockpit.providers.heading">Providers</h3>
-                  <small id="cockpit-providers-checked" class="cockpit-note"></small>
-                </div>
-                <ul id="cockpit-providers" class="row-list"></ul>
-              </section>
-              <section class="panel cockpit-card" aria-labelledby="cockpit-intake-heading">
-                <h3 id="cockpit-intake-heading" class="cockpit-label"></h3>
+              </div>
+              <div id="log-origin" hidden>
                 <p id="cockpit-intake-empty" class="empty" data-i18n="cockpit.intake.empty" hidden>Nothing started in this window.</p>
                 <ul id="cockpit-intake" class="cockpit-intake"></ul>
-              </section>
+              </div>
             </div>
-          </div>
+          </section>
         </section>
         </div>
         <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
@@ -292,14 +366,16 @@
             <div id="signal-evidence" class="signal-evidence" hidden></div>
             <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
             <section id="path-panel" class="decision-panel" aria-labelledby="path-title" hidden></section>
-            <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
+            <div id="task-stop-banner" class="task-stop-banner" hidden></div>
               <p id="task-reason" class="task-reason" hidden></p>
               <div id="failed-step"></div>
               <div class="answer-actions"><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button></div>
+              <div id="resolution-links" class="answer-actions"></div>
               <div class="task-delivery" id="task-delivery" hidden>
                 <div class="delivery-words"><strong id="delivery-title"></strong><p id="integration-state" role="status" hidden></p></div>
                 <div class="answer-actions">
-                  <button type="button" id="deliver-button" class="action-button action-primary" hidden></button>
+                  <button type="button" id="resolve-button" class="action-button action-primary" data-needs-daemon data-i18n="resolve.send" hidden></button>
+                  <button type="button" id="deliver-button" data-needs-daemon class="action-button action-primary" hidden></button>
                   <button type="button" id="leave-button" class="action-button" data-needs-daemon hidden data-i18n="deliver.leave.open">Do not deliver</button>
                 </div>
                 <div class="delivery-branch"><span data-i18n="task.delivered_branch">Task branch</span> <code id="delivery-branch"></code> <button type="button" id="copy-checkout" class="text-button" data-i18n="task.copy_checkout">Copy checkout command</button></div>
@@ -314,7 +390,7 @@
                   </div>
                 </div>
                 <div class="mission-confirm-actions">
-                  <button type="button" id="deliver-confirm-yes" class="action-button action-primary" data-i18n="deliver.confirm">Deliver</button>
+                  <button type="button" id="deliver-confirm-yes" data-needs-daemon class="action-button action-primary" data-i18n="deliver.confirm">Deliver</button>
                   <button type="button" id="deliver-confirm-no" class="action-button" data-i18n="deliver.dismiss">Not now</button>
                 </div>
               </div>

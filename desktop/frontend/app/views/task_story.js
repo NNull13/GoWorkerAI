@@ -154,11 +154,15 @@ function reviewerSignal(approval) {
 
 function rulesSignal(approval) {
   const risk = approval.risk;
-  const entries = risk?.reasons?.length ? GoWorkerLogic.riskEntries(risk).map((entry) => GoWorkerLogic.autonomyText(entry, t)) : [];
+  const reasons = GoWorkerLogic.riskEntries(risk);
+  const entries = reasons.map((entry) => GoWorkerLogic.autonomyText(entry, t));
   if (!entries.length) return signalTile("rules", "neutral", "rules", t("signal.rules_quiet"));
   const list = element("ul", "decision-risk");
   for (const text of entries) list.append(element("li", "", text));
-  return signalTile("rules", risk.blocked ? "red" : "amber", "rules", t(risk.blocked ? "signal.rules_block" : "signal.rules_ask"), entries[0], list);
+  const title = t(risk.blocked ? "signal.rules_block" : "signal.rules_ask");
+  const reason = reasons[0];
+  const detail = reason?.key === "autonomy.why.judge_asks" ? "" : reason?.params?.reasons ?? entries[0];
+  return signalTile("rules", risk.blocked ? "red" : "amber", "rules", title, detail === title ? "" : detail, list);
 }
 
 function checksSignal(checks) {

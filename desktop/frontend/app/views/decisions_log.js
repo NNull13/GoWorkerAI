@@ -27,7 +27,7 @@ function decisionRow(group) {
   row.setAttribute("aria-expanded", String(open));
   row.onclick = () => {
     if (!openDecisions.delete(group.key)) openDecisions.add(group.key);
-    renderCockpit();
+    renderCockpit(true);
   };
   const count = group.entries.length;
   const line = element("span", "decision-line");
@@ -35,7 +35,7 @@ function decisionRow(group) {
   if (group.title) line.append(` · ${group.title}`);
   const text = element("span", "decision-text");
   text.append(line, element("span", "decision-why", group.why.map((why) => GoWorkerLogic.autonomyText(why, t, formatDate)).join(" · ")));
-  row.append(decisionDisc(group.type), text, timestamp(group.at, (at) => t("decisions.ago", { time: spanText(Math.max(0, Date.now() - Date.parse(at))) })), icon("chevron"));
+  row.append(decisionDisc(group.type), text, timestamp(group.at, (at) => t("decisions.ago", { time: ageText(Math.max(0, cockpitTime() - Date.parse(at))) })), icon("chevron"));
   item.append(row);
   if (!open) return item;
   const detail = element("div", "decision-detail");
@@ -57,8 +57,7 @@ function decisionRow(group) {
   return item;
 }
 
-function renderDecisions(tasks) {
-  const groups = GoWorkerLogic.groupDecisions(autonomyEvents, tasks);
+function renderDecisions(groups) {
   const types = Object.keys(decisionLooks).filter((type) => groups.some((group) => group.type === type));
   if (types.length < 2 || !types.includes(decisionType)) decisionType = "";
   $("cockpit-log-empty").hidden = groups.length > 0;
@@ -73,7 +72,7 @@ function renderDecisions(tasks) {
     chip.append(icon(name), element("strong", "numeric", formatNumber(count)), tn(`decisions.count.${type}`, { count }));
     chip.onclick = () => {
       decisionType = type === decisionType ? "" : type;
-      renderCockpit();
+      renderCockpit(true);
     };
     return chip;
   }));
@@ -85,6 +84,6 @@ function renderDecisions(tasks) {
   more.textContent = decisionsAll ? t("cockpit.log.less") : tn("cockpit.log.more", { count: shown.length - decisionRows });
   more.onclick = () => {
     decisionsAll = !decisionsAll;
-    renderCockpit();
+    renderCockpit(true);
   };
 }

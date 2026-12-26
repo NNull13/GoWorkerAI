@@ -161,9 +161,7 @@ function buildDecisionPanel(panel, approval) {
     const message = canStartOver ? t("approvals.revisions_retry", { retry: t("task.retry") }) : t("errors.REVISION_LIMIT");
     panel.append(element("p", "decision-why-person", message));
   }
-  const why = approval.risk?.reasons?.length ? GoWorkerLogic.riskEntries(approval.risk)[0] : null;
   if (approval.risk?.blocked) panel.append(element("p", "decision-why-person", t("decision.risk_blocked")));
-  else if (why) panel.append(element("p", "decision-why-person", GoWorkerLogic.autonomyText(why, t)));
   panel.append(form);
   $("decision-signals").replaceChildren(checksSignal(null), reviewerSignal(approval), rulesSignal(approval));
   $("decision-signals").hidden = false;

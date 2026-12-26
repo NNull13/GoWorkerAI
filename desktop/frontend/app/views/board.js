@@ -21,7 +21,21 @@ function restorePlace() {
 
 // openTask opens a task that a person picks anywhere in the window.
 function openTask(id, clearFeedback = true) {
-  if (!currentSnapshot?.tasks.some((task) => task.id === id)) return;
+  if (!currentSnapshot) return;
+  if (!currentSnapshot.tasks.some((task) => task.id === id)) {
+    if (!currentSnapshot.next || !daemonLive()) return;
+    // A notification or a resolution link can point past the newest page.
+    const origin = activeTab;
+    const selected = selectedTaskId;
+    void request(`./tasks/${encodeURIComponent(id)}`).then((task) => {
+      if (activeTab !== origin || selectedTaskId !== selected || task.id !== id) return;
+      if (!currentSnapshot.tasks.some((entry) => entry.id === id)) {
+        currentSnapshot = { ...currentSnapshot, tasks: [...currentSnapshot.tasks, task] };
+      }
+      openTask(id, clearFeedback);
+    }).catch((error) => setFeedback(errorText(error), "red"));
+    return;
+  }
   const place = currentPlace();
   const trail = place.taskId === id ? taskTrail : [...taskTrail, place];
   setTab("work");
@@ -119,7 +133,7 @@ function boardFoot(name, task, item, members) {
   const events = taskEvents.get(task.id) ?? [];
   const last = events.findLast((event) => !transcriptKinds.has(event.kind));
   const ms = last ? Math.max(0, Date.now() - Date.parse(last.at)) : NaN;
-  const age = Number.isFinite(ms) ? element("span", "numeric", spanText(ms)) : null;
+  const age = Number.isFinite(ms) ? element("span", "numeric", ageText(ms)) : null;
   if (name === "needs") {
     const kind = item?.kind === "ready" ? "ready" : item ? GoWorkerLogic.inboxAlertKind(item) : "other";
     const verb = item?.kind === "approval" ? "needs.do.review" : boardVerbs[kind] ?? "cockpit.alert.open";
@@ -204,6 +218,11 @@ function renderBoard() {
     const column = element("section", `board-column board-${name}${all.length ? " has-tasks" : ""}`);
     // Older finished tasks stay in the daemon until a person loads them.
     const heading = boardHeading(name, formatNumber(all.length) + (done && currentSnapshot.next ? "+" : ""));
+    if (name === "needs" && waits) {
+      const ids = new Set(waits.decisions.map((row) => row.taskId));
+      const count = all.filter((task) => ids.has(task.id)).length;
+      heading.lastChild.textContent = t("notices.board", { count: formatNumber(count), rest: formatNumber(all.length - count) });
+    }
     column.setAttribute("aria-labelledby", heading.id);
     column.append(heading);
     if (done && !boardDoneOpen) return column;

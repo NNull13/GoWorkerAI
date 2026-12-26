@@ -182,16 +182,32 @@ async function loadTaskSteps(taskId) {
     const detail = await request(`./tasks/${encodeURIComponent(taskId)}`);
     const steps = Array.isArray(detail?.steps) ? detail.steps : [];
     taskSteps.set(taskId, steps);
-    if (reqId === stepsRequestSeq) taskIntegration.set(taskId, detail?.integration);
-    if (reqId === stepsRequestSeq) taskPaths.set(taskId, { decisions: detail?.decisions, question: detail?.question });
-    if (reqId === stepsRequestSeq && selectedTaskId === taskId) {
+    if (reqId !== stepsRequestSeq) return;
+    taskIntegration.set(taskId, detail?.integration);
+    resolutionLinks.set(taskId, { resolves: detail?.resolves, resolved_by: detail?.resolved_by });
+    taskPaths.set(taskId, { decisions: detail?.decisions, question: detail?.question });
+    if (selectedTaskId === taskId) {
       renderTaskPaths(detail);
       renderPathPanel(detail);
       renderTaskCost(steps);
       renderStopBanner(detail);
       renderDelivery(detail);
+      for (const id of detail.resolved_by ?? []) {
+        if (taskIntegration.get(id)?.state === "delivered") break;
+        // Delivered tasks carry integration in the snapshot. Only older tasks need a lookup.
+        if (currentSnapshot.tasks.some((task) => task.id === id)) continue;
+        const linked = await request(`./tasks/${encodeURIComponent(id)}`).catch(() => null);
+        if (!linked) continue;
+        if (reqId !== stepsRequestSeq || selectedTaskId !== taskId) return;
+        taskIntegration.set(id, linked.integration);
+        if (linked.integration?.state === "delivered") {
+          renderDelivery(detail);
+          break;
+        }
+      }
     }
   } catch {
+    if (reqId === stepsRequestSeq) shownStepsKey = "";
     // Keep cached or snapshot step rows if the detail request fails transiently.
   }
 }
@@ -215,7 +231,8 @@ function formatCountdownText(countdown) {
 function startQuotaCountdown(resumeAt) {
   stopQuotaCountdown();
   quotaCountdownTimer = setInterval(() => {
-    if (!currentSnapshot || $("task-page").hidden) {
+    if (!daemonLive()) return;
+    if ($("task-page").hidden) {
       stopQuotaCountdown();
       return;
     }
@@ -526,11 +543,74 @@ function openHandleDialog(taskId, opener, words = handleWords) {
 
 // The confirmation stays open while the same task is redrawn.
 let deliverConfirmTask = "";
+const resolutionLinks = new Map();
+
+async function resolveDelivery(id, into) {
+  const url = `./tasks/${encodeURIComponent(id)}`;
+  if (actionsSending.has(url + "/resolve")) return;
+  actionsSending.add(url + "/resolve");
+  try {
+    const branch = into || (await request(url)).integration?.into;
+    if (!branch) {
+      setFeedback(t("resolve.no_branch"), "red");
+      return;
+    }
+    const result = await request(url + "/resolve", post(JSON.stringify({ into: branch })));
+    resolutionLinks.set(result.id, { resolves: id });
+    $("notices").close();
+    submittedTaskId = result.id;
+    await refreshState();
+    setFeedback(t("resolve.assigned", { id: result.id }), "green");
+    const link = taskLinkButton(result, t("cockpit.alert.open"));
+    $("action-feedback").append(link);
+  } catch (error) {
+    setFeedback(errorText(error), "red");
+  } finally {
+    actionsSending.delete(url + "/resolve");
+  }
+}
+
+function renderResolutionLinks(task) {
+  const links = [];
+  const add = (id, key) => {
+    const button = taskLinkButton({ id }, t(key, { id }));
+    button.dataset.key = id;
+    links.push(button);
+  };
+  if (task.resolves) {
+    add(task.resolves, "resolve.original");
+    if (["failed", "rejected", "cancelled", "interrupted"].includes(task.status) || task.integration?.state === "failed") {
+      const again = element("button", "action-button", t("resolve.send"));
+      again.dataset.key = "resolve-" + task.resolves;
+      again.dataset.needsDaemon = "";
+      again.disabled = !daemonLive();
+      again.onclick = () => resolveDelivery(task.resolves);
+      links.push(again);
+    }
+  }
+  let solved;
+  for (const id of task.resolved_by ?? []) {
+    const linked = currentSnapshot.tasks.find((entry) => entry.id === id);
+    const delivered = linked?.integration?.state === "delivered" || taskIntegration.get(id)?.state === "delivered";
+    if (delivered) solved = id;
+    add(id, delivered ? "resolve.solved" : "resolve.by");
+  }
+  patchChildren($("resolution-links"), links);
+  return solved;
+}
 
 // renderDelivery shows the branch with a task's work, where the work stands on its way into the
 // target branch, and the button that takes it there once the pilot confirms.
 function renderDelivery(task) {
-  const view = GoWorkerLogic.integrationView(task);
+  $("retry-task-button").hidden = !GoWorkerLogic.canRetry(task) || !resolutionLinks.has(task.id);
+  const solved = renderResolutionLinks(task);
+  const view = solved ? null : GoWorkerLogic.integrationView(task);
+  const conflict = currentInbox?.items?.find((item) => item.kind === "delivery" && item.task_id === task.id && item.conflicts?.length);
+  const resolve = $("resolve-button");
+  resolve.hidden = !!solved || !!task.resolves || !(conflict || task.integration?.conflicts?.length);
+  resolve.disabled = !daemonLive();
+  resolve.onclick = () => resolveDelivery(task.id, conflict?.integration?.into || task.integration?.into);
+  $("handle-task-button").hidden = !!solved || !GoWorkerLogic.canHandle(task);
   const confirm = $("deliver-confirm");
   $("task-delivery").hidden = !task.delivery;
   if (deliverConfirmTask !== task.id || !view?.into) deliverConfirmTask = "";
@@ -546,15 +626,17 @@ function renderDelivery(task) {
   state.hidden = !view?.textKey;
   state.textContent = view?.textKey ? t(view.textKey, { ...view.params, reason: reasonText(view.params.reason) }) : "";
   const ready = GoWorkerLogic.readyIds(currentInbox).has(task.id);
-  const failed = task.integration?.state === "failed";
-  $("task-delivery").className = `task-delivery tone-${failed ? "amber" : ready || task.integration?.state === "delivered" ? "green" : "neutral"}`;
-  $("delivery-title").textContent = failed ? t("delivery.failed") : ready ? t("delivery.ready") : t(`outcome.${GoWorkerLogic.taskOutcome(task)}`);
+  const failed = !solved && task.integration?.state === "failed";
+  $("task-delivery").className = `task-delivery tone-${failed ? "amber" : ready || solved || task.integration?.state === "delivered" ? "green" : "neutral"}`;
+  $("delivery-title").textContent = solved ? t("resolve.complete") : failed ? t("delivery.failed") : ready ? t("delivery.ready") : t(`outcome.${GoWorkerLogic.taskOutcome(task)}`);
   const open = $("deliver-button");
   open.hidden = !view?.into;
+  open.disabled = !daemonLive();
   $("leave-button").hidden = true;
   if (!view?.into) return;
   const into = view.into;
-  open.textContent = t("deliver.button", { branch: into });
+  open.classList.toggle("action-primary", resolve.hidden);
+  open.textContent = failed ? t("resolve.again") : t("deliver.button", { branch: into });
   const leave = $("leave-button");
   leave.hidden = !ready;
   leave.disabled = !daemonLive();
@@ -566,7 +648,8 @@ function renderDelivery(task) {
   $("deliver-protected").hidden = !view.protectedKey;
   $("deliver-protected-text").textContent = view.protectedKey ? t(view.protectedKey, { branch: into }) : "";
   const checkName = () => {
-    yes.disabled = !GoWorkerLogic.deliverRequest(view, typed.value);
+    yes.dataset.invalid = String(!GoWorkerLogic.deliverRequest(view, typed.value));
+    yes.disabled = !daemonLive() || yes.dataset.invalid === "true";
   };
   typed.oninput = checkName;
   checkName();
@@ -591,7 +674,7 @@ function renderDelivery(task) {
     close();
     open.disabled = true;
     await sendAction(`${url}/deliver`, body, t("deliver.done", { id: task.id, branch: into }));
-    open.disabled = false;
+    open.disabled = !daemonLive();
     void loadTaskSteps(task.id);
   };
 }
@@ -606,13 +689,11 @@ function renderTask(task, approval) {
   $("task-status").replaceChildren(badge(GoWorkerLogic.taskStatus(task), GoWorkerLogic.isClosed(task)));
 
   const handleButton = $("handle-task-button");
-  handleButton.hidden = !GoWorkerLogic.canHandle({ ...task, integration: taskIntegration.get(task.id) ?? task.integration });
   handleButton.dataset.handleKey = `task-${task.id}`;
   handleButton.disabled = !daemonLive();
   handleButton.onclick = () => openHandleDialog(task.id, handleButton);
 
   const retryButton = $("retry-task-button");
-  retryButton.hidden = !GoWorkerLogic.canRetry(task);
   retryButton.disabled = !daemonLive();
   retryButton.onclick = () => retryTask(task.id, retryButton);
 
@@ -650,7 +731,7 @@ function renderTask(task, approval) {
   const stepsKey = `${task.id}/${task.step}/${task.status}/${task.attempt_id ?? ""}/${usageEventRevision(task.id)}`;
   if (stepsKey !== shownStepsKey) {
     shownStepsKey = stepsKey;
-    if (!Array.isArray(task.steps)) {
+    if (!Array.isArray(task.steps) || GoWorkerLogic.canRetry(task) || task.delivery) {
       void loadTaskSteps(task.id);
     }
   }
@@ -692,7 +773,7 @@ function renderTask(task, approval) {
   if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
   if (task.reason) appendField(technical, label(GoWorkerLogic.taskStatus(task)), task.reason, "mono");
   renderReason(task, family.parent);
-  renderDelivery({ ...task, integration: taskIntegration.get(task.id) });
+  renderDelivery({ ...task, ...resolutionLinks.get(task.id), integration: task.integration ?? taskIntegration.get(task.id) });
 
   const failedKey = task.status === "failed" ? `${task.id}/${task.step}` : "";
   if (failedKey !== shownFailureKey) {

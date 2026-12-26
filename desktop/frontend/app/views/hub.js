@@ -1,7 +1,12 @@
 "use strict";
 
 function connectionStatus(error) {
+  const changed = Boolean(error) !== Boolean(connectionError);
   connectionError = error;
+  if (changed) {
+    offlineSince = error ? Date.now() : null;
+    cockpitSoon();
+  }
   renderConnection();
 }
 
@@ -10,6 +15,8 @@ function connectionStatus(error) {
 function renderConnection() {
   const state = connectionError ? "offline" : currentSnapshot ? "live" : "connecting";
   const text = connectionError ? errorText(connectionError) : t("load.connecting");
+  $("workspace").dataset.connection = state;
+  $("cabin-loading").hidden = state !== "connecting";
   $("mode").dataset.state = state;
   $("mode-label").dataset.i18n = `header.${state}`;
   $("mode-label").textContent = t(`header.${state}`);
@@ -19,12 +26,12 @@ function renderConnection() {
   // The window tries again every second: writing the same text would announce it each time.
   if ($("load-status").textContent !== text) $("load-status").textContent = text;
   $("load-note").hidden = state !== "offline";
-  $("load-note").textContent = state === "offline" ? t(currentSnapshot ? "load.stale" : "load.retrying") : "";
+  $("load-note").textContent = state === "offline" ? currentSnapshot ? t("cabin.offline", { time: clockTime(offlineSince) }) : t("load.retrying") : "";
   const command = connectionError?.payload?.command ?? "";
   $("load-recovery").hidden = !command;
   $("load-command").textContent = command;
   $("load-copy").onclick = () => copyCommand(command);
-  for (const id of ["hub-toggle-button", "new-task-button"]) $(id).disabled = state !== "live";
+  for (const id of ["hub-toggle-button", "new-task-button"]) $(id).disabled = state !== "live" || $(id).dataset.invalid === "true";
   for (const button of document.querySelectorAll("[data-needs-daemon]")) button.disabled = state !== "live" || button.dataset.invalid === "true";
 }
 
@@ -102,27 +109,30 @@ function renderHubControls(hub) {
   const paused = Boolean(hub.paused);
   const toggle = $("hub-toggle-button");
   toggle.setAttribute("aria-pressed", String(paused));
-  toggle.classList.toggle("action-primary", paused);
-  toggle.classList.toggle("action-danger", !paused);
   $("hub-toggle-icon").textContent = paused ? "▶" : "⏸";
   $("hub-toggle-label").textContent = t(paused ? "hub.resume_all" : "hub.pause_all");
+  toggle.setAttribute("aria-label", $("hub-toggle-label").textContent);
   // The daemon refuses to resume while an interrupted task waits for a decision; the banner asks for it.
   const undecided = paused && heldTasks(hub).size > 0;
-  toggle.disabled = undecided;
+  toggle.disabled = undecided || !daemonLive();
+  toggle.dataset.invalid = String(undecided);
   toggle.title = undecided ? t("hub.resume_blocked") : "";
   const act = () => (paused
     ? sendAction("./resume", undefined, t("hub.resumed"))
     : sendAction("./pause", undefined, t("hub.pause_done")));
   toggle.onclick = act;
-  $("cockpit-hub").hidden = !paused || undecided;
+  $("cockpit-hub").hidden = !paused;
   if (!paused) return;
   const why = hub.paused_why || "";
   const stateKey = hub.paused_by === "recovery" ? "hub.state_paused_recovery"
-    : (why ? "hub.state_paused_operator" : "hub.state_paused_operator_plain");
-  $("cockpit-hub-state").textContent = t(stateKey, { why });
+    : why ? "hub.state_paused_operator" : "hub.state_paused_operator_plain";
+  const message = hub.paused_by ? t(stateKey, { why }) : why || t("cabin.paused");
+  $("cockpit-hub-state").textContent = [undecided ? t("hub.resume_blocked") : message, hubPausedAt && clockTime(hubPausedAt)].filter(Boolean).join(" · ");
   const button = $("cockpit-hub-button");
   button.textContent = t("hub.resume_all");
-  button.classList.add("action-primary");
+  button.dataset.invalid = String(undecided);
+  button.disabled = undecided || !daemonLive();
+  button.title = toggle.title;
   button.onclick = act;
 }
 

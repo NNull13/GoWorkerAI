@@ -98,7 +98,7 @@
   }
 
   // boardColumns sorts tasks into the board's four columns: the ones that wait to start, the ones in
-  // progress, the ones that need the person, and the finished ones. needs holds the IDs of needsYou. Until
+  // progress, the ones that need the person, and the finished ones. needs holds the IDs from attention. Until
   // the daemon has said what it needs, the status of each task tells.
   function boardColumns(tasks, needs = null) {
     const columns = { queued: [], working: [], needs: [], done: [] };
@@ -3516,13 +3516,105 @@
     return profile && sameProfile.length === 1 ? sameProfile[0].name : null;
   }
 
-  // needsYou is everything that waits for the person, in one list for every place that counts it: what the
-  // daemon asks for, and the work that is ready to deliver. What goes on by itself later is not in it.
-  function needsYou(inbox, tasks) {
-    const known = new Set((tasks ?? []).map((task) => task.id));
-    const own = ({ kind, resume_at }) => kind !== "budget" && !(kind === "paused" && resume_at);
-    const items = [...(inbox?.items ?? []).filter(own), ...(inbox?.ready ?? [])];
-    return { items, ids: new Set(items.map((item) => item.task_id).filter((id) => known.has(id))) };
+  const matterEvents = new Set(["failed", "interrupted", "succeeded", "delivery_failed", "paused", "awaiting_approval"]);
+  const dayMs = 86400000;
+
+  // Optional empty fields (no conflicts, no reason for ready work) are omitted on the wire.
+  // Without an identity or a run timestamp we must never hide the row.
+  function matterPrint(item, task, at) {
+    if (item.kind === "approval") return item.approval_id && item.hash ? JSON.stringify([item.approval_id, item.hash]) : "";
+    const status = item.status || task?.status;
+    const step = item.step ?? task?.step;
+    const reason = item.reason ?? task?.reason ?? "";
+    if (!status || step == null || !Number.isFinite(Date.parse(at))) return "";
+    if (!reason && ["failure", "delivery", "paused"].includes(item.kind)) return "";
+    return JSON.stringify([item.kind, status, reason, step, item.conflicts ?? [], at]);
+  }
+
+  // resolvedTask is the task whose delivery conflicts this one was started to resolve, if any.
+  function resolvedTask(task, events) {
+    return task?.resolves ?? events.find((event) => event.data?.resolve)?.data.resolve.of ?? "";
+  }
+
+  // attention keeps the full board independent of browser-only choices. Decisions include
+  // postponed ones, so no local action can reduce the number of outstanding decisions.
+  function attention({ inbox, tasks, eventsByTask, stored = {}, nowMs }) {
+    const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
+    const decisions = [], later = [], notices = [], dismissed = [];
+    // A delivery that conflicts and the task that failed to resolve it are one problem, shown on the first.
+    const undelivered = new Set((inbox?.items ?? []).filter(({ kind }) => kind === "delivery").map((item) => item.task_id));
+    const unresolved = new Map((inbox?.items ?? []).filter(({ kind }) => kind === "failure")
+      .map(({ task_id }) => [resolvedTask(byId.get(task_id), eventsOf(eventsByTask, task_id)), task_id]).filter(([of]) => undelivered.has(of)));
+    const repeated = new Set(unresolved.values());
+    for (const item of [...(inbox?.items ?? []), ...(inbox?.ready ?? [])]) {
+      if (repeated.has(item.task_id) && !item.holds) continue;
+      const task = byId.get(item.task_id);
+      if (["autonomy_paused", "disk"].includes(item.kind)) continue;
+      if (["paused", "budget"].includes(item.kind) && (item.resume_at || task?.resume_at)) continue;
+      const kind = inboxAlertKind(item);
+      const decision = !["failed", "interrupted", "trigger", "delivery", "ready"].includes(kind) || (kind === "interrupted" && !!item.holds);
+      const id = item.task_id || item.trigger_id;
+      const key = item.kind + "/" + id;
+      const event = eventsOf(eventsByTask, item.task_id).findLast((entry) => matterEvents.has(entry.kind));
+      const known = id ? matterPrint(item, task, event?.at) : "";
+      // A new failure to resolve it brings back a delivery that was dismissed.
+      const print = known && item.kind === "delivery" && unresolved.has(id) ? known + unresolved.get(id) : known;
+      const saved = stored?.[key];
+      const valid = typeof saved?.print === "string" && saved.print && Number.isFinite(saved.at) && saved.at >= 0 && saved.at <= nowMs;
+      const match = valid && saved.print === print && !saved.gone;
+      const changed = !!(valid && print && !match && ["later", "dismiss"].includes(saved.action));
+      const title = task ? taskTitle(task) : item.summary || item.workflow || id;
+      const row = { key, print, kind, item, title, decision, changed, since: eventTime(event), taskId: item.task_id };
+      if (decision) decisions.push(row);
+      if (match && saved.action === "later" && Number.isFinite(saved.until) && saved.until > saved.at && saved.until <= saved.at + dayMs) {
+        if (saved.until > nowMs) {
+          row.until = saved.until;
+          later.push(row);
+          continue;
+        }
+        row.returned = true;
+      }
+      if (!decision) {
+        if (match && saved.action === "dismiss" && saved.until == null) dismissed.push({ ...row, at: saved.at });
+        else notices.push(row);
+      }
+    }
+    decisions.sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity));
+    later.sort((a, b) => a.until - b.until);
+    return { decisions, later, notices, dismissed };
+  }
+
+  function returnTime(hours, nowMs) {
+    if (hours) return nowMs + hours * 3600000;
+    const morning = new Date(nowMs);
+    morning.setDate(morning.getDate() + 1);
+    morning.setHours(9, 0, 0, 0);
+    return Math.min(morning.getTime(), nowMs + dayMs);
+  }
+
+  function cabinStatus({ tasks, workflows, members, eventsByTask, gauges, nowMs }) {
+    const activity = [...memberActivity({ tasks, workflows, members, eventsByTask, nowMs }).values()];
+    const count = (name) => activity.filter(({ state }) => state === name).length;
+    // A task runs for a moment before the daemon says who has it.
+    const unnamed = cockpitLanes({ tasks, workflows, members, eventsByTask, nowMs }).filter((lane) => !lane.member && !lane.finishing).length;
+    const used = gauges.filter((gauge) => gauge.members.length);
+    const out = used.filter((gauge) => gauge.exhausted);
+    const upcoming = (rows) => rows.filter(({ at }) => at > nowMs).sort((a, b) => a.at - b.at);
+    const renewals = upcoming(out.map(({ id, renewsAt }) => ({ provider: id, at: typeof renewsAt === "number" ? renewsAt : Date.parse(renewsAt) })));
+    const resets = used.flatMap((row) => row.refused || row.old ? [] :
+      (row.windows ?? []).map(({ at }) => ({ at, provider: row.id })));
+    const worst = used.slice().sort((a, b) => b.level - a.level)[0];
+    const available = used.filter((row) => !row.old && !row.exhausted && row.windows?.some((window) => !window.expired));
+    const resumes = tasks.filter((task) => task.status === "paused").map((task) => ({ task, at: Date.parse(task.resume_at) }));
+    const queued = tasks.filter((task) => ["queued", "ready"].includes(task.status)).sort((a, b) => a.seq - b.seq)[0];
+    const owner = queued && members?.find((member) => member.queued?.includes(queued.id));
+    return {
+      working: count("working") + unnamed, paused: count("paused"), free: Math.max(0, count("idle") - unnamed),
+      worst, available: available.length, known: used.length > 0 && used.length === available.length,
+      reading: !used.length || used.some((row) => row.state === "pending") ? "unknown" : used.some((row) => row.state === "unreadable") ? "unread" : "stale",
+      out, allOut: out.length > 0 && out.length === used.length, first: renewals[0],
+      next: upcoming([...renewals, ...resumes, ...resets])[0] ?? (queued && { task: queued, member: owner?.name }),
+    };
   }
 
   // waitingByMember gives each task that needs the person to one member: the last one who could change
@@ -3607,9 +3699,11 @@
           break;
         case "model_selected":
           noteProviders(lastOf(event.step), data.provider);
+          if (data.model && lastOf(event.step)) lastOf(event.step).model = data.model;
           break;
         case "model_fallback":
           noteProviders(lastOf(event.step), data.from_provider, data.to_provider);
+          if (data.to && lastOf(event.step)) lastOf(event.step).model = data.to;
           break;
         case "workflow_sending": case "tasks_sent":
           if (sends(type) && !(open?.kind === type && open.step === event.step)) start({ who: targetOf(steps[event.step]), kind: type, step: event.step }, time);
@@ -3769,22 +3863,22 @@
     return ["paused", "awaiting_approval", "rejected", "failed", "cancelled"].includes(task.status) ? { awaiting_approval: "needs_you" }[task.status] ?? task.status : "done";
   }
 
-  const OUTCOME_RANK = { working: 0, needs_you: 1, to_deliver: 2 };
-
-  // whoWorked lists the tasks that somebody worked on in the last windowMs, with their turns, and what
-  // each member did. What works now comes first, then what waits for the person, then the newest.
-  function whoWorked({ tasks, eventsByTask, workflows, members, needs, ready, nowMs, windowMs }) {
+  // Finished work stays in the log for the selected interval, even without a member turn.
+  function whoWorked({ tasks, eventsByTask, workflows, members, ready, nowMs, windowMs }) {
     const from = nowMs - windowMs;
     const rows = [];
     const agents = new Map();
+    // The work of a delivery that conflicted arrives with the task that resolved it.
+    const solved = new Set((tasks ?? []).filter((task) => taskOutcome(task, { ready }) === "delivered").map((task) => resolvedTask(task, eventsOf(eventsByTask, task.id))));
     for (const task of tasks ?? []) {
-      const runs = taskRuns({ task, events: eventsOf(eventsByTask, task.id), workflows, members, nowMs });
+      if (!FINISHED.includes(task.status)) continue;
+      const events = eventsOf(eventsByTask, task.id);
+      const at = eventTime(events.findLast((event) => event.kind === task.status));
+      if (at === null || at < from) continue;
+      const runs = taskRuns({ task, events, workflows, members, nowMs });
       const past = runs.filter((run) => run.start !== null);
-      const last = past.at(-1);
-      if (!last) continue;
-      const outcome = taskOutcome(task, { needs, ready });
-      const at = last.end ?? last.start;
-      if (at < from && !["working", "needs_you"].includes(outcome)) continue;
+      const sent = events.findLast((event) => ["delivery_started", "delivered", "delivery_failed", "handled"].includes(event.kind));
+      const outcome = solved.has(task.id) ? "delivered" : sent?.kind === "delivery_failed" ? "delivery_failed" : taskOutcome(task, { ready });
       const worked = new Set();
       for (const run of past) {
         if (run.kind !== "member" || (run.end ?? nowMs) < from) continue;
@@ -3794,9 +3888,9 @@
         agent.ms += run.ms;
         agents.set(run.who, agent);
       }
-      rows.push({ task, title: taskTitle(task), runs, outcome, at, ended: FINISHED.includes(task.status) && outcome !== "needs_you" });
+      rows.push({ task, title: taskTitle(task), runs, outcome, at });
     }
-    rows.sort((a, b) => (OUTCOME_RANK[a.outcome] ?? 3) - (OUTCOME_RANK[b.outcome] ?? 3) || b.at - a.at);
+    rows.sort((a, b) => b.at - a.at);
     return { rows, agents: [...agents.values()].sort((a, b) => b.tasks - a.tasks || a.name.localeCompare(b.name)) };
   }
 
@@ -3876,38 +3970,6 @@
     return lanes;
   }
 
-  // memberStates classifies every roster member from the tasks that use its profile.
-  // Priority: working, paused by quota, idle.
-  function memberStates({ members, tasks, workflows }) {
-    const byProfile = new Map();
-    const byMember = new Map();
-    const rank = { working: 2, paused: 1 };
-    const note = (profile, state) => {
-      if (!profile) return;
-      if ((rank[state] ?? 0) > (rank[byProfile.get(profile)] ?? 0)) byProfile.set(profile, state);
-    };
-    for (const member of members ?? []) {
-      if ((member.running ?? []).length > 0) byMember.set(member.name, "working");
-    }
-    for (const task of tasks ?? []) {
-      // A member's own running list says who works the task; only tasks nobody
-      // claims fall back to the profile of the step.
-      const owner = memberOfTask(task, members);
-      if (owner && (task.status === "running" || task.status === "cancelling")) continue;
-      const profile = profileAt(task, task.step, workflows);
-      if (task.status === "running" || task.status === "cancelling") note(profile, "working");
-      else if (taskStatus(task) === "paused") note(profile, "paused");
-    }
-    const counts = { working: 0, idle: 0, paused: 0 };
-    const known = Array.isArray(members);
-    for (const member of members ?? []) counts[byMember.get(member.name) ?? byProfile.get(member.profile) ?? "idle"]++;
-    // Without a roster the busy profiles still count; idle is unknown.
-    if (!known) {
-      for (const state of byProfile.values()) counts[state]++;
-    }
-    return { counts, rosterKnown: known, byProfile };
-  }
-
   // memberActivity says what each roster member is doing now, for the Team cards.
   // The owner of a task's current step is, in order: the member whose running list
   // holds the task, the member a member_assigned event named for that step, or the
@@ -3967,106 +4029,186 @@
     return result;
   }
 
-  // cockpitKpis is the instrument row.
-  function cockpitKpis({ tasks, approvals, members, workflows, usage, eventsByTask, nowMs }) {
-    const list = tasks ?? [];
-    const count = (...statuses) => list.filter((task) => statuses.includes(task.status)).length;
-    const pending = (approvals ?? []).filter((item) => item.state === "pending");
-    let oldest = null;
-    for (const item of pending) {
-      const events = eventsByTask?.get ? eventsByTask.get(item.task_id) : eventsByTask?.[item.task_id];
-      const since = awaitingSince(events);
-      if (since !== null && (oldest === null || since < oldest)) oldest = since;
+  const flightOrder = ["decide", "working", "finishing", "coordinating", "paused", "queued", "failed"];
+
+  function flightRows(input) {
+    const { tasks, eventsByTask, members, workflows, nowMs, matters, hub } = input;
+    const families = taskFamilies(tasks);
+    const lanes = new Map(cockpitLanes(input).map((lane) => [lane.taskId, lane]));
+    const mattersById = new Map([...matters.decisions, ...matters.notices, ...matters.later].map((row) => [row.taskId, row]));
+    // Work to review belongs to the member who made the change, as in Team.
+    const reviewed = new Map([...waitingByMember({ ids: new Set(tasks.filter(({ status }) => status === "awaiting_approval").map(({ id }) => id)), tasks, eventsByTask, members })]
+      .flatMap(([name, list]) => list.map(({ id }) => [id, name])));
+    const rows = [];
+    for (const task of tasks) {
+      const matter = mattersById.get(task.id);
+      const lane = lanes.get(task.id);
+      const state = matter?.decision || task.status === "awaiting_approval" || (task.status === "paused" && !task.resume_at) ? "decide"
+        : lane ? lane.finishing ? "finishing" : "working"
+        : task.status === "waiting" ? "coordinating" : task.status === "paused" ? "paused"
+        : ["ready", "queued"].includes(task.status) ? "queued"
+        : matter && matter.kind !== "ready" ? "failed" : null;
+      if (!state) continue;
+      const events = eventsOf(eventsByTask, task.id);
+      const workflow = workflowSteps(workflows, task.workflow);
+      const steps = expandSteps(workflow);
+      const step = steps[task.step];
+      const position = stepPosition(workflow, task.step, takenPaths({ events }));
+      const runs = taskRuns({ task, events, workflows, members, nowMs });
+      const turn = runs.findLast((run) => run.kind === "member" && run.state !== "todo");
+      const queued = members?.find((member) => member.queued?.includes(task.id));
+      const owner = state === "queued" ? queued?.name : lane?.member ?? reviewed.get(task.id) ?? memberAt(task, task.step, events, workflows, members) ?? turn?.who;
+      const member = members?.find((entry) => entry.name === owner);
+      const children = families(task.id).children;
+      const waiting = children.filter((child) => !FINISHED.includes(child.status));
+      const actions = events.filter(({ kind }) => ["agent_tool_call", "agent_file_change", "agent_error"].includes(kind)).slice(-5);
+      const next = runs.find((run) => run.state === "todo" && run.step > task.step);
+      const after = steps[task.step + 1];
+      const busy = queued && queued.running?.length >= (queued.max_parallel ?? 1);
+      const limit = hub.max_slots > 0 && lanes.size >= hub.max_slots;
+      const since = matter?.since ?? eventTime(events.findLast((event) => event.kind === task.status));
+      rows.push({ task, state, matter, resolves: resolvedTask(task, events), lane, member, turn, runs, children, waiting, actions, step, next, after,
+        position, busy, limit, since, resume: Date.parse(task.resume_at), paused: hub.paused, nowMs,
+        age: since === null ? null : Math.max(0, nowMs - since) });
     }
-    return {
-      agents: memberStates({ members, tasks: list, workflows }),
-      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready") },
-      tokens: usageWindows(usage, nowMs),
-      approvals: { oldestMs: oldest === null ? null : Math.max(0, nowMs - oldest) },
-    };
+    rows.sort((a, b) => flightOrder.indexOf(a.state) - flightOrder.indexOf(b.state)
+      || (a.state === "paused" ? a.resume - b.resume : a.state === "decide" ? (a.since ?? Infinity) - (b.since ?? Infinity) : 0)
+      || a.task.seq - b.task.seq);
+    let place = 0;
+    for (const row of rows) if (row.state === "queued") row.place = ++place;
+    return rows;
   }
 
-  // gaugeState reports what the daemon actually knows. It learns that a provider is out of
-  // quota only when a task hits the limit, so a provider with no such record is not "available":
-  // it is only signed in or not.
-  function gaugeState(provider, exhausted) {
-    if (!provider.installed) return "missing";
-    if (exhausted) return "exhausted";
-    return { signed_in: "signed_in", signed_out: "signed_out" }[provider.auth] ?? "unknown";
-  }
-
-  // gaugeTone colours a provider: green works, amber needs you to sign in, red cannot work now.
-  // Trouble with a provider that nobody in the team uses is not worth a colour.
-  function gaugeTone(state, idle) {
-    if (state === "signed_in") return "green";
-    if (idle || state === "unknown") return "neutral";
-    return state === "signed_out" ? "amber" : "red";
-  }
-
-  // providerGauges merges /providers with the roster so each gauge names who depends on it.
-  // A provider that no member and no profile uses (such as the fake test adapter) is left out;
-  // while neither the roster nor the profiles are known, nothing can be called unused.
-  function providerGauges({ report, members, profiles, nowMs }) {
-    const adapters = (runner) => memberProviders(runner).map(({ adapter }) => adapter);
-    const used = new Set([...(members ?? []), ...Object.values(profiles ?? {})].flatMap(adapters));
-    const known = Array.isArray(members) || Boolean(profiles);
-    return (report?.providers ?? []).filter((provider) => !known || used.has(provider.id)).map((provider) => {
-      const exhausted = provider.quota?.state === "exhausted";
-      const renews = provider.quota?.renews_at ?? null;
-      const state = gaugeState(provider, exhausted);
-      const users = (members ?? []).filter((member) => adapters(member).includes(provider.id)).map((member) => member.name);
-      return {
-        id: provider.id,
-        installed: provider.installed !== false,
-        auth: provider.auth ?? "",
-        exhausted,
-        state,
-        tone: gaugeTone(state, Array.isArray(members) && users.length === 0),
-        renewsAt: renews,
-        countdown: exhausted ? quotaCountdown(renews, nowMs) : null,
-        reason: provider.quota?.reason ?? "",
-        members: users,
-      };
+  function crewRows(input, rows) {
+    const activity = memberActivity(input);
+    return (input.members ?? []).map((member) => {
+      const active = activity.get(member.name);
+      const mine = rows.filter((row) => row.member?.name === member.name || row.task.id === active.taskId);
+      const running = mine.filter((row) => row.lane);
+      const queued = mine.filter((row) => row.state === "queued");
+      const wait = mine.find((row) => row.state === "decide" && ["waiting", "paused"].includes(row.task.status));
+      const review = mine.find((row) => row.task.status === "awaiting_approval");
+      const last = input.tasks.filter((task) => FINISHED.includes(task.status) && eventsOf(input.eventsByTask, task.id)
+        .some((event) => event.kind === "member_assigned" && event.data?.member === member.name))
+        .sort((a, b) => b.seq - a.seq)[0];
+      const failed = mine.find((row) => row.task.id === last?.id && row.state === "failed" && ["failed", "interrupted"].includes(row.task.status));
+      const row = running[0] ?? wait ?? mine.find((entry) => ["paused", "coordinating"].includes(entry.state))
+        ?? queued[0] ?? review ?? failed;
+      const state = !row ? "free" : row === review ? "review" : row === wait ? "waits" : row.state;
+      return { member, state, row, queued, others: running.slice(1) };
     });
   }
 
-  // alertActions turns the daemon's next_actions (CLI commands) into what the desktop can do
-  // itself: decide an approval, mark a task handled, run it again, repin, resume, or cancel one task. "status" is the Open button.
-  // Anything else stays a command to copy. labelKey is the catalog key of the button text.
-  const APPROVAL_VERBS = { approve: ["approve", "approvals.approve"], "request-changes": ["changes", "approvals.request_changes"], reject: ["reject", "approvals.reject"] };
+  function flightWords(row, { t, tn, span, clock }) {
+    const { state, task, member, waiting, position, next, after, paused, matter } = row;
+    const name = member?.name;
+    const age = row.age === null ? "" : span(row.age);
+    const join = (...parts) => parts.filter(Boolean).join(" · ");
+    const lower = (text) => text.charAt(0).toLocaleLowerCase() + text.slice(1);
+    const follows = () => {
+      if (after?.type === "decision" || (position.total === null && after)) return t("flight.depends");
+      if (after?.type === "check") return t("flight.check");
+      if (next?.kind === "you") return t("flight.you");
+      if (next?.kind === "member") return /review/i.test(after?.role ?? after?.id)
+        ? t("flight.reviews", { member: next.who }) : t("flight.turn", { member: next.who });
+      if (!after && row.step && task.status === "awaiting_approval") return t("flight.ready");
+      return "";
+    };
+    switch (state) {
+      case "decide": return [join(t("notices.decide"), age), task.status === "awaiting_approval" ? follows()
+        : lower(t(({ login_required: "needs.do.login", decision_needed: "paths.choose", start_approval: "start.review" })[matter?.kind] ?? "cockpit.alert.review"))];
+      case "working": return [join(t("outcome.working"), position.n && position.total && t("flight.step", position)), paused ? t("cabin.paused_step") : follows()];
+      case "finishing": return [t("crew.finishing"), t("flight.ready")];
+      case "coordinating": return [waiting.length ? tn("flight.waits_tasks", { count: waiting.length }) : t("crew.coordinates"), waiting.length ? t("flight.children") : ""];
+      case "paused": return [Number.isFinite(row.resume) ? t("flight.paused_until", { time: clock(row.resume) }) : t("outcome.paused"),
+        name && !paused ? t("flight.resumes", { member: name }) : ""];
+      case "queued": return [t("flight.place", { n: row.place }),
+        paused ? t("cabin.paused_queue") : row.busy ? t("flight.starts_when", { member: name }) : row.limit ? t("crew.why.limit") : ""];
+      case "failed": return [join(t(matter.kind === "delivery" ? "outcome.delivery_failed" : "outcome.failed"), row.since && clock(row.since)), matter.kind !== "delivery" && !row.resolves ? t("flight.failed_next")
+        : lower(t(matter.item.conflicts?.length || row.resolves ? "resolve.send" : "needs.do.delivery"))];
+    }
+  }
 
-  function alertActions(item) {
-    const actions = [];
-    for (const command of item.next_actions ?? []) {
-      const words = String(command).trim().split(/\s+/);
-      const verb = words[1] ?? "";
-      // The banner above every tab recovers an interrupted task.
-      if (words[0] !== "goworker" || !verb || ["status", "recover"].includes(verb)) continue;
-      if (item.kind === "approval" && APPROVAL_VERBS[verb]) {
-        actions.push({ kind: "decide", mode: APPROVAL_VERBS[verb][0], labelKey: APPROVAL_VERBS[verb][1], verb, command });
-      } else if (verb === "choose") {
-        // The task asks with one button for each path.
-        if (!actions.some((action) => action.kind === "path")) actions.push({ kind: "path", labelKey: "paths.choose", verb, command });
-      } else if (item.reason === "start_approval" && ["approve", "reject"].includes(verb)) {
-        // The task asks with its own buttons.
-        if (!actions.some((action) => action.kind === "start")) actions.push({ kind: "start", labelKey: "start.review", verb, command });
-      } else if (verb === "handle") {
-        actions.push({ kind: "handle", labelKey: "task.handle", verb, command });
-      } else if (item.kind === "autonomy_paused" && words.length === 3 && verb === "autonomy" && words[2] === "resume") {
-        actions.push({ kind: "autonomy_resume", labelKey: "autonomy.resume", verb, command });
-      } else if (verb === "resubmit" && words.length === 3) {
-        actions.push({ kind: "retry", labelKey: "task.retry", verb, command });
-      } else if (verb === "repin") {
-        actions.push({ kind: "repin", labelKey: "task.repin", verb, command });
-      } else if (verb === "resume" && words.length === 2) {
-        actions.push({ kind: "resume", labelKey: "task.resume_login", verb, command });
-      } else if (verb === "cancel" && words.length === 3 && words[2] === item.task_id) {
-        actions.push({ kind: "cancel", labelKey: "task.cancel", verb, command });
-      } else {
-        actions.push({ kind: "copy", labelKey: "cockpit.alert.copy", verb, command });
+  function crewWords({ state, row, member }, helpers) {
+    const { t, span, provider, reason } = helpers;
+    if (state === "free") return [t("team.activity.idle")];
+    if (state === "review") return [t("crew.free_waits")];
+    const { lane, task, children, waiting, turn } = row;
+    const [status, next] = flightWords(row, helpers);
+    switch (state) {
+      case "working": return [[t("outcome.working"), lane.elapsedMs !== null && span(lane.elapsedMs)].filter(Boolean).join(" · "),
+        row.paused ? t("cabin.paused_step") : lane.overBudget ? t("crew.over", { budget: span(lane.budgetMs) }) : ""];
+      case "finishing": return [status, t("crew.saves")];
+      case "waits": return [row.age === null ? t("outcome.needs_you") : t("crew.waits", { age: span(row.age) }), next];
+      case "paused": return [status, task.reason === "budget" ? t("notices.verb.budget")
+        : t("crew.paused_quota", { provider: provider(turn?.providers?.at(-1) || member.adapter) })];
+      case "coordinating": return [children.length ? t("crew.coordinating", { done: children.length - waiting.length, total: children.length }) : status,
+        waiting.map(taskTitle).join(", ")];
+      case "queued": return [t("crew.next_up"), next];
+      case "failed": return [t("crew.free_failed"), firstLine(reason(task.reason || row.matter.item.reason || "", task), 160)];
+    }
+  }
+
+  // A reset invalidates the percentage. Only the provider can supply a new one.
+  function quotaWindow(window, nowMs, old) {
+    const at = Date.parse(window.resets_at);
+    const expired = at <= nowMs;
+    const percent = expired ? null : window.used_percent;
+    const level = old || expired ? 0 : percent >= 100 ? 3 : percent >= 90 ? 2 : percent >= 75 ? 1 : 0;
+    const tick = !expired && window.minutes > 0 && Number.isFinite(at)
+      ? Math.max(0, 100 - (at - nowMs) / (600 * window.minutes)) : null;
+    return { group: window.group, minutes: window.minutes, at, percent, expired, level, tick };
+  }
+
+  function providerGauges({ report, limits, members, nowMs, eventsByTask }) {
+    const latest = new Map();
+    for (const events of eventsByTask?.values() ?? []) {
+      for (const { kind, data, seq } of events) {
+        if (kind !== "model_selected" || !data?.member) continue;
+        if ((latest.get(data.member)?.seq ?? -1) < seq) latest.set(data.member, { ...data, seq });
       }
     }
-    return actions;
+    const rows = [];
+    for (const id of ["claude", "codex", "antigravity"]) {
+      const provider = report?.providers?.find((entry) => entry.id === id);
+      const reading = limits?.providers?.find((entry) => entry.id === id);
+      const users = (members ?? []).filter((member) => memberProviders(member).some((entry) => entry.adapter === id));
+      if (!users.length && !(provider?.installed ?? (reading && reading.state !== "not_installed"))) continue;
+      const state = reading?.state ?? (limits ? "unreadable" : "pending");
+      const read = Date.parse(reading?.read_at);
+      const old = state === "unreadable" || !Number.isFinite(read) || nowMs - read > 900000;
+      const windows = ["ok", "unreadable"].includes(state)
+        ? (reading?.windows ?? []).map((window) => quotaWindow(window, nowMs, old)) : [];
+      const refused = provider?.quota?.state === "exhausted";
+      const level = refused ? 3 : Math.max(0, ...windows.map((window) => window.level));
+      const renewsAt = refused ? provider.quota.renews_at : windows.filter((window) => window.level === 3 && window.at > nowMs)
+        .sort((a, b) => a.at - b.at)[0]?.at;
+      const models = new Map();
+      for (const member of users) {
+        const { model } = memberProviders(member).find((entry) => entry.adapter === id);
+        const last = latest.get(member.name);
+        const other = last?.provider === id && last.model && last.model !== model ? last.model : "";
+        if (!models.has(model)) models.set(model, []);
+        models.get(model).push({ name: member.name, other });
+      }
+      rows.push({ id, members: users.map((member) => member.name), users, models, state, windows, read, old, level,
+        plan: ["ok", "unreadable"].includes(state) ? reading?.plan : "", login: provider?.login_command,
+        exhausted: level === 3, refused, refusedAt: Date.parse(provider?.quota?.exhausted_at), renewsAt });
+    }
+    for (const row of rows) {
+      row.stops = [];
+      row.continues = [];
+      if (!row.exhausted) continue;
+      for (const member of row.users) {
+        if (member.adapter !== row.id) continue;
+        const alternative = member.alternates?.find(({ adapter }) => rows.some((other) =>
+          other.id === adapter && other.state === "ok" && !other.exhausted && !other.old));
+        if (alternative) row.continues.push({ name: member.name, adapter: alternative.adapter });
+        else if (!member.alternates?.length || member.alternates.every(({ adapter }) => rows.some((other) =>
+          other.id === adapter && (other.exhausted || ["not_installed", "signed_out"].includes(other.state))))) row.stops.push(member.name);
+      }
+    }
+    return rows;
   }
 
   // readyIds is the set of the finished tasks whose work waits for a delivery.
@@ -4090,7 +4232,7 @@
   // canRetry is true for a task that ended without its work and that no newer one replaced.
   // A branch starts again only with its task.
   function canRetry(task) {
-    return !branchOf(task) && ["failed", "rejected", "cancelled"].includes(task?.status) && !task.superseded;
+    return !task?.resolves && !branchOf(task) && ["failed", "rejected", "cancelled"].includes(task?.status) && !task.superseded;
   }
 
   // boundedText trims what a person typed and counts its bytes, the unit of the daemon's limits.
@@ -4108,9 +4250,7 @@
     return "approval";
   }
 
-  const INBOX_KINDS = new Set(["approval", "coordinator", "rail_blocked", "needs_human", "budget", "autonomy_paused", "delivery", "trigger"]);
-
-  const RED_ALERTS = new Set(["failed", "interrupted", "rail_blocked", "delivery", "trigger"]);
+  const INBOX_KINDS = new Set(["ready", "failed", "interrupted", "approval", "coordinator", "rail_blocked", "needs_human", "budget", "autonomy_paused", "delivery", "trigger"]);
 
   // integrationView says where the work of a succeeded task stands and, while a person can
   // deliver it, into which branch. protectedKey explains a protected branch, whose name the
@@ -4143,74 +4283,9 @@
   function inboxAlertKind(item) {
     if (item.kind === "failure") return item.status === "interrupted" ? "interrupted" : "failed";
     // A paused item's reason is a code; the alert kind says it in words.
-    if (item.kind === "paused") return operatorPauses.has(item.reason) ? item.reason : "quota";
+    if (item.kind === "paused") return operatorPauses.has(item.reason) || ["rail_blocked", "needs_human"].includes(item.reason) ? item.reason : "quota";
     if (item.kind === "approval") return approvalKind(item);
     return INBOX_KINDS.has(item.kind) ? item.kind : "other";
-  }
-
-  // cockpitAlerts lists only what the pilot can act on, most urgent first. What needs the
-  // operator (approvals, open failures, quota pauses, coordinators out of wakes) comes from the
-  // daemon's inbox, so the desktop and the CLI agree; the cockpit adds what only it can see.
-  function cockpitAlerts({ inbox, tasks, gauges, lanes, autonomy }) {
-    const alerts = [];
-    // The daemon may not list a paused autonomy yet, so the cockpit adds it from what it sees.
-    if (autonomy && !inbox?.items?.some((item) => item.kind === "autonomy_paused")) {
-      alerts.push({
-        kind: "autonomy_paused", tone: "amber", params: {}, reason: autonomy.why ?? "",
-        actions: [{ kind: "autonomy_resume", labelKey: "autonomy.resume", verb: "autonomy", command: "goworker autonomy resume" }],
-      });
-    }
-    const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
-    for (const item of inbox?.items ?? []) {
-      const kind = inboxAlertKind(item);
-      if (kind === "trigger") {
-        alerts.push({
-          kind, tone: "red", params: { id: item.trigger_id, workflow: item.workflow }, reason: item.reason ?? "",
-          actions: [{ kind: "trigger", labelKey: "cockpit.alert.trigger_open" }],
-        });
-        continue;
-      }
-      const title = byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.summary || item.workflow || item.task_id;
-      // The alert kind already says what a pause code or a rails block means.
-      const coded = item.kind === "paused" || item.reason === "rail_blocked";
-      alerts.push({
-        kind, tone: RED_ALERTS.has(kind) ? "red" : "amber", taskId: item.task_id,
-        params: { id: item.task_id, title }, reason: item.reason && !coded ? item.reason : "",
-        facts: riskEntries(item.risk), resumeAt: item.resume_at,
-        // A quota pause with a date ends by itself: there is no command to run.
-        actions: alertActions(item).filter((action) => !(kind === "quota" && item.resume_at && action.kind === "copy")),
-      });
-    }
-    for (const gauge of gauges ?? []) {
-      if (gauge.exhausted) alerts.push({ kind: "provider", tone: "red", params: { id: gauge.id }, countdown: gauge.countdown });
-    }
-    for (const lane of lanes ?? []) {
-      if (lane.overBudget) alerts.push({ kind: "stuck", tone: "amber", taskId: lane.taskId, params: { id: lane.taskId, title: lane.title, step: lane.stepId ?? "" }, elapsedMs: lane.elapsedMs, budgetMs: lane.budgetMs });
-    }
-    // Finished work stops nothing while it waits, so it comes last.
-    for (const item of inbox?.ready ?? []) {
-      const title = byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.summary || item.workflow;
-      alerts.push({ kind: "ready", tone: "green", taskId: item.task_id, params: { id: item.task_id, title }, reason: "", facts: [], actions: [] });
-    }
-    return alerts;
-  }
-
-  // groupAlerts folds every kind with more than `limit` alerts into one grouped entry
-  // ("7 failed tasks"), so a flood of failures cannot bury the rest of the list.
-  function groupAlerts(alerts, limit = 3) {
-    const counts = new Map();
-    for (const alert of alerts ?? []) counts.set(alert.kind, (counts.get(alert.kind) ?? 0) + 1);
-    const out = [];
-    const folded = new Set();
-    for (const alert of alerts ?? []) {
-      if ((counts.get(alert.kind) ?? 0) <= limit) {
-        out.push(alert);
-      } else if (!folded.has(alert.kind)) {
-        folded.add(alert.kind);
-        out.push({ kind: alert.kind, tone: alert.tone, grouped: true, count: counts.get(alert.kind) });
-      }
-    }
-    return out;
   }
 
   // pendingApprovals lists tasks waiting for a decision, oldest wait first. A task whose
@@ -4785,9 +4860,7 @@
     flowTree,
     flowLayout,
     graphLayout,
-    groupAlerts,
     pendingApprovals,
-    alertActions,
     tailLines,
     failureReason,
     failedLines,
@@ -4805,11 +4878,12 @@
     stepBudgetMs,
     usageWindows,
     cockpitLanes,
-    memberStates,
     memberActivity,
-    cockpitKpis,
     providerGauges,
-    cockpitAlerts,
+    flightRows,
+    crewRows,
+    flightWords,
+    crewWords,
     canHandle,
     readyIds,
     canRetry,
@@ -4853,7 +4927,9 @@
     usedReferences,
     stuckQueue,
     boardColumns,
-    needsYou,
+    attention,
+    returnTime,
+    cabinStatus,
     inboxAlertKind,
     waitingByMember,
     taskRuns,

@@ -30,7 +30,7 @@ document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented || document.querySelector("dialog[open]")) return;
   const tag = event.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
-  const anywhere = { "?": openShortcuts, n: () => $("new-task-button").click() }[event.key.toLowerCase()];
+  const anywhere = { "?": openShortcuts, i: openNotices, n: () => $("new-task-button").click() }[event.key.toLowerCase()];
   if (anywhere) {
     event.preventDefault();
     anywhere();
@@ -59,6 +59,7 @@ for (const type of ["pointerdown", "click"]) {
 }
 closeMenuOnEscape($("task-menu"));
 
+initNotices();
 initFieldHints();
 for (const kind of ["pointerover", "focusin"]) $("path-panel").addEventListener(kind, tryPath);
 for (const kind of ["pointerleave", "focusout"]) $("path-panel").addEventListener(kind, () => drawTaskMap());

@@ -15,6 +15,7 @@ context.label = (status) => status;
 context.taskTitle = (task) => task.title;
 context.openTask = (id) => did.push(id);
 context.openWorkflowEditor = (name) => did.push("edit " + name);
+context.openNotices = () => did.push("notices");
 context.openSettings = () => did.push("settings");
 context.setTab = (name) => did.push("tab " + name);
 context.document.getElementById = $;

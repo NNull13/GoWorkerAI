@@ -229,3 +229,52 @@ for (const [lang, waiting, ended, conflict, failed, heading] of [
 }
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/task.js")
 }
+
+func TestResolveDelivery(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context, $, calls} = makeWindow();
+Object.assign(context, {
+  actionsSending:new Set(), taskIntegration:new Map(), submittedTaskId:null,
+  post:body=>({body}), refreshState:()=>calls.push("refresh"),
+  request:async (url,opts)=>{calls.push([url,opts?.body]); return opts ? {id:"r",deduplicated:true} : {integration:{into:"main"}};},
+  setFeedback:(text,tone)=>calls.push([text,tone]), element:tag=>new context.FakeNode(tag),
+  errorText:err=>err.message,
+});
+load(context,process.argv[1]);
+(async()=>{
+  await context.resolveDelivery("t");
+  assert.equal(context.submittedTaskId, "r");
+  assert.deepEqual(calls[1],["./tasks/t/resolve",'{"into":"main"}']);
+  assert.equal($("action-feedback").children.length,1);
+  context.request = async()=>{throw Error("conflict");};
+  await context.resolveDelivery("t","main");
+  assert.deepEqual(calls.at(-1),["conflict","red"]);
+  assert.equal(context.actionsSending.size,0);
+})().catch(err=>{ console.error(err); process.exitCode=1; });
+`, "app/views/task.js")
+}
+
+func TestResolutionLinks(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context,$} = makeWindow();
+Object.assign(context,{
+  currentSnapshot:{tasks:[{id:"redo",integration:{state:"delivered"}}]}, taskIntegration:new Map(),
+  daemonLive:()=>true, openTask:id=>context.opened=id, element:(tag,cls,text)=>Object.assign(new context.FakeNode(tag),{textContent:text}),
+  patchChildren:(node,children)=>node.replaceChildren(...children),
+});
+load(context,process.argv[1]);
+const links=$("resolution-links");
+assert.equal(context.renderResolutionLinks({id:"original",integration:{state:"failed"},resolved_by:["redo"]}),"redo");
+assert.match(links.children[0].textContent,/resolve.solved/);
+links.children[0].onclick();
+assert.equal(context.opened,"redo");
+context.renderResolutionLinks({id:"redo",status:"cancelled",resolves:"original"});
+links.children[0].onclick();
+assert.equal(context.opened,"original");
+assert.equal(links.children[1].textContent,"resolve.send");
+context.renderResolutionLinks({id:"other"});
+assert.equal(links.children.length,0);
+`, "app/views/task.js")
+}
