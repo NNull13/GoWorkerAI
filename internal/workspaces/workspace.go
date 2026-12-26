@@ -3,6 +3,7 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -17,6 +18,22 @@ type ConflictError struct{ Files []string }
 
 func (e *ConflictError) Error() string {
 	return "the merge conflicts in " + strings.Join(e.Files, ", ")
+}
+
+// ErrDiverged reports that a workspace has neither the content that some works
+// started from nor the one that combining them gives.
+var ErrDiverged = errors.New("the workspace changed since the works started")
+
+// WorkConflictError reports that two works change Files in ways that do not fit
+// together. First and Second are the positions of the works in the list that
+// was combined, counted from 0.
+type WorkConflictError struct {
+	First, Second int
+	Files         []string
+}
+
+func (e *WorkConflictError) Error() string {
+	return fmt.Sprintf("the works %d and %d conflict in %s", e.First, e.Second, strings.Join(e.Files, ", "))
 }
 
 // Work is a change that someone already made: the commit where it started and

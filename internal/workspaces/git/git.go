@@ -369,8 +369,9 @@ func commitTree(ctx context.Context, project, tree, message string, parents ...s
 }
 
 // stage returns a view of the workspace whose temporary index holds its
-// content, and a function that deletes that index.
-func stage(ctx context.Context, project, path, artifacts, base string) (view, func(), error) {
+// content, and a function that deletes that index. env is added to the
+// environment of every git of that view.
+func stage(ctx context.Context, project, path, artifacts, base string, env ...string) (view, func(), error) {
 	dir, err := os.MkdirTemp(artifacts, ".git-index-")
 	if err != nil {
 		return view{}, nil, err
@@ -378,6 +379,7 @@ func stage(ctx context.Context, project, path, artifacts, base string) (view, fu
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	v, err := newView(ctx, project, path, filepath.Join(dir, "index"))
 	if err == nil {
+		v.env = append(v.env, env...)
 		err = v.addContent(ctx, base)
 	}
 	if err != nil {
