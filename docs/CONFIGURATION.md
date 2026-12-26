@@ -663,6 +663,7 @@ Step types:
 | `tool` | `id`, `tool`, optional `with` and `on_failure` | Uses one tool of the team once, without an agent. See [Tool steps](#tool-steps). |
 | `workflow` | `id`, `workflow`, optional `project`, `for_each`, `with`, `wait`, and `on_failure` | Starts tasks in another workflow and can wait for their results. See [Sending work to another workflow](#sending-work-to-another-workflow). |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
+| `parallel` | `id`, `branches`, and optional `on_failure` | Runs two to eight branches of steps at the same time and combines their changes. See [Parallel branches](#parallel-branches). |
 | `decision` | `id`, `paths`, optional `else` and `unknown` | Chooses one of several paths with rules, without an agent. See [Decisions](#decisions). |
 
 `check: true` inserts a check step immediately after the agent step when the manifest is loaded. The inserted ID is the agent ID followed by `.check` and must be valid and unique in the workflow. Each approval's `of` list automatically includes the inserted check immediately after any reference to the agent step. The agent profile or every member of the agent role must have `edit` or `edit_and_run` access, every workflow project must configure `check.argv`, and the next declared step cannot be an explicit check. The default is `false`.
@@ -942,7 +943,7 @@ steps:
 | Value | Meaning |
 | --- | --- |
 | `from: input.NAME` | An input of the task. |
-| `from: STEP.FIELD` | A scalar field that an earlier agent, tool, or workflow step hands over. |
+| `from: STEP.FIELD` | A scalar field that an earlier agent, tool, workflow, or parallel step hands over. |
 | `from: STEP` | The whole answer of an earlier agent step. |
 | `from: task.id` or `from: task.project` | The number or the project of the task. |
 | `value: …` | Always the same value. |
@@ -986,17 +987,18 @@ A `workflow` step starts tasks in another workflow. The daemon sends the work di
 - `workflow` names a published workflow. Set `project` to send to a specific project. Otherwise the target must run on every project of the sending workflow, and the task uses its own project.
 - Omit `for_each` to send one task. To send a batch, name a list field of an earlier agent step that always runs before this step. An empty list sends zero tasks.
 - `with` uses the same sources as a [tool step](#tool-steps). In a batch, `item.FIELD` reads the current item. An input omitted from `with` inherits a declared input with the same name and type. Supply any remaining required inputs explicitly.
+- An optional input or field cannot fill a required input of the target, because a task may come without it: make it `required`. `config validate` and `config apply` warn when a value can be larger than the `max_bytes` of the target input, or can be one that its `enum` does not have. Such a batch is refused when the step runs.
 - The daemon validates the entire batch before its first admission. Identical requests from the same parent share a child task, including when a review sends the parent back through this step. Each child is subject to admission rails and start approval. The parent stays within its `children_per_objective` budget.
 - The default `wait: true` frees the parent's execution place until the selected children finish. Any approval stays with its child. Cancelling the parent also requests cancellation of its unfinished waited-for children.
 - The default `on_failure: stop` fails the parent if any child fails, is cancelled, is interrupted, or is rejected. The remaining children finish first. Use `continue` to inspect the results in later steps. With `wait: false`, the parent moves on immediately and leaves the children to finish independently. Omit `on_failure` in that case.
 
 The waiting step hands over `total`, `succeeded`, `failed`, `ok` and a `tasks` list. Each entry includes `id`, `title`, `status`, `branch`, `result` and `reason`. The result is the child's last agent answer, with typed answers represented as JSON text. Long results are clipped to keep the whole handoff within 64 KiB. Without `for_each`, the handoff also includes top-level `task` (the child ID), `status`, `branch` and `result`. A decision can read scalar fields such as `send.ok`. A step with `wait: false` hands over `total` and `tasks`, with only the ID and title of each child.
 
-A workflow step may run inside a decision path. Launch routes can have at most three sends in succession and cannot cycle through workflow steps or `task.submit` grants. A workflow named in a `task.submit` grant cannot contain a workflow step. Only agent steps can be named by `revise`, `rework` or `judge`.
+A workflow step may run inside a decision path. Launch routes can have at most three sends in succession and cannot cycle through workflow steps or `task.submit` grants. A circle that goes through a workflow step and a [`workflow` trigger](#triggers) is refused too, and the message shows the route. A workflow named in a `task.submit` grant cannot contain a workflow step. Only agent steps can be named by `revise`, `rework` or `judge`.
 
 ### Parallel branches
 
-Use a `parallel` step for independent work inside one workflow. Use a [workflow step](#sending-work-to-another-workflow) to invoke a published workflow with its own input contract.
+A `parallel` step runs two to eight branches at the same time, each in its own workspace, and then puts their changes together. Use it for independent parts of one task that you know when you write the workflow. Use a [workflow step](#sending-work-to-another-workflow) when an agent decides how many parts there are, or when the work belongs to a workflow with its own inputs.
 
 ```yaml
 - id: review
@@ -1012,13 +1014,30 @@ Use a `parallel` step for independent work inside one workflow. Use a [workflow 
 - {id: gate, type: approval, of: [review]}
 ```
 
-A parallel step needs two to eight named branches with unique names and at least one step each. Step IDs are unique across the workflow, and branches count toward the 64-step limit. Branches can use decisions and send work to other workflows. Parallel steps can appear in decision paths and cannot be nested inside another parallel step.
+- `name` is unique in the step. `label` is the title that people read; changing it does not change the authority.
+- `steps` takes one or more steps of any type except `parallel`. Their IDs are unique in the whole workflow, and they count toward its 64 steps. Sends inside a branch count toward the three in succession.
+- `on_failure` is `stop`, the default, or `continue`.
+- A parallel step can be in a path of a decision.
 
-Each branch runs as a child on the parent's revision with the same inputs, acceptance criteria, and current workspace contents. Branches can read their own earlier steps and steps that always run before the split. After the join, reference the parallel step to read its results. The handoff includes the child outcomes and their `branch_name`, with titles taken from labels when present.
+**What a branch can read.** The inputs of the task, its own earlier steps, and the steps that always run before the parallel step. Name the latter in `from`: an agent step without `from` gets only the evidence of its own branch. A branch never reads another branch. `of`, `revise`, `rework` and `judge` stay on one side: they cannot name a step of a branch from outside, or one outside from a branch.
 
-The parent frees its execution place while it waits. The daemon combines changes from successful branches in declaration order. A conflict fails the parent with `branch_conflict` and leaves the parent workspace as it was before joining. Work from the conflicting branches stays on their Git branches. `on_failure: continue` lets the parent continue when individual children fail.
+**What later steps can read.** Only the parallel step: `from: [review]`, `of: [review]`, or `review.ok` in a decision. A step that names one inside a branch is refused, and the message says which name to use. The step hands over the same fields as a [workflow step](#sending-work-to-another-workflow) that waits for a batch, and each entry of `tasks` also has `branch_name`.
 
-Existing slot, project, and team member limits determine how many branches can run at once. Simultaneous agents use more memory. Keep `max_slots` low on smaller computers.
+**Reviews and checks.** When a branch edits files, every way to the end of the workflow needs an approval, inside the branch or after the join. An agent step that needs a check has it in its own branch or after the join. `cross_provider` looks for the editor in its own branch. A reviewer with `cross_provider` after a parallel step whose branches edit is refused, because there is no single editor to compare with.
+
+**How it runs.** Each branch is a child task on the configuration revision of the parent. It starts from the files as the parent has them, including changes that are not committed, but without the files that Git ignores. The [setup command](#projects) runs in each branch that needs it. A branch does not wait for start approval, is not delivered by itself and starts no triggers; its work goes on with the parent. If a review sends the parent back to a step before the parallel step, the branches run again.
+
+**The join.** The parent gives up its slot while it waits. When all branches have ended, the changes of those that succeeded are combined in the order of the file. With `stop`, a branch that did not succeed fails the parent once the others have ended. With `continue`, the parent goes on without its changes.
+
+The join refuses, also with `continue`, in these cases:
+
+- Two branches change the same part of a file. The parent fails with `branch_conflict`, the names of the files and the Git branches that keep the work. Its workspace stays as it was.
+- A branch changes a submodule.
+- A file that Git ignores in the parent's workspace is where a branch adds one. It is not overwritten.
+
+If one branch adds a file and another adds a rule to `.gitignore` that covers it, the file stays in the workspace but is not in the evidence, so the review does not show it.
+
+**Limits.** Branches take slots like any other task, so `max_slots`, the `max_parallel` of the project and that of the team members decide how many run at once. `config validate` and `config apply` warn when `max_slots` or the `max_parallel` of the project is 1, because the branches then run one after another. Agents at the same time use more memory: keep `max_slots` low on a small computer.
 
 ### Typed handoffs
 

@@ -241,7 +241,7 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	}
 	flat := w.flat("")
 	implicitChecks, read := make(map[string]string), make(map[string]bool)
-	for _, s := range flat {
+	for _, s := range w.withBranches("") {
 		for _, p := range s.Paths {
 			for _, rule := range p.Rules {
 				if step, _, ok := workflows.CutStepField(rule.Field); ok && !strings.HasPrefix(rule.Field, workflows.InputField) {
@@ -249,6 +249,8 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 				}
 			}
 		}
+	}
+	for _, s := range flat {
 		if s.hasImplicitCheck() {
 			implicitChecks[s.ID] = s.ID + implicitCheckSuffix
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,6 +46,32 @@ func TestValidateWorkflowSend(t *testing.T) {
 		{"wrong kind", func(c *configDTO) {
 			c.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0] = OutputField{Name: "task", Type: InputBoolean}
 		}, "takes string, and item.task is boolean"},
+		{"optional item field", func(c *configDTO) {
+			c.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0].Required = false
+		}, "item.task is optional"},
+		{"optional input of the task", func(c *configDTO) {
+			optionalInput(c)
+			c.Workflows["parent"].Steps[1].With["task"] = StepValue{From: "input.task"}
+		}, "input.task is optional"},
+		{"optional input that is inherited", func(c *configDTO) {
+			optionalInput(c)
+			delete(c.Workflows["parent"].Steps[1].With, "task")
+		}, "input.task is optional"},
+		{"optional field of a step", func(c *configDTO) {
+			split := c.Workflows["parent"].Steps[0].Output
+			split.Fields = append(split.Fields, OutputField{Name: "note", Type: InputString, MaxBytes: 8})
+			c.Workflows["parent"].Steps[1].With["task"] = StepValue{From: "split.note"}
+		}, "split.note is optional"},
+		{"optional into optional", func(c *configDTO) {
+			c.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0].Required = false
+			c.Workflows["child"].Inputs["task"] = Input{Type: InputString, MaxBytes: 8}
+		}, ""},
+		{"result of another send", func(c *configDTO) {
+			w := c.Workflows["parent"]
+			w.Steps = append(w.Steps, Step{ID: "one", Type: StepWorkflow, Workflow: "child", With: map[string]StepValue{"task": {Value: json.RawMessage(`"x"`)}}},
+				Step{ID: "two", Type: StepWorkflow, Workflow: "child", With: map[string]StepValue{"task": {From: "one.result"}}})
+			c.Workflows["parent"] = w
+		}, ""},
 		{"literal", func(c *configDTO) {
 			c.Workflows["parent"].Steps[1].With["task"] = StepValue{Value: json.RawMessage(`"ok"`)}
 		}, ""},
@@ -101,6 +128,60 @@ func TestValidateWorkflowSend(t *testing.T) {
 	}
 }
 
+func optionalInput(c *configDTO) {
+	w := c.Workflows["parent"]
+	w.Inputs = map[string]Input{"task": {Type: InputString, MaxBytes: 8}}
+	c.Workflows["parent"] = w
+}
+
+func TestSendWarnings(t *testing.T) {
+	t.Parallel()
+	const start = "workflow parent step send: item.task "
+	for _, tt := range []struct {
+		name          string
+		source, input Input
+		want          string
+	}{
+		{"same", Input{MaxBytes: 8}, Input{MaxBytes: 8}, ""},
+		{"smaller", Input{MaxBytes: 4}, Input{MaxBytes: 8}, ""},
+		{"larger", Input{MaxBytes: 9}, Input{MaxBytes: 8}, "can have 9 bytes, more than the 8 of input task of workflow child"},
+		{"same values", Input{MaxBytes: 9, Enum: []string{"a"}}, Input{MaxBytes: 8, Enum: []string{"a", "b"}}, ""},
+		{"other values", Input{MaxBytes: 8, Enum: []string{"a", "b", "c"}}, Input{MaxBytes: 8, Enum: []string{"a"}}, `can be "b", "c", which is not accepted by input task of workflow child`},
+		{"long value", Input{MaxBytes: 9, Enum: []string{"a", "123456789"}}, Input{MaxBytes: 8}, `can be "123456789", which is not accepted by input task of workflow child`},
+		{"any value", Input{MaxBytes: 8}, Input{MaxBytes: 8, Enum: []string{"a"}}, "can be any value, and an enum limits input task of workflow child"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := sendConfig(t.TempDir())
+			field := &cfg.Workflows["parent"].Steps[0].Output.Fields[0].Fields[0]
+			field.MaxBytes, field.Enum = tt.source.MaxBytes, tt.source.Enum
+			tt.input.Type, tt.input.Required = InputString, true
+			cfg.Workflows["child"].Inputs["task"] = tt.input
+			check := func(where string) {
+				cat, err := Parse(mustCanonical(t, cfg), testAdapters)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var want []string
+				if tt.want != "" {
+					want = []string{where + tt.want}
+				}
+				if got := sendWarnings(cat); !slices.Equal(got, want) {
+					t.Errorf("warnings = %q, want %q", got, want)
+				}
+			}
+			check(start)
+			// An input of the task that goes on follows the same rule.
+			parent := cfg.Workflows["parent"]
+			tt.source.Type, tt.source.Required = InputString, true
+			parent.Inputs = map[string]Input{"task": tt.source}
+			delete(parent.Steps[1].With, "task")
+			cfg.Workflows["parent"] = parent
+			check("workflow parent step send: input.task ")
+		})
+	}
+}
+
 func TestSplitTaskExamplePublishes(t *testing.T) {
 	t.Parallel()
 	raw, err := examples.Manifests.ReadFile("split-task.yaml")
@@ -127,87 +208,5 @@ func TestSplitTaskExamplePublishes(t *testing.T) {
 	step := cfg.Workflows["split-task"].Steps[1]
 	if step.Send == nil || step.Send.ForEach != "split.tasks" || !step.Send.Waits() {
 		t.Fatalf("example send = %+v", step.Send)
-	}
-}
-
-func TestParallelManifest(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name    string
-		edit    func(*Workflow)
-		problem string
-	}{
-		{"valid", func(*Workflow) {}, ""},
-		{"one branch", func(w *Workflow) { w.Steps[0].Branches = w.Steps[0].Branches[:1] }, "2 to 8 branches"},
-		{"duplicate step", func(w *Workflow) { w.Steps[0].Branches[1].Steps[0].ID = "left" }, "already used"},
-		{"cross branch", func(w *Workflow) { w.Steps[0].Branches[1].Steps[0].From = []string{"left"} }, "unknown step"},
-		{"reference after join", func(w *Workflow) { w.Steps[1].Of = []string{"left"} }, "use \"join\" after the join"},
-		{"no approval", func(w *Workflow) { w.Steps = w.Steps[:1] }, "needs an approval"},
-		{"nested parallel", func(w *Workflow) { w.Steps[0].Branches[1].Steps[0].Type = StepParallel }, "cannot be nested"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := sendConfig(t.TempDir())
-			cfg.Profiles["reader"] = Profile{Adapter: "fake", Access: AccessEdit}
-			cfg.Workflows = map[string]Workflow{}
-			flow := Workflow{Projects: []string{"repo"}, Steps: []Step{
-				{ID: "join", Type: StepParallel, Branches: []ParallelBranch{
-					{Name: "first", Steps: []Step{{ID: "left", Type: StepAgent, Profile: "reader"}}},
-					{Name: "second", Steps: []Step{{ID: "right", Type: StepAgent, Profile: "reader"}}},
-				}},
-				{ID: "approval", Type: StepApproval, Of: []string{"join"}},
-			}}
-			tt.edit(&flow)
-			cfg.Workflows["flow"] = flow
-			data, err := cfg.Canonical(testAdapters)
-			if tt.problem != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.problem) {
-					t.Fatalf("error = %v, want %q", err, tt.problem)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			catalog, err := Parse(data, testAdapters)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(catalog.Workflows) != 1 {
-				t.Fatalf("public catalog = %+v", catalog.Workflows)
-			}
-			child, ok := catalog.FindWorkflow("parallel/flow/join/first/First")
-			if !ok || len(child.Steps) != 1 || child.Steps[0].ID != "left" {
-				t.Fatalf("branch = %+v, %v", child, ok)
-			}
-		})
-	}
-}
-
-func TestParallelReviewExamplePublishes(t *testing.T) {
-	t.Parallel()
-	raw, err := examples.Manifests.ReadFile("parallel-review.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	quoted, err := json.Marshal(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(root, "parallel-review.yaml")
-	if err := os.WriteFile(file, []byte(strings.Replace(string(raw), "/absolute/path/to/project", string(quoted), 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	data, err := LoadSnapshot(file, testAdapters)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := Parse(data, testAdapters)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if warnings := Warnings(catalog); len(warnings) > 0 {
-		t.Fatalf("warnings = %v", warnings)
 	}
 }

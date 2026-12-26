@@ -54,29 +54,36 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 		errs.add(CodeTooLarge, stepsPath, "%d steps declared, more than %d", len(flat), MaxSteps)
 	}
 	order := waysOf(w.domain("", nil))
+	order.hidden = hiddenInBranches(flat)
 	// first maps each step ID to the position where it is first declared. From
 	// here on the steps are in one list.
 	first := make(map[string]int, len(flat))
 	w.Steps = make([]Step, len(flat))
 	for i, s := range flat {
-		w.Steps[i] = s.Step
-		switch s.Type {
-		case StepTool:
-			w.Steps[i].Output = c.toolOutput(s.Step)
-		case StepWorkflow, StepParallel:
-			w.Steps[i].Output = sendOutput(s.Step)
-		}
+		w.Steps[i] = c.withOutput(s.Step)
 		if _, ok := first[s.ID]; !ok && s.ID != "" {
 			first[s.ID] = i
 		}
 	}
-	c.validateBranchIDs(errs, flat, stepsPath)
+	validateBranchIDs(errs, flat, stepsPath)
 	for i, s := range flat {
 		c.validateStep(errs, w, i, s, first, order)
 	}
 	if order.flow.Decides() {
 		c.validateWays(errs, flat, order)
 	}
+}
+
+// withOutput returns the step with what it hands over, which for some types does
+// not come from the manifest.
+func (c configDTO) withOutput(s Step) Step {
+	switch s.Type {
+	case StepTool:
+		s.Output = c.toolOutput(s)
+	case StepWorkflow, StepParallel:
+		s.Output = sendOutput(s)
+	}
+	return s
 }
 
 func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, first map[string]int, order ways) {
@@ -151,6 +158,11 @@ func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, 
 		if len(s.Of) > 0 && !slices.ContainsFunc(s.Of, func(id string) bool { return order.sure(id, s.ID) }) {
 			errs.add(CodeInvalidValue, ofPath, "name at least one step that always runs before this approval")
 		}
+		for i, ref := range s.Of {
+			if at, ok := first[ref]; ok && at < order.outer {
+				errs.add(CodeInvalidValue, indexPath(ofPath, i), "step %q is outside this branch; an approval in a branch reviews the steps of that branch", ref)
+			}
+		}
 	case StepDecision:
 		forbid(errs, path, "profile", s.Type, s.Profile != "")
 		forbid(errs, path, "prompt", s.Type, s.Prompt != "")
@@ -158,7 +170,7 @@ func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, 
 		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
 		validateDecision(errs, w, at, first, order)
 	case StepParallel:
-		c.validateParallel(errs, path, w, pos, s, order)
+		c.validateParallel(errs, w, pos, at, order)
 	case StepWorkflow:
 		c.validateSend(errs, path, w, pos, s, first, order)
 	case StepTool:
@@ -289,7 +301,7 @@ func (c configDTO) validateAgent(errs *Errors, path string, w Workflow, pos int,
 		errs.add(CodeUnknownProfile, profilePath, "unknown profile %q", s.Profile)
 	}
 	if s.CrossProvider != nil && *s.CrossProvider {
-		c.validateCrossProvider(errs, joinPath(path, "cross_provider"), w.Steps[:pos], s, candidates, order)
+		c.validateCrossProvider(errs, joinPath(path, "cross_provider"), w.Steps[order.outer:pos], s, candidates, order)
 	}
 	checkText(errs, joinPath(path, "prompt"), s.Prompt, MaxPromptBytes, false)
 	checkRefs(errs, joinPath(path, "from"), w, s.From, pos, first, order)
@@ -318,6 +330,10 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 	}
 	found := false
 	for _, e := range slices.Backward(earlier) {
+		if e.Type == StepParallel && order.can(e.ID, s.ID) && c.branchesEdit(e) {
+			errs.add(CodeInvalidValue, path, "cross_provider cannot tell which provider made the changes of the parallel step %q; review them in its branches", e.ID)
+			return
+		}
 		// Paths can bring several editors here, up to one that always runs.
 		if e.Type != StepAgent || !order.can(e.ID, s.ID) {
 			continue
@@ -351,7 +367,11 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 		found = true
 	}
 	if !found {
-		errs.add(CodeInvalidValue, path, "cross_provider requires an earlier edit-capable agent step")
+		where := ""
+		if order.outer > 0 {
+			where = " in the same branch"
+		}
+		errs.add(CodeInvalidValue, path, "cross_provider requires an earlier edit-capable agent step%s", where)
 	}
 }
 
@@ -365,6 +385,9 @@ func validateJudge(errs *Errors, path string, w Workflow, pos int, s Step, first
 	}
 	i, ok := first[s.Judge]
 	switch {
+	case order.crosses(s.Judge, first):
+		errs.add(CodeInvalidValue, path, crossesBranch, "judge", s.Judge)
+		return
 	case !ok:
 		errs.add(CodeUnknownStep, path, "unknown step %q", s.Judge)
 		return
@@ -403,6 +426,8 @@ func validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, firs
 	}
 	i, ok := first[s.Revise]
 	switch {
+	case order.crosses(s.Revise, first):
+		errs.add(CodeInvalidValue, path, crossesBranch, "revise", s.Revise)
 	case !ok:
 		errs.add(CodeUnknownStep, path, "unknown step %q", s.Revise)
 	case i >= pos:
@@ -497,11 +522,7 @@ func checkRefs(errs *Errors, path string, w Workflow, refs []string, pos int, fi
 		case seen[ref]:
 			errs.add(CodeInvalidValue, indexPath(path, i), "step %q is referenced more than once", ref)
 		case !known:
-			if join := parallelJoinFor(w, ref); join != "" {
-				errs.add(CodeUnknownStep, indexPath(path, i), "step %q belongs to a parallel branch; use %q after the join", ref, join)
-			} else {
-				errs.add(CodeUnknownStep, indexPath(path, i), "unknown step %q", ref)
-			}
+			errs.add(CodeUnknownStep, indexPath(path, i), "%s", order.unknown(ref))
 		case at >= pos:
 			errs.add(CodeForwardRef, indexPath(path, i), "step %q is not declared before this step", ref)
 		case w.Steps[at].Type == StepDecision:
@@ -644,7 +665,9 @@ func (c configDTO) validateSend(errs *Errors, path string, parent Workflow, pos 
 		at := joinPath(with, name)
 		switch {
 		case !explicit:
-			if parent.Inputs[name].Type != field.Type && field.Required {
+			if own := parent.Inputs[name]; own.Type == field.Type && field.Required && !own.Required {
+				errs.add(CodeInvalidValue, at, optionalSource, name, s.Workflow, workflows.InputField+name)
+			} else if own.Type != field.Type && field.Required {
 				errs.add(CodeRequired, at, "supply %q for workflow %q, or declare a task input of type %s with the same name", name, s.Workflow, field.Type)
 			}
 		case (value.From == "") == (value.Value == nil):
@@ -661,9 +684,115 @@ func (c configDTO) validateSend(errs *Errors, path string, parent Workflow, pos 
 				errs.add(CodeInvalidValue, at, "%s", problem)
 			} else if kind != field.Type {
 				errs.add(CodeInvalidValue, at, "%q takes %s, and %s is %s", name, field.Type, value.From, kind)
+			} else if field.Required && maybeMissing(parent, s, value.From, first, itemFields) {
+				errs.add(CodeInvalidValue, at, optionalSource, name, s.Workflow, value.From)
 			}
 		}
 	}
+}
+
+// optionalSource refuses a value that a task can lack where the target needs one.
+const optionalSource = "%q is required by workflow %q, and %s is optional: make it required"
+
+// maybeMissing reports whether what a send reads, which exists, is optional.
+func maybeMissing(parent Workflow, s Step, from string, first map[string]int, fields []OutputField) bool {
+	if name, ok := strings.CutPrefix(from, workflows.InputField); ok {
+		return !parent.Inputs[name].Required
+	}
+	name, ok := strings.CutPrefix(from, "item.")
+	if !ok || s.ForEach == "" {
+		var source string
+		source, name, _ = workflows.CutStepField(from)
+		at, known := first[source]
+		if _, whole := first[from]; whole || !known {
+			return false
+		}
+		if t := parent.Steps[at].Type; t == StepWorkflow || t == StepParallel {
+			return false // Their results always have all the fields.
+		}
+		fields = parent.Steps[at].Output.Fields
+	}
+	return slices.ContainsFunc(fields, func(f OutputField) bool { return f.Name == name && !f.Required })
+}
+
+// sendWarnings names the values that a workflow step passes on and the input of
+// the target can refuse, which would only show when the step runs.
+func sendWarnings(c workflows.Catalog) []string {
+	var warnings []string
+	for _, id := range sortedKeys(c.Workflows) {
+		flow := c.Workflows[id]
+		steps := workflows.Workflow{Inputs: flow.Inputs, Steps: flow.AllSteps()}
+		for _, step := range steps.Steps {
+			if step.Kind != workflows.StepWorkflow {
+				continue
+			}
+			for _, input := range c.Workflows[step.Send.Workflow].Inputs {
+				value := step.ToolValue(input.Name)
+				source, ok := sentField(steps, step, value.From)
+				if !ok || source.Type != input.Type {
+					continue
+				}
+				if why := mayRefuse(source, input); why != "" {
+					warnings = append(warnings, fmt.Sprintf("workflow %s step %s: %s %s input %s of workflow %s", id, step.ID, value.From, why, input.Name, step.Send.Workflow))
+				}
+			}
+		}
+	}
+	return warnings
+}
+
+// sentField returns the declaration of the field that a send reads. The whole
+// answer of a step and the names of the task have none.
+func sentField(flow workflows.Workflow, step workflows.Step, from string) (workflows.Input, bool) {
+	if name, ok := strings.CutPrefix(from, workflows.InputField); ok {
+		return fieldNamed(flow.Inputs, name)
+	}
+	if name, ok := strings.CutPrefix(from, "item."); ok && step.Send.ForEach != "" {
+		list, _ := handedOver(flow, step.Send.ForEach)
+		return fieldNamed(list.Fields, name)
+	}
+	return handedOver(flow, from)
+}
+
+// handedOver returns the declaration of a field written as STEP.FIELD.
+func handedOver(flow workflows.Workflow, from string) (workflows.Input, bool) {
+	_, _, whole := flow.Step(from)
+	source, name, _ := workflows.CutStepField(from)
+	step, _, _ := flow.Step(source)
+	if whole || step.Output == nil {
+		return workflows.Input{}, false
+	}
+	return fieldNamed(step.Output.Fields, name)
+}
+
+func fieldNamed(fields []workflows.Input, name string) (workflows.Input, bool) {
+	i := slices.IndexFunc(fields, func(f workflows.Input) bool { return f.Name == name })
+	if i < 0 {
+		return workflows.Input{}, false
+	}
+	return fields[i], true
+}
+
+// mayRefuse says why input does not take every value of source, which has its
+// type, or returns nothing.
+func mayRefuse(source, input workflows.Input) string {
+	var refused []string
+	for _, value := range source.Enum {
+		if len(input.Enum) > 0 && !slices.Contains(input.Enum, value) || input.Type == workflows.InputString && len(value) > input.MaxBytes {
+			refused = append(refused, strconv.Quote(value))
+		}
+	}
+	switch {
+	case len(refused) > 0:
+		return "can be " + strings.Join(refused, ", ") + ", which is not accepted by"
+	case len(source.Enum) > 0:
+		return ""
+	case len(input.Enum) > 0:
+		return "can be any value, and an enum limits"
+	case source.MaxBytes > input.MaxBytes:
+		return fmt.Sprintf("can have %d bytes, more than the %d of", source.MaxBytes, input.MaxBytes)
+	}
+	return ""
 }
 
 func sendSourceKind(parent Workflow, pos int, s Step, from string, first map[string]int, order ways, fields []OutputField) (string, string) {
@@ -679,137 +808,4 @@ func sendSourceKind(parent Workflow, pos int, s Step, from string, first map[str
 		return "", fmt.Sprintf("the list item has no field %q", name)
 	}
 	return sourceKind(parent, pos, s.ID, from, first, order)
-}
-
-func (c configDTO) validateBranchIDs(errs *Errors, flat []flatStep, path string) {
-	ids := make(map[string]bool)
-	for _, step := range flat {
-		ids[step.ID] = true
-	}
-	count := len(flat)
-	for _, step := range flat {
-		for _, branch := range step.Branches {
-			for _, local := range (Workflow{Steps: branch.Steps}).flat(step.path) {
-				count++
-				if ids[local.ID] {
-					errs.add(CodeDuplicateStep, local.path, "step %q is already used in this workflow", local.ID)
-				}
-				ids[local.ID] = true
-			}
-		}
-	}
-	if count > MaxSteps && len(flat) <= MaxSteps {
-		errs.add(CodeTooLarge, path, "%d steps including branches, more than %d", count, MaxSteps)
-	}
-}
-
-func (c configDTO) validateParallel(errs *Errors, path string, w Workflow, pos int, s Step, order ways) {
-	forbid(errs, path, "profile", s.Type, s.Profile != "")
-	forbid(errs, path, "prompt", s.Type, s.Prompt != "")
-	forbid(errs, path, "from", s.Type, len(s.From) > 0)
-	forbid(errs, path, "of", s.Type, len(s.Of) > 0)
-	if s.OnFailure != "" && s.OnFailure != onFailureStop && s.OnFailure != onFailureContinue {
-		errs.add(CodeInvalidValue, joinPath(path, "on_failure"), "on_failure must be stop or continue")
-	}
-	branches := joinPath(path, "branches")
-	if len(s.Branches) < 2 || len(s.Branches) > 8 {
-		errs.add(CodeInvalidValue, branches, "parallel needs from 2 to 8 branches")
-	}
-	seen := map[string]bool{}
-	after, _ := order.flow.Covers(func(step workflows.Step) bool { return step.Kind == workflows.StepApproval })
-	checks, wholeChecks := order.flow.Covers(func(step workflows.Step) bool { return step.Kind == workflows.StepCheck })
-	_, joinIndex, hasJoin := order.flow.Step(s.ID)
-	joinedApproval := hasJoin && after[joinIndex].Every
-	joinedCheck := hasJoin && checks[joinIndex].Every
-	anyBranchCheck := slices.ContainsFunc(s.Branches, func(branch ParallelBranch) bool {
-		return slices.ContainsFunc((Workflow{Steps: branch.Steps}).flat(""), func(step flatStep) bool { return step.Type == StepCheck || step.hasImplicitCheck() })
-	})
-	for i, branch := range s.Branches {
-		at := indexPath(branches, i)
-		checkID(errs, joinPath(at, "name"), branch.Name)
-		if branch.Label != "" {
-			checkTeamText(errs, joinPath(at, "label"), branch.Label, maxLabelChars)
-		}
-		if seen[branch.Name] {
-			errs.add(CodeInvalidValue, at, "duplicate branch %q", branch.Name)
-		}
-		seen[branch.Name] = true
-		if len(branch.Steps) == 0 {
-			errs.add(CodeRequired, at, "branch needs at least one step")
-			continue
-		}
-		local := Workflow{Projects: w.Projects, Inputs: w.Inputs, Steps: branch.Steps}
-		tree := local.domain("", nil)
-		approved, _ := tree.Covers(func(step workflows.Step) bool { return step.Kind == workflows.StepApproval })
-		checked, localChecks := tree.Covers(func(step workflows.Step) bool { return step.Kind == workflows.StepCheck })
-		flat := local.flat(at)
-		first := make(map[string]int)
-		visible := make([]Step, 0, pos+len(flat))
-		for _, prior := range w.Steps[:pos] {
-			if prior.Type != StepDecision && order.sure(prior.ID, s.ID) {
-				first[prior.ID] = len(visible)
-				visible = append(visible, prior)
-			}
-		}
-		prefix := len(visible)
-		for _, item := range flat {
-			first[item.ID] = len(visible)
-			step := item.Step
-			switch step.Type {
-			case StepTool:
-				step.Output = c.toolOutput(step)
-			case StepWorkflow:
-				step.Output = sendOutput(step)
-			}
-			visible = append(visible, step)
-		}
-		local.Steps = visible
-		combined := tree
-		leading := make([]workflows.Step, 0, prefix+len(tree.Steps))
-		for _, prior := range visible[:prefix] {
-			leading = append(leading, workflows.Step{ID: prior.ID, Kind: workflows.StepKind(prior.Type)})
-		}
-		combined.Steps = append(leading, tree.Steps...)
-		routes := waysOf(combined)
-		for j, item := range flat {
-			if item.Type == StepParallel {
-				errs.add(CodeInvalidValue, item.path, "parallel steps cannot be nested in a branch")
-				continue
-			}
-			for _, ref := range append(slices.Clone(item.Of), item.Revise, item.Judge) {
-				if index, ok := first[ref]; ref != "" && ok && index < prefix {
-					errs.add(CodeInvalidValue, item.path, "%q is outside this branch", ref)
-				}
-			}
-			if item.Rework != nil {
-				if index, ok := first[item.Rework.Step]; ok && index < prefix {
-					errs.add(CodeInvalidValue, item.path, "rework must stay inside this branch")
-				}
-			}
-			c.validateStep(errs, local, prefix+j, item, first, routes)
-			if c.edits(item.Step) {
-				_, index, ok := tree.Step(item.ID)
-				if !ok {
-					continue
-				}
-				if !approved[index].Every && !joinedApproval {
-					errs.add(CodeReviewMissing, item.path, "editing branch %q needs an approval in the branch or after %q on every path", branch.Name, s.ID)
-				}
-				if (wholeChecks.Some || anyBranchCheck || localChecks.Some) && !checked[index].Every && !joinedCheck {
-					errs.add(CodeInvalidValue, item.path, "editing branch %q needs a check in the branch or after %q on every path", branch.Name, s.ID)
-				}
-			}
-		}
-	}
-}
-
-func parallelJoinFor(w Workflow, id string) string {
-	for _, step := range w.Steps {
-		for _, branch := range step.Branches {
-			if slices.ContainsFunc((Workflow{Steps: branch.Steps}).flat(""), func(local flatStep) bool { return local.ID == id }) {
-				return step.ID
-			}
-		}
-	}
-	return ""
 }

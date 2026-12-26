@@ -135,6 +135,9 @@ func TestStarterSplitTaskHasNoLaunchGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if warnings := manifest.Warnings(catalog); len(warnings) > 0 {
+		t.Errorf("warnings = %q", warnings)
+	}
 	flow := catalog.Workflows["split-task"]
 	if len(flow.Steps) != 2 || flow.Steps[1].Send == nil || flow.Steps[1].Send.Workflow != "implement" {
 		t.Fatalf("split workflow = %+v", flow)

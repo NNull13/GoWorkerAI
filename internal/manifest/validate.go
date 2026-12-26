@@ -74,6 +74,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	c.Webhooks.validate(errs)
 	if publishing {
 		c.validateSendRoutes(errs)
+		c.validateSendCycles(errs)
 		c.validateRailsCeilings(errs)
 		c.validateRailPaths(errs)
 		c.validateCheckPrograms(errs)

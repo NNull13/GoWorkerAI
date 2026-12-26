@@ -25,14 +25,15 @@ func Of(cat workflows.Catalog, project, workflow string) (string, bool) {
 	}
 	// Rails, including the approval timeout, stay out of this digest so that
 	// narrowing them never invalidates admitted tasks; see RailsWidened.
+	members := membersIn(cat)
 	fields := []any{projectAuthority(p), struct {
 		Digest string `json:"tools_digest"`
-	}{workflows.ToolsDigest(grantedTools(cat, workflowProfiles(cat, w), stepTools(w.Steps...)))}}
+	}{workflows.ToolsDigest(grantedTools(cat, stepProfiles(cat, w.Steps, members), stepTools(w.Steps...)))}}
 	if w.StartsFrom != "" {
 		fields = append(fields, "starts_from", w.StartsFrom)
 	}
 	for _, step := range w.Steps {
-		authority, ok := stepAuthority(cat, step, roleMembers(cat, step.Role))
+		authority, ok := stepAuthority(cat, step, members)
 		if !ok {
 			return "", false
 		}
@@ -50,12 +51,7 @@ func Of(cat workflows.Catalog, project, workflow string) (string, bool) {
 // pinned to prior never runs as, leave it unchanged. Rails stay out, as in
 // Authority.
 func SameStep(prior, next workflows.Catalog, project, workflow, step string) bool {
-	w, _ := prior.FindWorkflow(workflow)
-	i := slices.IndexFunc(w.Steps, func(s workflows.Step) bool { return s.ID == step })
-	if i < 0 {
-		return false
-	}
-	members := roleMembers(prior, w.Steps[i].Role)
+	members := membersIn(prior)
 	before, ok := stepDigest(prior, project, workflow, step, members)
 	if !ok {
 		return false
@@ -65,8 +61,8 @@ func SameStep(prior, next workflows.Catalog, project, workflow, step string) boo
 }
 
 // stepDigest returns the canonical bytes of one step's authority in cat, with
-// a role step limited to members.
-func stepDigest(cat workflows.Catalog, project, workflow, id string, members []string) (string, bool) {
+// role steps limited to members.
+func stepDigest(cat workflows.Catalog, project, workflow, id string, members rolesOf) (string, bool) {
 	p, ok := cat.Projects[project]
 	if !ok {
 		return "", false
@@ -84,13 +80,7 @@ func stepDigest(cat workflows.Catalog, project, workflow, id string, members []s
 	if !ok {
 		return "", false
 	}
-	profiles := []string{step.Profile}
-	if step.Role != "" {
-		profiles = profiles[:0]
-		for _, name := range members {
-			profiles = append(profiles, cat.Team[name].Profile)
-		}
-	}
+	profiles := stepProfiles(cat, []workflows.Step{step}, members)
 	if step.Kind != workflows.StepCheck {
 		// Only check steps run the project check command.
 		p = workflows.Project{Root: p.Root}
@@ -101,15 +91,22 @@ func stepDigest(cat workflows.Catalog, project, workflow, id string, members []s
 	return string(data), true
 }
 
-// workflowProfiles names every profile that a step of a workflow can run as.
-func workflowProfiles(cat workflows.Catalog, w workflows.Workflow) []string {
+// rolesOf returns the names of the members that a role has.
+type rolesOf func(role string) []string
+
+func membersIn(cat workflows.Catalog) rolesOf {
+	return func(role string) []string { return roleMembers(cat, role) }
+}
+
+// stepProfiles names every profile that the steps can run as.
+func stepProfiles(cat workflows.Catalog, steps []workflows.Step, members rolesOf) []string {
 	var profiles []string
-	for _, step := range w.Steps {
+	for _, step := range steps {
 		if step.Role == "" {
 			profiles = append(profiles, step.Profile)
 			continue
 		}
-		for _, name := range roleMembers(cat, step.Role) {
+		for _, name := range members(step.Role) {
 			profiles = append(profiles, cat.Team[name].Profile)
 		}
 	}
@@ -144,8 +141,9 @@ func grantedTools(cat workflows.Catalog, profiles, own []string) []workflows.Too
 }
 
 // stepAuthority returns the canonical fields of one step: its own settings and
-// the profile or role members it runs as.
-func stepAuthority(cat workflows.Catalog, step workflows.Step, members []string) ([]any, bool) {
+// the profile or role members it runs as. A parallel step has those of all the
+// steps in its branches. Their labels stay out.
+func stepAuthority(cat workflows.Catalog, step workflows.Step, members rolesOf) ([]any, bool) {
 	fields := []any{step.ID, step.Kind, step.Profile, step.From, step.Of}
 	if step.In != (workflows.Branch{}) {
 		// JSON tags define the canonical bytes of the place of a step; changing them changes the workflow authority hash.
@@ -157,27 +155,25 @@ func stepAuthority(cat workflows.Catalog, step workflows.Step, members []string)
 	if step.Decision != nil {
 		fields = append(fields, step.Decision.Canonical())
 	}
-	if len(step.Parallel) > 0 {
-		for _, branch := range step.Parallel {
-			flow := workflows.Workflow{Steps: branch.Steps}
-			fields = append(fields, branch.Name, grantedTools(cat, workflowProfiles(cat, flow), stepTools(branch.Steps...)))
-			for _, child := range branch.Steps {
-				authority, ok := stepAuthority(cat, child, roleMembers(cat, child.Role))
-				if !ok {
-					return nil, false
-				}
-				fields = append(fields, authority)
+	for _, branch := range step.Parallel {
+		fields = append(fields, branch.Name, grantedTools(cat, stepProfiles(cat, branch.Steps, members), stepTools(branch.Steps...)))
+		for _, child := range branch.Steps {
+			authority, ok := stepAuthority(cat, child, members)
+			if !ok {
+				return nil, false
 			}
+			fields = append(fields, authority)
 		}
 	}
-	if step.Send != nil {
-		if step.Kind != workflows.StepParallel {
-			fields = append(fields, step.Send, step.With)
-		} else if step.Send.OnFailure != "" {
-			fields = append(fields, struct {
-				OnFailure string `json:"on_failure"`
-			}{step.Send.OnFailure})
-		}
+	switch {
+	case step.Send == nil:
+	case step.Kind != workflows.StepParallel:
+		fields = append(fields, step.Send.Canonical(), step.With)
+	case step.Send.Canonical().OnFailure != "":
+		// JSON tags define the canonical bytes of a parallel step; changing them changes the workflow authority hash.
+		fields = append(fields, struct {
+			OnFailure string `json:"on_failure"`
+		}{step.Send.OnFailure})
 	}
 	if step.Tool != "" {
 		// JSON tags define the canonical bytes of a tool step; changing them changes the workflow authority hash.
@@ -268,7 +264,7 @@ func stepAuthority(cat workflows.Catalog, step workflows.Step, members []string)
 		fields = append(fields, profileAuthority(profile))
 	}
 	if step.Role != "" {
-		role, ok := roleAuthority(cat, step, members)
+		role, ok := roleAuthority(cat, step, members(step.Role))
 		if !ok {
 			return nil, false
 		}

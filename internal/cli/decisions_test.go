@@ -107,7 +107,9 @@ func TestConfigTry(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "goworker.json")
 	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":` + strconv.Quote(root) + `}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["repo"],
-		"inputs":{"amount":{"type":"decimal"}},"steps":[{"id":"route","type":"decision","paths":[{"name":"big","rules":[{"field":"input.amount","is":"greater_than","value":"1000"}],"steps":[{"id":"a","type":"agent","profile":"p"}]}]}]}}}`
+		"inputs":{"amount":{"type":"decimal"}},"steps":[{"id":"route","type":"decision","paths":[{"name":"big","rules":[{"field":"input.amount","is":"greater_than","value":"1000"}],"steps":[{"id":"a","type":"agent","profile":"p"}]}]},
+			{"id":"split","type":"parallel","branches":[{"name":"one","steps":[{"id":"inner","type":"decision","paths":[{"name":"small","rules":[{"field":"input.amount","is":"less_than","value":"10"}]}]}]},
+				{"name":"two","steps":[{"id":"b","type":"agent","profile":"p"}]}]}]}}}`
 	if err := os.WriteFile(file, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +124,7 @@ func TestConfigTry(t *testing.T) {
 		{"last path", "", []string{"w", "route", "--values", `{"input.amount":1000}`}, `{"path":"else","readings":[`, 0},
 		{"no values", "", []string{"w", "route"}, `{"missing":["input.amount"],"readings":[`, 0},
 		{"values from the input", `{"input.amount":2000}`, []string{"w", "route", "--values", "-"}, `{"path":"big","readings":[`, 0},
+		{"decision in a parallel branch", "", []string{"w", "inner", "--values", `{"input.amount":1}`}, `{"path":"small","readings":[`, 0},
 		{"no decision given", "", []string{"w"}, "", 2},
 		{"too many arguments", "", []string{"w", "route", "extra"}, "", 2},
 		{"values are no object", "", []string{"w", "route", "--values", "1000"}, "", 2},
