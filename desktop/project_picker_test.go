@@ -52,5 +52,5 @@ const names = () => picker.projects().map(({ name }) => name).join(" ");
   picker.clear();
   assert.equal(names(), "");
 })().catch((failure) => { console.error(failure); process.exit(1); });
-`, "logic.js", "app/ui.js", "app/views/project_picker.js")
+`, "logic.js", "app/ui.js", "app/views/folder_browser.js", "app/views/project_picker.js")
 }

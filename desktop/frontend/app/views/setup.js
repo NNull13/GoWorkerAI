@@ -276,8 +276,8 @@ function renderSetupAccounts() {
 
 async function chooseSetupFolder(input) {
   try {
-    const { paths } = await request("./project/choose", post());
-    if (paths.length) input.value = paths[0];
+    const [path] = await chooseFolders({ from: input.value.trim(), single: true });
+    if (path) input.value = path;
   } catch (error) {
     $("setup-error").textContent = errorText(error);
   }
