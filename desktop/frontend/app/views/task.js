@@ -660,11 +660,7 @@ function renderTask(task, approval) {
   appendField(technical, t("task.config_revision"), revision);
   if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
   if (task.reason) appendField(technical, label(GoWorkerLogic.taskStatus(task)), task.reason, "mono");
-  // The reasons of the decisions, above, already say that a person chose the path.
-  const showInlineReason = Boolean(task.reason) && task.reason !== "path_chosen" && !["succeeded", "failed", "interrupted", "cancelled", "paused"].includes(task.status);
-  const reason = $("task-reason");
-  reason.hidden = !showInlineReason;
-  reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason, task) }) : "";
+  renderReason(task, family.parent);
   renderDelivery({ ...task, integration: taskIntegration.get(task.id) });
 
   const failedKey = task.status === "failed" ? `${task.id}/${task.step}` : "";
@@ -690,6 +686,21 @@ function renderTask(task, approval) {
   renderTaskStory(task);
   renderApproval(approval);
   renderTaskWork(task, approval);
+}
+
+// renderReason says why a task stands where it is, or where the changes of a branch are. Waiting for the
+// tasks that it sent, or for its branches, is how a task works, so it does not look like a problem.
+function renderReason(task, parent) {
+  const node = $("task-reason");
+  const work = GoWorkerLogic.branchWork(task, parent);
+  const goesOn = ["send_waiting", "send_paused"].includes(GoWorkerLogic.failureReason(task.reason)?.code);
+  // The reasons of the decisions, above, already say that a person chose the path.
+  const shown = Boolean(task.reason) && task.reason !== "path_chosen" && !["succeeded", "failed", "interrupted", "cancelled", "paused"].includes(task.status);
+  node.className = work || goesOn ? "task-note" : "task-reason";
+  node.hidden = !work && !shown;
+  if (node.hidden) node.textContent = "";
+  else if (work) node.textContent = t(`task.branch.work.${work}`, { branch: `goworker/${task.id}` });
+  else node.textContent = goesOn ? reasonText(task.reason, task) : t("task.reason", { reason: reasonText(task.reason, task) });
 }
 
 // taskLinkButton opens another task of the snapshot in the detail panel. A list of branches names each
@@ -745,7 +756,8 @@ function childRow(child, project, branch) {
     item.append(...(branch ? [element("strong", "", branch)] : []), element("code", "", child.id));
     return item;
   }
-  item.append(badge(GoWorkerLogic.taskStatus(child), child.handled === true), taskLinkButton(child, branch), element("code", "", child.id));
+  const awaited = GoWorkerLogic.awaitedMember(child, currentMembers);
+  item.append(awaited ? badge("queued", false, t("task.waits_for", { who: awaited })) : badge(GoWorkerLogic.taskStatus(child), child.handled === true), taskLinkButton(child, branch), element("code", "", child.id));
   const [lane] = GoWorkerLogic.cockpitLanes({ tasks: [child], eventsByTask: taskEvents, workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() });
   if (lane?.member) item.append(element("span", "task-child-who", t("needs.works", { member: lane.member })));
   if (child.project !== project) item.append(element("span", "chip-empty", child.project));

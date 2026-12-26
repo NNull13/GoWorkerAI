@@ -154,3 +154,27 @@ func TestDecisionIsSentOnceAndKeepsThePersonWhereTheyAre(t *testing.T) {
 	t.Parallel()
 	runNode(t, decisionScript, "logic.js", "app/views/approval.js")
 }
+
+// A task that only sent work says that the changes are in the tasks that did it.
+func TestChangesOfSentWork(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context } = makeWindow();
+load(context, ...process.argv.slice(1));
+const done = { delivery: { branch: "goworker/t_2" } };
+for (const [name, batches, work, want] of [
+  ["the sent tasks have changes", [{ tasks: [{}, done] }], {}, "review.changes_in_sent"],
+  ["they changed nothing", [{ tasks: [{}] }], {}, "review.no_changes"],
+  ["branches bring theirs", [{ branches: ["a"], tasks: [done] }], {}, "review.no_changes"],
+  ["it sent nothing", [], {}, "review.no_changes"],
+  ["the change cannot be read", [{ tasks: [done] }], { diff_unavailable: true }, "review.diff_unavailable"],
+]) {
+  Object.assign(context, { sentBatchesOf: () => batches, work, parent: context.element("div"), renderWords() {} });
+  vm.runInContext("renderWork(parent, work, {})", context);
+  assert.equal(context.parent.children[0].textContent, want, name);
+}
+Object.assign(context, { work: {}, parent: context.element("div") });
+vm.runInContext("renderWork(parent, work, undefined)", context);
+assert.equal(context.parent.children[0].textContent, "review.no_changes", "a task that the window does not know");
+`, "app/ui.js", "app/views/approval.js")
+}

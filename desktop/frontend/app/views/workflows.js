@@ -747,7 +747,7 @@ function stepSentence(step) {
   }
   if (step.type === "check") return [stepKindLabel("check"), t("workflows.step.check_note")];
   if (step.type === "tool") return [step.tool || stepKindLabel("tool"), toolOfStep(step)?.text || t(step.tool ? "tool_step.gone" : "tool_step.required", { name: step.tool })];
-  if (step.type === "workflow") return [sendWords(step.target, step.forEach), t(!step.target ? "send_step.required" : step.wait ? "send_step.wait.wait" : "send_step.wait.go")];
+  if (step.type === "workflow") return sendCard(step);
   if (step.type === "approval") {
     return [stepKindLabel("approval"), step.of.length ? t("flow.step.reviews", { steps: joinNames(step.of) }) : t("workflows.step.of_required")];
   }
@@ -1088,7 +1088,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
   workflowEditorState.saved = draftText();
-  fitGraph(0.65); // What opens can be read.
+  fitGraph(readableZoom);
   syncPublish();
   $("workflow-undo").hidden = true;
   if (workflowEditorState.isNew) {
@@ -1419,7 +1419,7 @@ function validateDecision(place) {
 function validateWorkflowFormBeforePublish() {
   if (!workflowEditorState) return false;
   const name = workflowEditorState.name.trim();
-  const taken = name !== workflowEditorState.originalName && Object.hasOwn(currentConfig?.workflows ?? {}, name);
+  const taken = nameTaken(name, workflowEditorState.originalName);
   const nameProblem = !name ? t("workflows.field.name_required") : !GoWorkerLogic.isValidManifestId(name) ? t("workflows.field.name_invalid") : taken ? t("workflows.field.name_taken", { name }) : "";
   if (nameProblem) {
     showTopSectionError("error-workflow-name", nameProblem, $("workflow-name"));

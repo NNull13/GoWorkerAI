@@ -99,7 +99,22 @@ same(names(select(page, step.uid, "send-step-list")), ["One task", "One task for
 same(saved(page).workflows.plan.steps[2], { id: "send", type: "workflow", workflow: "implement", for_each: "split.tasks", with: { task: { from: "item.task" } } });
 assert.equal(saved(page).workflows.plan.steps[1].output.max_bytes, 65536);
 assert.equal(daemonSays(saved(page)), "");
-assert.equal(context.stepSentence(step)[0], "Send each task to Implement");
+same(context.stepSentence(step), ["To Implement", "One for each of “tasks”"]);
+step.wait = false;
+same(context.stepSentence(step), ["To Implement", "One for each of “tasks” · Go on without waiting"]);
+step.wait = true;
+
+// The name of the target shows whole in its card, on more lines when it is long.
+const drawn = (target) => {
+  step.target = target;
+  context.renderEditorMap();
+  const [words] = page.all((node) => node.className === "graph-words" && node.children[0].textContent.startsWith("To "), page.$("workflow-map"));
+  return [words.children[0].textContent, Boolean(words.on?.["is-long"]), Boolean(words.children[1].hidden)];
+};
+same(drawn("fix"), ["To Fix", false, false]);
+same(drawn("review-from-several"), ["To Review from several", true, false]);
+same(drawn("review-from-several-angles-and-then-more"), ["To Review from several angles and then more", true, true]);
+step.target = "implement";
 
 // The order of what an input can receive: the item, the task, and the answers. A list goes nowhere.
 const summary = () => page.all((node) => node.attributes?.id === "tool-step-" + step.uid + "-summary")[0];

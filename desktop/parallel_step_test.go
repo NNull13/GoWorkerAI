@@ -302,6 +302,24 @@ for (const [slots, places, want] of [
 `)
 }
 
+// The branches are side by side while the graph can be read whole, and one under another when it cannot.
+func TestParallelRoom(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, parallelPage+`
+for (const [count, width, rows, zoom] of [
+  [2, 1100, 1, "100%"], [3, 1100, 1, "100%"], [3, 720, 1, "98%"], [8, 1100, 8, "100%"], [8, 1300, 1, "68%"],
+  [2, 372, 1, "70%"], [3, 372, 3, "93%"], [8, 372, 8, "93%"],
+]) {
+  const page = flowPage(base([together("many", Object.fromEntries(Array.from({ length: count }, (_, i) => ["b" + i, [agent("s" + i, "reader")]])))]), "plan");
+  Object.assign(page.$("workflow-map"), { clientWidth: width, clientHeight: 5000 });
+  page.context.fitGraph(0.65);
+  const name = count + " branches in " + width;
+  assert.equal(new Set(page.all((node) => node.className?.includes("is-branch"), page.$("workflow-map")).map(({ style }) => style.top)).size, rows, name);
+  assert.equal(page.$("workflow-zoom-level").textContent, zoom, name);
+}
+`)
+}
+
 // The template publishes as it opens, in both languages, and reads a pull request without changing it.
 func TestAnglesTemplate(t *testing.T) {
 	t.Parallel()

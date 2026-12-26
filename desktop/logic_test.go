@@ -297,6 +297,15 @@ assert.deepEqual(states("current"), {write: "done", read: "current", test: "done
 assert.deepEqual(states("done", []), {write: "done", read: "done", test: "done", wait: "done"});
 assert.deepEqual(states("skipped", []), {write: "skipped", read: "skipped", test: "skipped", wait: "skipped"});
 
+// When a branch fails, only its task asks for the person: the daemon leaves the branches out and says so.
+const failed = [{...plan, status: "failed"}, ...["a", "b", "c"].map((id) => ({...part(id, "The code", "failed"), superseded: true}))];
+const {ids: needs} = logic.needsYou({items: [{kind: "failed", task_id: "p"}]}, failed);
+assert.deepEqual([...needs], ["p"]);
+for (const known of [needs, null]) {
+  const columns = logic.boardColumns(failed, known);
+  assert.deepEqual([columns.needs.map(({id}) => id), columns.done.length], [["p"], 3]);
+}
+
 const ids = (name) => logic.workflowSteps(workflows, name)?.map(({id}) => id);
 assert.deepEqual([ids("plan"), ids("plan · The code"), ids("plan · unit-tests"), ids("plan · other"), ids("gone")], [["one", "both", "ok"], ["write", "read"], ["test"], undefined, undefined]);
 workflows.plan.steps[1].branches[2].label = "The code";

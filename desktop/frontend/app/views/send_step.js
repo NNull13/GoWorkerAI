@@ -258,6 +258,14 @@ function sendOptions(step, redraw) {
   return more;
 }
 
+// sendCard is what the card of a step says: where the work goes, which has to fit, and how many tasks.
+function sendCard(step) {
+  if (!step.target) return [stepKindLabel("workflow"), t("send_step.required")];
+  const list = listOfSend(step)?.field.name.trim();
+  const what = [t(list ? "send_step.card.for_each" : "send_step.one", { list }), !step.wait && t("send_step.wait.go")];
+  return [t("send_step.card.to", { target: GoWorkerLogic.inputLabel(step.target) }), what.filter(Boolean).join(" · ")];
+}
+
 // sendWords says in one line what a step sends, and where.
 function sendWords(target, each) {
   return target ? t(each ? "send_step.card.each" : "send_step.card.one", { target: GoWorkerLogic.inputLabel(target) }) : stepKindLabel("workflow");
