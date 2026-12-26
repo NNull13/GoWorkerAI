@@ -100,7 +100,10 @@ function withSetup(mine, { ...theirs }, { projects, tools, triggers, replace, wi
   merge("skills");
   merge("profiles");
   merge("team");
-  merge("workflows", (workflow) => ({ ...workflow, projects: here(workflow.projects) }));
+  merge("workflows", (workflow) => {
+    for (const step of GoWorkerLogic.manifestSteps(workflow.steps)) if (step.project) [step.project] = here([step.project]);
+    return { ...workflow, projects: here(workflow.projects) };
+  });
   merge("tools", (tool, name) => ({ ...tool, ...tools[name], ...(tool.projects && { projects: here(tool.projects) }) }));
   if (next.tools) next.tools = Object.values(asMap(next.tools));
   // A coordinator that was here can launch the workflows that come in.

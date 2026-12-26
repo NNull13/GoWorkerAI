@@ -25,12 +25,19 @@ type activeCatalog struct {
 // resolveStepBudgets copies each agent profile's timeout onto the workflow
 // steps that use it, so the browser can compare a step's running time with its budget.
 func resolveStepBudgets(cfg *activeCatalog) {
-	for _, form := range cfg.Workflows {
-		for i := range form.Steps {
-			if profile, ok := cfg.Profiles[form.Steps[i].Profile]; ok {
-				form.Steps[i].Timeout = profile.Timeout
+	var resolve func(formSteps)
+	resolve = func(steps formSteps) {
+		for i := range steps {
+			if profile, ok := cfg.Profiles[steps[i].Profile]; ok {
+				steps[i].Timeout = profile.Timeout
+			}
+			for _, branch := range steps[i].Branches {
+				resolve(branch.Steps)
 			}
 		}
+	}
+	for _, form := range cfg.Workflows {
+		resolve(form.Steps)
 	}
 }
 
@@ -54,10 +61,24 @@ type formStep struct {
 	// Tool and OnFailure let the story of a task show the turn of a tool step.
 	Tool      string `json:"tool,omitempty"`
 	OnFailure string `json:"on_failure,omitempty"`
+	// Workflow is the target of a send step.
+	Workflow string `json:"workflow,omitempty"`
+	Project  string `json:"project,omitempty"`
+	ForEach  string `json:"for_each,omitempty"`
+	Wait     *bool  `json:"wait,omitempty"`
 	// In is the paths that hold the step, from the outermost one.
 	In []formBranch `json:"in,omitempty"`
 	// Paths are the ways out of a decision step.
 	Paths []formPath `json:"paths,omitempty"`
+	// Branches are what a parallel step does at the same time. Each one is a
+	// task of its own, so its steps are not in the counter of this workflow.
+	Branches []formParallel `json:"branches,omitempty"`
+}
+
+type formParallel struct {
+	Name  string    `json:"name"`
+	Label string    `json:"label,omitempty"`
+	Steps formSteps `json:"steps"`
 }
 
 type formBranch struct {
@@ -170,13 +191,18 @@ func (b *ClientBackend) configForRevision(ctx context.Context, expectedID string
 
 // The socket includes validation paths in the message, including one line per
 // field when several fail. Keep the complete message alongside the first path.
-var inputPath = regexp.MustCompile(`INPUT_INVALID at (inputs(?:\.[A-Za-z0-9_.-]+)?):`)
+var (
+	inputPath  = regexp.MustCompile(`INPUT_INVALID at (inputs(?:\.[A-Za-z0-9_.-]+)?):`)
+	configPath = regexp.MustCompile(`(?m)^\s*[A-Z_]+ at (\S+): `)
+)
 
 func validationPath(err *client.APIError) string {
-	if err.Code == "INPUT_INVALID" {
-		if match := inputPath.FindStringSubmatch(err.Message); match != nil {
-			return match[1]
-		}
+	path := map[string]*regexp.Regexp{"INPUT_INVALID": inputPath, "CONFIG_INVALID": configPath}[err.Code]
+	if path == nil {
+		return ""
+	}
+	if match := path.FindStringSubmatch(err.Message); match != nil {
+		return match[1]
 	}
 	return ""
 }

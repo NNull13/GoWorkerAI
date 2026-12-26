@@ -328,6 +328,11 @@ function exampleValue(id, field, value, change) {
     select.value = textOf(value);
     return select;
   }
+  if (field.choices) {
+    const select = build("select", { id, onchange: () => change(valueOf(field.type, select.value)) }, option("", t("flow.rule.choose")), field.choices.map((choice) => option(choice, choice)));
+    select.value = textOf(value);
+    return select;
+  }
   const number = numberTypes.includes(field.type);
   const input = build(number ? "input" : "textarea", { id, rows: number ? undefined : 1, inputmode: number ? "decimal" : undefined, autocomplete: "off", spellcheck: "false", value: textOf(value), oninput: () => change(valueOf(field.type, input.value)) });
   return input;

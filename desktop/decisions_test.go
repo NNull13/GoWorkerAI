@@ -202,6 +202,7 @@ func TestPathsOfATask(t *testing.T) {
 	t.Parallel()
 	runNode(t, decidingSteps+decisionPage+`
 const { context, $ } = decisionPage("en");
+context.sentBatchesOf = () => [];
 context.taskStepLabel = (step) => step.id + (step.path ? "=" + context.pathName(step.path) : "");
 const task = {id: "t_1", workflow: "intake", status: "awaiting_approval", step: 7};
 const strip = () => $("task-steps").children.map((item) => item.textContent);

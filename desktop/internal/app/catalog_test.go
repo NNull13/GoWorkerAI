@@ -127,3 +127,59 @@ func TestConfigTreatsNotFoundAsUnconfiguredAndCachesRevision(t *testing.T) {
 		t.Fatalf("GET /config calls = %d, want 2 (1 before apply + 1 cached)", calls)
 	}
 }
+
+func TestWorkflowFormDecodesSend(t *testing.T) {
+	t.Parallel()
+	var form workflowForm
+	if err := json.Unmarshal([]byte(`{"steps":[{"id":"send","type":"workflow","workflow":"implement","project":"api","for_each":"split.tasks","wait":false}]}`), &form); err != nil {
+		t.Fatal(err)
+	}
+	step := form.Steps[0]
+	if step.Kind != "workflow" || step.Workflow != "implement" || step.Project != "api" || step.ForEach != "split.tasks" || step.Wait == nil || *step.Wait {
+		t.Fatalf("send form = %+v", step)
+	}
+}
+
+// What the daemon says of a configuration names the first place that is wrong.
+func TestValidationPath(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ code, message, want string }{
+		{"INPUT_INVALID", "INPUT_INVALID at inputs.issue: required input is missing", "inputs.issue"},
+		{"CONFIG_INVALID", `INVALID_VALUE at workflows.split.steps[1].with.task: value of "a: b" is wrong`, "workflows.split.steps[1].with.task"},
+		{"CONFIG_INVALID", "2 configuration errors:\n\tREQUIRED at workflows.a.projects: name one\n\tREQUIRED at team.b: name it", "workflows.a.projects"},
+		{"CONFIG_INVALID", "a decision needs at least one path", ""},
+		{"CONFLICT", "REQUIRED at team.b: name it", ""},
+	} {
+		if got := validationPath(&client.APIError{Code: tt.code, Message: tt.message}); got != tt.want {
+			t.Errorf("validationPath(%s, %q) = %q, want %q", tt.code, tt.message, got, tt.want)
+		}
+	}
+}
+
+func TestWorkflowFormKeepsTheBranches(t *testing.T) {
+	t.Parallel()
+	var cfg activeCatalog
+	if err := json.Unmarshal([]byte(`{"profiles":{"dev":{"timeout":"45m"}},"workflows":{"fix":{"steps":[
+  {"id":"route","type":"decision","paths":[{"name":"big","steps":[
+   {"id":"both","type":"parallel","on_failure":"continue","branches":[
+    {"name":"code","label":"The code","steps":[{"id":"ask","type":"decision","paths":[{"name":"yes","steps":[{"id":"code","type":"agent","profile":"dev"}]}]}]},
+    {"name":"docs","steps":[{"id":"docs","type":"agent","profile":"dev"}]}]}]}]},
+  {"id":"gate","type":"approval"}]}}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	resolveStepBudgets(&cfg)
+	steps := cfg.Workflows["fix"].Steps
+	if len(steps) != 3 || steps[1].ID != "both" || steps[1].OnFailure != "continue" || len(steps[1].In) != 1 || steps[2].ID != "gate" {
+		t.Fatalf("steps = %+v", steps)
+	}
+	want := []formParallel{
+		{Name: "code", Label: "The code", Steps: formSteps{
+			{ID: "ask", Kind: "decision", Paths: []formPath{{Name: "yes"}, {Name: "else"}}},
+			{ID: "code", Kind: "agent", Profile: "dev", Timeout: "45m", In: []formBranch{{Decision: "ask", Path: "yes"}}},
+		}},
+		{Name: "docs", Steps: formSteps{{ID: "docs", Kind: "agent", Profile: "dev", Timeout: "45m"}}},
+	}
+	if !reflect.DeepEqual(steps[1].Branches, want) {
+		t.Fatalf("branches = %+v, want %+v", steps[1].Branches, want)
+	}
+}

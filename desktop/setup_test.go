@@ -35,6 +35,16 @@ assert.throws(() => context.readSetup("{}"), /not a GoWorkerAI setup/);
 assert.throws(() => context.readSetup('{"goworker":"setup","version":2,"config":{}}'), /newer version/);
 same(ana.tools.flatMap(context.setupKeys), ["mail", "docs", "tax_key"]);
 
+// The work that a step sends to another project goes to the one that is here, also from inside a path or a branch.
+const sender = { projects: { shop: { root: "/a" }, site: { root: "/b" } }, workflows: { fix: { projects: ["site"], steps: [] }, plan: { projects: ["shop"], steps: [
+  { id: "send", type: "workflow", workflow: "fix", project: "site" }, { id: "route", type: "decision", paths: [{ name: "a", steps: [{ id: "more", type: "workflow", workflow: "fix", project: "site" }] }] },
+  { id: "both", type: "parallel", on_failure: "continue", branches: [{ name: "a", label: "A", steps: [{ id: "one", type: "workflow", workflow: "fix", project: "site" }] }, { name: "b", steps: [{ id: "two", type: "agent" }] }] },
+] } } };
+const brought = context.withSetup({ projects: { web: { root: "/w" } } }, context.readSetup(JSON.stringify(context.setupOf(sender))), { projects: { shop: { root: "/s" }, site: { id: "web" } }, tools: {}, replace: false });
+same(brought.workflows.plan.steps.map((step) => step.project ?? (step.paths ?? step.branches)[0].steps[0].project), ["web", "web", "web"]);
+same([brought.workflows.plan.steps[2].on_failure, brought.workflows.plan.steps[2].branches[0].label, brought.workflows.plan.steps[2].branches[1]], ["continue", "A", sender.workflows.plan.steps[2].branches[1]]);
+same(brought.workflows.fix.projects, ["web"]);
+
 // From nothing: the project without a folder stays out, and everything goes to the other one.
 const done = { mail: { address: "bo@y.com", recipients: ["c@y.com"] }, docs: { command: "/opt/npx" } };
 const first = context.withSetup(null, theirs, { projects: { shop: { root: "/bo/shop" } }, tools: done, triggers: false, replace: false });

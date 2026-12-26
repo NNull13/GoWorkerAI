@@ -140,7 +140,7 @@ function boardCard(name, task, family, item) {
     notes.push(tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) }));
   }
   // Work that an agent, a retry, or a trigger started says so; the operator's own needs no label.
-  if (family.parent) notes.push(t(GoWorkerLogic.isRetry(task) ? "queue.retry_of" : "queue.launched_by", { title: taskTitle(family.parent) }));
+  if (family.parent) notes.push(t({ retry: "queue.retry_of", part: "queue.part_of", launched: "queue.launched_by" }[GoWorkerLogic.parentLink(task)], { title: taskTitle(family.parent) }));
   card.append(element("strong", "board-card-title", taskTitle(task)));
   const runs = GoWorkerLogic.taskRuns({ task, events: taskEvents.get(task.id), workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() });
   if (runs.length) card.append(relay(runs, { mini: true }));

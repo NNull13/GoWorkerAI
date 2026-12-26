@@ -38,6 +38,9 @@
     <script defer src="./app/views/start_approval.js"></script>
     <script defer src="./app/views/decision_editor.js"></script>
     <script defer src="./app/views/tool_step.js"></script>
+    <script defer src="./app/views/send_step.js"></script>
+    <script defer src="./app/views/parallel_step.js"></script>
+    <script defer src="./app/views/workflow_uses.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_drafts.js"></script>
@@ -277,6 +280,7 @@
                   <button type="button" id="mission-confirm-no" class="action-button" data-i18n="mission.keep">Keep running</button>
                 </div>
               </div>
+              <div id="task-sent" class="task-sent"></div>
               <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
             </header>
             <div class="task-answer">
@@ -683,9 +687,19 @@
                 <span class="template-card-desc" data-i18n="workflows.template.tests_desc">An agent adds tests without touching production code, runs checks, and asks for your review.</span>
                 <span class="template-card-flow"></span>
               </button>
+              <button type="button" id="template-split-task" class="template-card" data-template="split-task">
+                <span class="template-card-title" data-i18n="workflows.template.split_title">Split a task</span>
+                <span class="template-card-desc" data-i18n="workflows.template.split_desc">An agent divides a request into tasks, and each one goes to the workflow you choose.</span>
+                <span class="template-card-flow"></span>
+              </button>
               <button type="button" id="template-review-pr" class="template-card" data-template="review-pr">
                 <span class="template-card-title" data-i18n="workflows.template.pull_title">Review a pull request</span>
                 <span class="template-card-desc" data-i18n="workflows.template.pull_desc">A teammate reads the changes of a pull request or a branch, and you get what it found.</span>
+                <span class="template-card-flow"></span>
+              </button>
+              <button type="button" id="template-review-angles" class="template-card" data-template="review-angles">
+                <span class="template-card-title" data-i18n="workflows.template.angles_title">Review from several angles</span>
+                <span class="template-card-desc" data-i18n="workflows.template.angles_desc">Three reviews at the same time: correctness, security and tests. Then one report for you.</span>
                 <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-invoice" class="template-card" data-template="invoice">
@@ -722,6 +736,8 @@
                       <button type="button" id="workflow-add-step-agent" class="action-button add-step-btn" data-i18n="workflows.steps.add_agent">+ Agent</button>
                       <button type="button" id="workflow-add-step-check" class="action-button add-step-btn" data-i18n="workflows.steps.add_check">+ Check</button>
                       <button type="button" id="workflow-add-step-tool" class="action-button add-step-btn" data-i18n="workflows.steps.add_tool">+ Tool</button>
+                      <button type="button" id="workflow-add-step-workflow" class="action-button add-step-btn" data-i18n="workflows.steps.add_workflow" data-i18n-title="send_step.about">+ Send to a workflow</button>
+                      <button type="button" id="workflow-add-step-parallel" class="action-button add-step-btn" data-i18n="workflows.steps.add_parallel" data-i18n-title="flow.parallel.about">+ At the same time</button>
                       <button type="button" id="workflow-add-step-approval" class="action-button add-step-btn" data-i18n="workflows.steps.add_approval">+ Your review</button>
                       <button type="button" id="workflow-add-step-decision" class="action-button add-step-btn" data-i18n="workflows.steps.add_decision">+ Decision</button>
                     </div>
@@ -746,6 +762,7 @@
                   <label for="workflow-name"><span data-i18n="workflows.field.name">Workflow name</span></label>
                   <input id="workflow-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="workflows.field.name_placeholder">
                   <small class="field-hint" data-i18n="workflows.field.name_hint">Letters, numbers, hyphens, dots, or underscores (up to 64 characters).</small>
+                  <p id="workflow-name-note" class="step-input-note" aria-live="polite"></p>
                   <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
                 </div>
 
@@ -806,7 +823,10 @@
                 <span id="workflow-launch-text"></span>
               </label>
               <div class="drawer-footer drawer-footer-split">
-                <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
+                <div class="drawer-footer-left">
+                  <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
+                  <button type="button" id="workflow-delete" class="action-button action-danger" data-i18n="workflows.delete.button" hidden>Delete workflow</button>
+                </div>
                 <p id="workflow-drawer-state" class="drawer-state" aria-live="polite"></p>
                 <div class="drawer-footer-right">
                   <button type="button" id="workflow-drawer-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>

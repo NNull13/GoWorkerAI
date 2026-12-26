@@ -581,7 +581,7 @@ function handleDrawerSaveError(error, memberName, profileId, regularToolsCount) 
   if (code === "CONFIG_INVALID") {
     const path = error.payload?.path ?? "";
     const field = GoWorkerLogic.memberFieldForPath(path, memberName, profileId, regularToolsCount);
-    const detail = error.payload?.message || t("errors.CONFIG_INVALID");
+    const detail = GoWorkerLogic.configReason(error.payload) || t("errors.CONFIG_INVALID");
     if (field) {
       showDrawerFieldError(field, detail);
     } else {

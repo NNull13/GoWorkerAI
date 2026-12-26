@@ -27,6 +27,7 @@ function appendEvents(events, reset = false) {
   $("activity-figure").textContent = tn("story.entries", { count: (taskEvents.get(shownTaskId) ?? []).filter(({ kind }) => transcriptKinds.has(kind)).length });
   const shown = currentSnapshot?.tasks?.find(({ id }) => id === shownTaskId);
   if (shown) renderTaskStory(shown);
+  if (shown && !reset && events.some(({ kind }) => kind === "tasks_sent")) renderTaskChildren(shown);
   if (!reset && shownTaskId && events.some((e) => detailKinds.has(e.kind))) {
     const active = currentSnapshot?.tasks?.find((item) => item.id === shownTaskId);
     if (active && !Array.isArray(active.steps)) {
@@ -151,7 +152,7 @@ function updateSummaryTimes(events) {
   // A delivery or a note comes after the end of the task and is not part of its time.
   const last = events.findLast((event) => active || event.kind === task.status) ?? events.at(-1);
   const time = spanText((active ? Date.now() : Date.parse(last.at)) - Date.parse(created.at));
-  const position = GoWorkerLogic.stepPosition(currentSnapshot.workflows?.[task.workflow]?.steps, task.step, GoWorkerLogic.takenPaths({ events }));
+  const position = GoWorkerLogic.stepPosition(GoWorkerLogic.workflowSteps(currentSnapshot.workflows, task.workflow), task.step, GoWorkerLogic.takenPaths({ events }));
   node.textContent = [
     active ? t("task.active_for", { time }) : t("task.took", { time }),
     active && position.n && position.total ? t("task.step_of", { n: position.n, total: position.total }) : "",
@@ -286,7 +287,7 @@ function renderStopBanner(task) {
     node.append(stack);
     return;
   }
-  const bannerReason = banner.reason ? reasonText(banner.reason) : t(`task.banner.no_reason.${banner.kind}`);
+  const bannerReason = banner.reason ? reasonText(banner.reason, task) : t(`task.banner.no_reason.${banner.kind}`);
   stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
   const failed = GoWorkerLogic.failedLines(banner.reason);
   if (failed) stack.append(element("p", "failure-lines", t("failure.what_failed")), element("pre", "review-output failed-lines", failed));
@@ -370,34 +371,59 @@ function renderTaskCost(steps) {
   container.append(table);
 }
 
-// Cancel mission: a task that launched others can stop them all. The tasks that would be cancelled
-// are listed first and nothing happens until the pilot confirms.
-function renderMissionControl(task) {
-  const affected = GoWorkerLogic.missionTasks(currentSnapshot.tasks, task.id, cancellableStatuses);
-  const launched = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id).children.length > 0;
-  const open = $("cancel-mission-button");
+// The question before a cancel that stops more tasks stays open while the same task is drawn again.
+let cancelAsked = null;
+
+// renderCancel offers to cancel a task, and the whole mission when it launched others. When more tasks
+// stop with it, they are listed first and nothing happens until the pilot confirms.
+function renderCancel(task) {
+  const cancel = $("cancel-task-button");
+  const mission = $("cancel-mission-button");
   const confirm = $("mission-confirm");
-  confirm.hidden = true;
-  open.hidden = !launched || affected.length === 0;
-  open.onclick = () => {
-    const list = $("mission-confirm-list");
-    list.replaceChildren();
-    for (const item of affected) {
+  const url = `./tasks/${encodeURIComponent(task.id)}`;
+  const waited = GoWorkerLogic.stoppedWith(task, sentBatchesOf, cancellableStatuses);
+  const affected = GoWorkerLogic.missionTasks(currentSnapshot.tasks, task.id, cancellableStatuses);
+  const ways = {
+    task: { opener: cancel, title: "task.cancel_with", yes: "task.cancel", tasks: waited, run: () => sendAction(`${url}/cancel`, undefined, t("task.cancel_requested", { id: task.id })) },
+    mission: { opener: mission, title: "mission.confirm_title", yes: "mission.confirm", tasks: affected, run: () => sendAction(`${url}/cancel?tree=true`, undefined, t("mission.requested", { id: task.id })) },
+  };
+  cancel.hidden = !cancellableStatuses.has(task.status);
+  mission.hidden = affected.length === 0 || GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id).children.length === 0;
+  const draw = () => {
+    const way = cancelAsked?.id === task.id && ways[cancelAsked.way];
+    confirm.hidden = !way || way.opener.hidden || way.tasks.length === 0;
+    if (confirm.hidden) {
+      cancelAsked = null;
+      return;
+    }
+    $("mission-confirm-title").textContent = t(way.title);
+    $("mission-confirm-yes").textContent = t(way.yes);
+    $("mission-confirm-list").replaceChildren(...way.tasks.map((item) => {
       const row = element("li", "");
       row.append(element("code", "", item.id), ` ${taskTitle(item)} · `, badge(item.status, item.handled === true));
-      list.append(row);
-    }
-    confirm.hidden = false;
+      return row;
+    }));
+    $("mission-confirm-yes").onclick = () => {
+      close();
+      return way.run();
+    };
+    $("mission-confirm-no").onclick = () => {
+      close();
+      way.opener.focus();
+    };
+  };
+  const close = () => {
+    cancelAsked = null;
+    draw();
+  };
+  const ask = (way) => () => {
+    cancelAsked = { id: task.id, way };
+    draw();
     $("mission-confirm-yes").focus();
   };
-  $("mission-confirm-no").onclick = () => {
-    confirm.hidden = true;
-    open.focus();
-  };
-  $("mission-confirm-yes").onclick = async () => {
-    confirm.hidden = true;
-    await sendAction(`./tasks/${encodeURIComponent(task.id)}/cancel?tree=true`, undefined, t("mission.requested", { id: task.id }));
-  };
+  cancel.onclick = waited.length ? ask("task") : ways.task.run;
+  mission.onclick = ask("mission");
+  draw();
 }
 
 // retryTask runs the work of an ended task again and opens the new task.
@@ -548,14 +574,6 @@ function renderTask(task, approval) {
   $("task-title").textContent = taskTitle(task);
   $("task-status").replaceChildren(badge(GoWorkerLogic.taskStatus(task), GoWorkerLogic.isClosed(task)));
 
-  const cancelButton = $("cancel-task-button");
-  cancelButton.hidden = !cancellableStatuses.has(task.status);
-  cancelButton.onclick = () => sendAction(
-    `./tasks/${encodeURIComponent(task.id)}/cancel`,
-    undefined,
-    t("task.cancel_requested", { id: task.id })
-  );
-
   const handleButton = $("handle-task-button");
   handleButton.hidden = !GoWorkerLogic.canHandle({ ...task, integration: taskIntegration.get(task.id) ?? task.integration });
   handleButton.dataset.handleKey = `task-${task.id}`;
@@ -567,20 +585,22 @@ function renderTask(task, approval) {
   retryButton.disabled = !daemonLive();
   retryButton.onclick = () => retryTask(task.id, retryButton);
 
-  renderMissionControl(task);
+  renderCancel(task);
   const menu = $("task-menu");
-  menu.hidden = cancelButton.hidden && $("cancel-mission-button").hidden;
+  menu.hidden = $("cancel-task-button").hidden && $("cancel-mission-button").hidden;
   if (menu.hidden || shownTaskId !== task.id) menu.open = false;
 
   const meta = $("task-meta");
   meta.replaceChildren();
-  appendField(meta, t("task.workflow"), task.workflow, "mono");
+  const branch = GoWorkerLogic.branchOf(task);
+  appendField(meta, t("task.workflow"), branch?.workflow ?? task.workflow, "mono");
+  if (branch) appendField(meta, t("task.branch"), branch.label);
   renderPathPanel(task);
   if (!renderTaskPaths(task).length) appendField(meta, t("task.step"), t("task.progress_short", { n: task.step + 1 }));
   appendField(meta, t("task.started_by"), taskOriginNode(task));
   const family = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id);
   if (task.parent_id) {
-    appendField(meta, t(GoWorkerLogic.isRetry(task) ? "task.retry_of" : "task.launched_by"), family.parent ? taskLinkButton(family.parent) : element("code", "", task.parent_id));
+    appendField(meta, t({ retry: "task.retry_of", part: "task.part_of", launched: "task.launched_by" }[GoWorkerLogic.parentLink(task)]), family.parent ? taskLinkButton(family.parent) : element("code", "", task.parent_id));
   }
   if (family.retry) appendField(meta, t("task.retried_as"), taskLinkButton(family.retry));
   if (task.base_task) {
@@ -590,7 +610,7 @@ function renderTask(task, approval) {
     if (base) origin.append(" ", taskLinkButton(base));
     appendField(meta, t("task.starts_from"), origin);
   }
-  renderTaskChildren(family.children, task.project);
+  renderTaskChildren(task);
 
   if (Array.isArray(task.steps)) {
     taskSteps.set(task.id, task.steps);
@@ -644,7 +664,7 @@ function renderTask(task, approval) {
   const showInlineReason = Boolean(task.reason) && task.reason !== "path_chosen" && !["succeeded", "failed", "interrupted", "cancelled", "paused"].includes(task.status);
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
-  reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason) }) : "";
+  reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason, task) }) : "";
   renderDelivery({ ...task, integration: taskIntegration.get(task.id) });
 
   const failedKey = task.status === "failed" ? `${task.id}/${task.step}` : "";
@@ -655,7 +675,7 @@ function renderTask(task, approval) {
     if (failedKey) {
       const output = element("div");
       detail.append(output);
-      const step = currentSnapshot.workflows?.[task.workflow]?.steps?.[task.step];
+      const step = GoWorkerLogic.workflowSteps(currentSnapshot.workflows, task.workflow)?.[task.step];
       void loadFailedStep(task.id, output, step?.type === "agent");
     }
   }
@@ -672,39 +692,74 @@ function renderTask(task, approval) {
   renderTaskWork(task, approval);
 }
 
-// taskLinkButton opens another task of the snapshot in the detail panel.
-function taskLinkButton(target) {
-  const button = element("button", "task-link", taskTitle(target));
+// taskLinkButton opens another task of the snapshot in the detail panel. A list of branches names each
+// one by its label only, since all of them have the title of their task.
+function taskLinkButton(target, name = taskTitle(target)) {
+  const button = element("button", "task-link", name);
   button.type = "button";
   button.title = target.id;
   button.onclick = () => openTask(target.id);
   return button;
 }
 
-// renderTaskChildren lists the tasks this one launched, with their status, progress, and project when it
-// is another one.
-function renderTaskChildren(children, project) {
+// renderTaskChildren lists the tasks that this one sent, by step, and those that it launched, with
+// their status, progress, who works, and the project when it is another one.
+function renderTaskChildren(task) {
+  const batches = sentBatchesOf(task);
+  patchChildren($("task-sent"), batches.map(sentGroup(task)));
+  const sent = new Set(batches.flatMap(({ tasks }) => tasks.map(({ id }) => id)));
+  const children = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id).children.filter(({ id }) => !sent.has(id));
   const section = $("task-children");
   section.hidden = children.length === 0;
   if (!children.length) return;
-  const rows = [];
   const progress = GoWorkerLogic.childProgress(children);
   $("task-children-progress").textContent = tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) });
-  for (const child of children) {
-    const item = element("li", "task-child");
-    item.dataset.key = child.id;
-    item.append(badge(GoWorkerLogic.taskStatus(child), child.handled === true), taskLinkButton(child), element("code", "", child.id));
-    if (child.project !== project) item.append(element("span", "chip-empty", child.project));
-    rows.push(item);
-  }
-  patchChildren($("task-children-list"), rows);
+  patchChildren($("task-children-list"), children.map((child) => childRow(child, task.project)));
 }
 
-// reasonText is why a task stopped, in the words of the window when it knows the reason.
-function reasonText(reason) {
+function sentBatchesOf(task) {
+  return GoWorkerLogic.sentBatches({ task, tasks: currentSnapshot.tasks, events: taskEvents.get(task.id), workflows: currentSnapshot.workflows });
+}
+
+// sentGroup draws what a workflow step sent, or the branches of a parallel step: how it goes, and each task.
+function sentGroup(task) {
+  return ({ step, target, waits, branches, tasks, total, left, succeeded }) => {
+    const group = element("section", "task-children");
+    group.dataset.key = step;
+    const numbers = { left: formatNumber(left), done: formatNumber(succeeded) };
+    const progress = branches ? tn(left ? "task.branches.waiting" : "task.branches.ended", { count: total, ...numbers }) : !total ? t("task.sent.none") : !waits ? tn("task.sent.gone", { count: total }) : left ? tn("task.sent.waiting", { count: total, ...numbers }) : tn("task.sent.ended", { count: total, ...numbers });
+    const list = element("ol", "task-children-list");
+    list.append(...tasks.map((sent, index) => childRow(sent, task.project, branches && (GoWorkerLogic.branchOf(sent)?.label ?? branches[index]))));
+    const heading = branches ? `${stepKindLabel("parallel")}: ${GoWorkerLogic.inputLabel(step)}` : t("task.sent.heading", { target: GoWorkerLogic.inputLabel(target) || step });
+    group.append(element("h3", "", heading), element("p", "task-children-progress", progress), list);
+    return group;
+  };
+}
+
+// childRow is one task that this one started, with the name of its branch if it is one. The window may
+// not have an old one any more.
+function childRow(child, project, branch) {
+  const item = element("li", "task-child");
+  item.dataset.key = child.id;
+  if (!child.status) {
+    item.append(...(branch ? [element("strong", "", branch)] : []), element("code", "", child.id));
+    return item;
+  }
+  item.append(badge(GoWorkerLogic.taskStatus(child), child.handled === true), taskLinkButton(child, branch), element("code", "", child.id));
+  const [lane] = GoWorkerLogic.cockpitLanes({ tasks: [child], eventsByTask: taskEvents, workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() });
+  if (lane?.member) item.append(element("span", "task-child-who", t("needs.works", { member: lane.member })));
+  if (child.project !== project) item.append(element("span", "chip-empty", child.project));
+  return item;
+}
+
+// reasonText is why a task stopped, in the words of the window when it knows the reason. The daemon says
+// the same of tasks and of branches; the step of the task tells which ones they are.
+function reasonText(reason, task) {
   if (has(`task.reason_code.${reason}`)) return t(`task.reason_code.${reason}`);
   const known = GoWorkerLogic.failureReason(reason);
-  return known ? t(`failure.reason.${known.code}`, known.params) : reason;
+  if (!known) return reason;
+  const branches = task && has(`failure.reason.${known.code}_branches`) && sentBatchesOf(task).at(-1)?.branches;
+  return t(`failure.reason.${known.code}${branches ? "_branches" : ""}`, known.params);
 }
 
 // inputLabelText names a workflow input for people: the catalog knows the usual keys, the rest is made readable.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // editorScript runs the flow editor on the starter team: it builds the editor
@@ -45,7 +47,7 @@ const view = vm.createContext({
   element: node, structuredClone,
   $: () => fake,
 });
-for (const name of ["../flow_map", "../flow_graph", "../member_picker", "member_role", "decisions", "decision_editor", "triggers", "trigger_drafts", "tool_step", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "../flow_graph", "../member_picker", "member_role", "decisions", "decision_editor", "triggers", "trigger_drafts", "tool_step", "send_step", "parallel_step", "workflow_uses", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
 Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {}, offerUndo(text, undo) { view.undo = undo; } });
@@ -317,13 +319,15 @@ func TestDocumentTemplatesPublishAndDecide(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.kind+" "+tt.lang, func(t *testing.T) {
 			t.Parallel()
-			text, err := json.Marshal(texts[tt.lang])
+			names := maps.Clone(texts[tt.lang])
+			maps.DeleteFunc(names, func(key, _ string) bool { return !strings.HasPrefix(key, "flowtpl.") })
+			text, err := json.Marshal(names)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got := runEditor(t, "", "", fmt.Sprintf(`
 const text = %s;
-view.t = (key) => { if (!text[key]) throw new Error("no text for " + key); return text[key]; };
+view.t = (key) => { if (key.startsWith("flowtpl.") && !text[key]) throw new Error("no text for " + key); return text[key] ?? key; };
 Object.assign(state, view.buildInitialEditorState("", %q, null));`, text, tt.kind))
 			if !got.Published {
 				t.Fatalf("publish was refused: %v", got.Refused)
@@ -636,7 +640,7 @@ const does = {
       ? { ...logic.workflowTemplate("blank", config), name: "check", steps: [{ id: "test", type: "check" }, { id: "review", type: "approval", of: ["test"] }] }
       : logic.workflowTemplate(kind, config);
     const next = logic.applyWorkflowEdit(config, { isNew: true, name, ...template });
-    const launcher = logic.workflowLauncher(config, template.steps);
+    const [launcher] = logic.workflowLaunchers(config, template.steps);
     return launch === "launch" ? logic.withLauncher(next, launcher, name) : next;
   },
 };
@@ -720,10 +724,11 @@ const config = {
 let sent;
 Object.assign(context, { GoWorkerLogic: logic, currentConfig: config, toolbox: null });
 load(context, ...process.argv.slice(2));
-Object.assign(context, { publishConfig: async (next) => { sent = next; }, clearWorkflowDrawerErrors() {}, validateWorkflowFormBeforePublish: () => true });
+Object.assign(context, { joinNames: (names) => names.join(", "), currentSnapshot: { tasks: [] }, publishConfig: async (next) => { sent = next; }, clearWorkflowDrawerErrors() {}, validateWorkflowFormBeforePublish: () => true });
 const run = (code) => vm.runInContext(code, context);
 const open = () => {
   run('workflowEditorState = buildInitialEditorState("fix", null, null); workflowEditorState.saved = draftText();');
+  $("workflow-name").value = "fix";
   $("workflow-launch").checked = true;
   run("syncPublish()");
 };
@@ -732,7 +737,7 @@ run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
 (async () => {
   open();
   assert.equal($("workflow-launch-row").hidden, false);
-  assert.equal($("workflow-launch-text").textContent, 'workflows.drawer.launch{"name":"boss"}');
+  assert.equal($("workflow-launch-text").textContent, "workflows.drawer.launch");
   assert.equal($("workflow-drawer-publish").disabled, false, "the box alone is something to publish");
   assert.equal(run("isWorkflowChanged()"), false, "and nothing to lose");
   const ticked = await publish();
@@ -751,5 +756,70 @@ run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
   const own = await publish();
   assert.deepEqual([own.tools, own.profiles], [undefined, config.profiles]);
 })().catch((error) => { console.error(error); process.exit(1); });
-`, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/workflows.js")
+`, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/parallel_step.js", "app/views/workflow_uses.js", "app/views/workflows.js")
+}
+
+// The template that divides a task, and the one of the sample team, are the split-task workflow of
+// goworker init. The daemon says it in its own form.
+func TestSplitTemplateIsTheOneOfInit(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	logic, err := filepath.Abs("frontend/logic.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, dir := buildGoworker(t), t.TempDir()
+	run := func(name string, args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), name, args...)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s %v: %v: %s", name, args, err, out)
+		}
+		return out
+	}
+	run("git", "init", "-q", ".")
+	run("git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
+	run(binary, "init", "--dir", dir, "--template", "starter")
+
+	state := []string{"--state-dir", filepath.Join(t.TempDir(), "state")}
+	serve := exec.CommandContext(t.Context(), binary, append(state, "serve")...)
+	if err := serve.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = serve.Process.Signal(os.Interrupt)
+		_ = serve.Wait()
+	})
+	deadline := time.Now().Add(20 * time.Second)
+	for exec.CommandContext(t.Context(), binary, append(state, "status")...).Run() != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	run(binary, append(state, "config", "apply", filepath.Join(dir, "goworker.yaml"), "--yes")...)
+	shown := run(binary, append(state, "config", "show")...)
+	run(node, "-e", `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const { config } = JSON.parse(process.argv[2]);
+const { role: _, ...split } = config.workflows["split-task"].steps[0];
+const { name, ...template } = logic.workflowTemplate("split-task", { ...config, workflows: { implement: config.workflows.implement } });
+assert.equal(name, "split-task");
+const who = template.steps[0].profile;
+assert.equal(who, "reviewer");
+assert.deepEqual(template, { ...config.workflows["split-task"], steps: [{ ...split, profile: who }, config.workflows["split-task"].steps[1]] });
+
+const sample = logic.starterManifest({ projects: [{ root: "/work", name: template.projects[0] }], members: logic.proposeTeam([]) });
+assert.deepEqual(sample.workflows["split-task"], config.workflows["split-task"]);
+
+// Without implement, or where it does not run, the person chooses who gets the tasks.
+for (const workflows of [undefined, { implement: { ...config.workflows.implement, projects: ["other"] } }]) {
+  assert.equal(logic.workflowTemplate("split-task", { ...config, workflows }).steps[1].workflow, "");
+}`, logic, string(shown))
 }

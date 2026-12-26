@@ -100,8 +100,9 @@ for (const signedIn of [[], ...ids.map((id) => [id]), ...ids.map((id) => ids.fil
   assert.deepEqual(manifest.workflows["write-tests"].steps[1].of, ["write"]);
   assert.equal(manifest.workflows["write-tests"].steps[0].allow_empty, signedIn.length === 0 || undefined);
 
-  const only = logic.starterManifest({ projects, members, excluded: new Set(Object.keys(manifest.workflows)) });
+  const only = logic.starterManifest({ projects, members, excluded: new Set([...Object.keys(manifest.workflows), ...logic.extraStarters]) });
   assert.deepEqual(Object.keys(only.workflows), ["implement"]);
+  assert.equal(manifest.workflows["review-angles"], undefined, "it comes only when the person ticks it");
   assert.deepEqual(only.tools[0].workflows, ["implement"]);
 
   const empty = logic.starterManifest({ projects, members, start: "empty" });
@@ -180,7 +181,19 @@ for (const [name, change, steps, want] of [
   ["a path ends without a review", {}, [agent(), decision(path([], true), path([])), approval], ""],
   ["a path ends after its review", {}, [agent(), decision(path([approval], true), path([])), approval], "lead"],
   ["no steps", {}, [], ""],
-]) assert.equal(logic.workflowLauncher({ ...base, ...change }, steps), want, name);
+]) assert.deepEqual(logic.workflowLaunchers({ ...base, ...change }, steps), want ? [want] : [], name);
+
+// Once the team launches tasks, whoever does is asked for each workflow, and always for one that they launch.
+const launching = { ...base, profiles: { ...base.profiles, lead: { adapter: "claude", tools: ["task.submit"] } }, team: { ...base.team, ann: role("Planner", "lead") }, tools: [{ name: "task.submit", kind: "hub", workflows: ["other"] }] };
+for (const [name, change, steps, want, id] of [
+  ["a reviewed change", {}, [agent(), approval], ["ann", "lead"]],
+  ["one who launches does a step", {}, [agent({ profile: "lead" }), approval], []],
+  ["nobody reviews", {}, [agent()], []],
+  ["it sends work", {}, [{ id: "send", type: "workflow" }, approval], []],
+  ["the list is full", { tools: [{ ...launching.tools[0], workflows: Array.from({ length: 16 }, (_, i) => "w" + i) }] }, [agent(), approval], []],
+  ["there is no list", { tools: [{ name: "task.submit", kind: "hub" }] }, [agent(), approval], []],
+  ["one of the list that lost its review", {}, [agent()], ["ann", "lead"], "other"],
+]) assert.deepEqual(logic.workflowLaunchers({ ...launching, ...change }, steps, id), want, name);
 
 const published = { ...base, workflows: { fix: { projects: ["shop"], steps: [] }, all: { projects: ["shop", "web"], steps: [] }, loose: { steps: [] } } };
 for (const [workflow, projects] of [["fix", undefined], ["all", ["shop", "web"]], ["loose", undefined]]) {
@@ -190,5 +203,114 @@ for (const [workflow, projects] of [["fix", undefined], ["all", ["shop", "web"]]
 }
 assert.equal(published.tools, undefined);
 assert.deepEqual(published.profiles.lead.tools, ["mail"]);
+`, "logic.js")
+}
+
+// What a task sent is counted by step, and a cancel says every task that stops with it.
+func TestSentTasks(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const workflows = {plan: {steps: [{id: "split", type: "agent"}, {id: "send", type: "workflow", workflow: "build"}]}, build: {steps: [{id: "again", type: "workflow", workflow: "leaf"}]}, leaf: {steps: [{id: "do", type: "agent"}]}};
+const sent = (seq, step, tasks, wait) => ({seq, kind: "tasks_sent", step: step === "send" ? 1 : 0, data: {step, tasks, ...(wait && {wait})}});
+const task = (id, workflow, status, more) => ({id, workflow, status, source: "workflow", ...more});
+const plan = task("p", "plan", "waiting", {source: "operator", step: 1, reason: "waiting for workflow tasks a, b, c"});
+const tasks = [plan, task("a", "build", "waiting", {parent_id: "p", step: 0}), task("b", "build", "succeeded", {parent_id: "p"}), task("a1", "leaf", "running", {parent_id: "a", step: 0}), task("a2", "leaf", "running", {parent_id: "a", step: 0})];
+const events = new Map([["p", [sent(9, "send", ["a", "b", "c"], true), sent(3, "send", ["old"], true)]], ["a", [sent(2, "again", ["a1"], true)]]]);
+const batches = (of) => logic.sentBatches({task: of, tasks, events: events.get(of.id), workflows});
+const [batch] = batches(plan);
+assert.deepEqual({...batch, tasks: batch.tasks.map(({id, status}) => [id, status])}, {step: "send", target: "build", waits: true, tasks: [["a", "waiting"], ["b", "succeeded"], ["c", undefined]], total: 3, left: 2, succeeded: 1}, "the last batch counts");
+assert.deepEqual(batches(tasks[3]), []);
+const open = new Set(["running", "waiting"]);
+assert.deepEqual(logic.stoppedWith(plan, batches, open).map(({id}) => id), ["a", "a1"], "a2 goes on: nobody waits for it");
+events.set("p", [sent(9, "send", ["a", "b"], false)]);
+assert.deepEqual(logic.stoppedWith(plan, batches, open), [], "nobody waits, so nothing stops");
+assert.deepEqual(tasks.slice(0, 2).concat({parent_id: "p", source: "agent"}, {parent_id: "p", source: "recovery"}).map(logic.parentLink), ["launched", "part", "launched", "retry"]);
+for (const [reason, code, params] of [
+  ["waiting for workflow tasks a, b", "send_waiting", {}], ["waiting to resume sending work", "send_paused", {}],
+  ["sent_task_failed: 2 of 5 tasks failed (a, b)", "send_failed", {failed: "2", total: "5"}],
+]) {
+  const found = logic.failureReason(reason);
+  assert.equal(found.code, code);
+  for (const [name, value] of Object.entries(params)) assert.equal(found.params[name], value);
+}
+
+// Work that a task sent is under that task, and nobody works on a task that only waits for it.
+const nowMs = Date.parse("2026-12-26T02:00:00Z");
+const queued = (at) => [{seq: 1, kind: "queued", at}];
+const started = logic.intake({tasks: tasks.slice(1, 3), eventsByTask: new Map([["a", queued("2026-12-26T01:59:00Z")], ["b", queued("2026-12-26T01:58:00Z")]]), nowMs, windowMs: 3600000});
+assert.deepEqual(started.groups.map(({kind, name, count}) => [kind, name, count]), [["workflow", "p", 2]]);
+`, "logic.js")
+}
+
+// A workflow that sends work follows the new names of what the other one asks for, and keeps the project that it uses.
+func TestSendersFollowTheirTarget(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const text = { type: "string", max_bytes: 80 };
+const send = (more) => ({ id: "send", type: "workflow", workflow: "build", ...more });
+const config = {
+  projects: { app: { root: "/a" }, docs: { root: "/d" } },
+  workflows: {
+    build: { projects: ["app", "docs"], inputs: { task: text, note: text }, steps: [{ id: "do", type: "agent", profile: "dev" }] },
+    plain: { projects: ["app"], inputs: { task: text }, steps: [send()] },
+    says: { projects: ["app"], inputs: {}, steps: [{ id: "route", type: "decision", paths: [{ name: "a", steps: [send({ project: "docs", with: { task: { value: "x" }, note: { from: "task.id" } } })] }] }] },
+    other: { projects: ["app"], inputs: { task: text }, steps: [send({ workflow: "plain" })] },
+  },
+};
+const edit = (inputs) => logic.applyWorkflowEdit(config, { originalName: "build", name: "build", inputs });
+const { workflows } = edit([{ ...text, originalName: "task", name: "goal" }, { ...text, originalName: "note", name: "note" }]);
+assert.deepEqual(workflows.plain.steps[0].with, { goal: { from: "input.task" } }, "it went by its name, and now it says so");
+assert.deepEqual(workflows.says.steps[0].paths[0].steps[0].with, { goal: { value: "x" }, note: { from: "task.id" } });
+assert.deepEqual(workflows.other, config.workflows.other);
+const swapped = edit([{ ...text, originalName: "task", name: "note" }, { ...text, originalName: "note", name: "task" }]).workflows.says.steps[0].paths[0].steps[0].with;
+assert.deepEqual(swapped, { note: { value: "x" }, task: { from: "task.id" } });
+assert.deepEqual(logic.projectUses(config, "docs"), ["says"]);
+`, "logic.js")
+}
+
+// A task with parallel branches counts them by name, and each branch reads as a part of its task.
+func TestParallelBranches(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const branch = (name, label, ...ids) => ({name, label, steps: ids.map((id) => ({id, type: "agent"}))});
+const workflows = {plan: {steps: [{id: "one", type: "agent"}, {id: "both", type: "parallel", branches: [branch("code", "The code", "write", "read"), branch("unit-tests", "", "test"), branch("late", "Late", "wait")]}, {id: "ok", type: "approval"}]}};
+const plan = {id: "p", workflow: "plan", status: "waiting", step: 1, inputs: {summary: "Pay it"}};
+const part = (id, label, status, step = 0) => ({id, workflow: "plan · " + label, status, step, parent_id: "p", source: "workflow", inputs: plan.inputs});
+const tasks = [plan, part("a", "The code", "running", 1), part("b", "unit-tests", "succeeded", 1)];
+const events = [{seq: 1, kind: "tasks_sent", step: 1, data: {step: "both", tasks: ["a", "b", "gone"], wait: true}}];
+assert.deepEqual(logic.branchOf(tasks[1]), {workflow: "plan", label: "The code"});
+assert.deepEqual(logic.branchOf({workflow: "plan · one · two"}), {workflow: "plan", label: "one · two"});
+assert.equal(logic.branchOf(plan), null);
+assert.deepEqual(tasks.map(logic.taskTitle), ["Pay it", "The code · Pay it", "unit-tests · Pay it"]);
+assert.equal(logic.taskTitle({...tasks[1], inputs: {board_id: "GW-7"}}), "The code · GW-7 · plan");
+
+const batches = logic.sentBatches({task: plan, tasks, events, workflows});
+assert.deepEqual(batches.map(({branches, total, left, succeeded, waits}) => ({branches, total, left, succeeded, waits})), [{branches: ["The code", "Unit tests", "Late"], total: 3, left: 2, succeeded: 1, waits: true}]);
+const states = (own, more) => logic.branchStates({steps: workflows.plan.steps, states: {both: own}, batches: more ?? batches, taken: () => ({})});
+assert.deepEqual(states("current"), {write: "done", read: "current", test: "done", wait: "pending"});
+assert.deepEqual(states("done", []), {write: "done", read: "done", test: "done", wait: "done"});
+assert.deepEqual(states("skipped", []), {write: "skipped", read: "skipped", test: "skipped", wait: "skipped"});
+
+const ids = (name) => logic.workflowSteps(workflows, name)?.map(({id}) => id);
+assert.deepEqual([ids("plan"), ids("plan · The code"), ids("plan · unit-tests"), ids("plan · other"), ids("gone")], [["one", "both", "ok"], ["write", "read"], ["test"], undefined, undefined]);
+workflows.plan.steps[1].branches[2].label = "The code";
+assert.equal(ids("plan · The code"), undefined, "nobody can tell which one it is");
+for (const status of ["failed", "rejected", "cancelled"]) assert.deepEqual([logic.canRetry({workflow: "plan", status}), logic.canRetry(part("a", "The code", status))], [true, false]);
+
+for (const [reason, code, params] of [
+  ["branch_conflict: unit-tests (goworker/t1) and code (goworker/t2) changed a.go, docs/b c.md and 2 more; branch work: unit-tests (goworker/t1), code (goworker/t2)", "branch_conflict", {first: "Unit tests", second: "Code", files: "a.go, docs/b c.md and 2 more", works: "goworker/t1, goworker/t2"}],
+  ["the workspace changed since the works started: .env", "branch_blocked", {files: ".env"}],
+  ["the works change the submodule lib/x, which cannot be combined", "branch_submodule", {file: "lib/x"}],
+]) {
+  const found = logic.failureReason(reason);
+  assert.equal(found.code, code);
+  for (const [name, value] of Object.entries(params)) assert.equal(found.params[name], value);
+}
 `, "logic.js")
 }

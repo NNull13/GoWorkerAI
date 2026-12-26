@@ -3,9 +3,10 @@
 let workflowUidCounter = 1;
 let choosingTemplate = false;
 
-const editorStepTypes = ["agent", "check", "tool", "approval", "decision"];
+const editorStepTypes = ["agent", "check", "tool", "workflow", "parallel", "approval", "decision"];
 // A workflow with more steps than these opens with its paths folded.
 const longWorkflow = 8;
+const maxListItems = 50;
 
 function nextEditorUid() {
   return `wf-uid-${workflowUidCounter++}`;
@@ -103,6 +104,8 @@ function stepKindLabel(type) {
   if (type === "approval") return t("workflows.step.kind.approval");
   if (type === "decision") return t("workflows.step.kind.decision");
   if (type === "tool") return t("workflows.step.kind.tool");
+  if (type === "workflow") return t("workflows.step.kind.workflow");
+  if (type === "parallel") return t("workflows.step.kind.parallel");
   return type || "step";
 }
 
@@ -235,7 +238,9 @@ function renderWorkflows() {
 function flowSentence(steps, displayMap) {
   return steps.map((step) => {
     if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
+    if (step.type === "parallel") return t("flow.map.decision", { decision: stepKindLabel("parallel"), paths: joinNames((step.branches ?? []).map(pathName)) });
     if (step.type === "tool") return step.tool || stepKindLabel("tool");
+    if (step.type === "workflow") return sendWords(step.workflow, step.for_each);
     if (step.type !== "agent") return stepKindLabel(step.type);
     return [stepKindLabel("agent"), (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile].filter(Boolean).join(" ");
   }).join(", ");
@@ -269,6 +274,10 @@ function schemaToEditorField(name, schema, isNewRow = false) {
     max_bytes: schema?.type === "string" && typeof schema?.max_bytes === "number" && schema.max_bytes > 0
       ? String(schema.max_bytes)
       : "",
+    ...(kind === "list" && {
+      max_items: String(schema.max_items ?? ""),
+      fields: (schema.fields ?? []).map((field) => schemaToEditorField(field.name || "", field, isNewRow)),
+    }),
     advancedOpen: false,
   };
 }
@@ -314,6 +323,8 @@ function stepToEditorStep(step) {
     revise: step?.revise ?? "",
     ...(type === "decision" && decisionToEditor(step)),
     ...(type === "tool" && toolToEditor(step)),
+    ...(type === "workflow" && sendToEditor(step)),
+    ...(type === "parallel" && parallelToEditor(step)),
   };
 }
 
@@ -344,9 +355,10 @@ function buildInitialEditorState(workflowName, templateKind, triggerEl) {
   state.triggers = isNew ? [] : draftTriggers(workflowName, state.inputs);
   linkRules(state);
   linkTools(state);
+  linkSends(state);
   const placed = GoWorkerLogic.placedSteps(state.steps);
   if (placed.length > longWorkflow) {
-    for (const path of placed.flatMap(({ step }) => step.paths ?? [])) path.folded = path.steps.length > 0;
+    for (const path of placed.flatMap(({ step }) => GoWorkerLogic.lanesOf(step))) path.folded = path.steps.length > 0;
   }
   return state;
 }
@@ -411,7 +423,8 @@ function renderEditorProjects() {
   }
 }
 
-function createFieldTypeSelect(currentKind, onChange) {
+// createFieldTypeSelect chooses the type of a value. Only an agent can answer a list.
+function createFieldTypeSelect(currentKind, lists, onChange) {
   const select = element("select", "field-type-select");
   const kinds = [
     ["text", t("workflows.inputs.type_text")],
@@ -419,6 +432,7 @@ function createFieldTypeSelect(currentKind, onChange) {
     ["yes-no", t("workflows.inputs.type_yes_no")],
     ["number", t("workflows.inputs.type_number")],
     ["decimal", t("workflows.inputs.type_decimal")],
+    ...(lists ? [["list", t("workflows.inputs.type_list")]] : []),
   ];
   for (const [val, text] of kinds) {
     select.append(option(val, text));
@@ -487,6 +501,13 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
     syncKindVisibility();
   });
 
+  // What each item of a list has goes under it.
+  const itemsWrap = element("div", "list-items-wrap");
+  function drawItems() {
+    itemsWrap.hidden = fieldObj.kind !== "list";
+    itemsWrap.replaceChildren(...(itemsWrap.hidden ? [] : listItemFields(fieldObj)));
+  }
+
   function syncKindVisibility() {
     const supportsMaxBytes = !fieldObj.integerEnum && (fieldObj.kind === "text" || fieldObj.kind === "choice");
     choicesWrap.hidden = fieldObj.kind !== "choice";
@@ -495,9 +516,14 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
     maxWrap.hidden = !supportsMaxBytes || !fieldObj.advancedOpen;
   }
 
-  const typeSelect = createFieldTypeSelect(fieldObj.kind, (nextKind) => {
+  const typeSelect = createFieldTypeSelect(fieldObj.kind, options.lists, (nextKind) => {
     fieldObj.kind = nextKind;
     fieldObj.integerEnum = false;
+    if (nextKind === "list") {
+      fieldObj.max_items ??= "20";
+      fieldObj.fields ??= [newEditorField()];
+    }
+    drawItems();
     syncKindVisibility();
   });
   typeSelect.setAttribute("aria-label", t("workflows.inputs.type"));
@@ -529,10 +555,27 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   rowErr.setAttribute("role", "alert");
   rowErr.hidden = true;
 
+  drawItems();
   syncKindVisibility();
   row.addEventListener("change", refreshDecisions);
-  row.append(mainGrid, choicesWrap, maxWrap, rowErr);
+  row.append(mainGrid, choicesWrap, maxWrap, rowErr, itemsWrap);
   return row;
+}
+
+// listItemFields asks how many items a list has at most, and what each one has.
+function listItemFields(fieldObj) {
+  const most = element("input", "field-max-items-input");
+  Object.assign(most, { type: "number", min: "1", max: String(maxListItems), step: "1", inputMode: "numeric", value: fieldObj.max_items });
+  most.addEventListener("input", () => { fieldObj.max_items = most.value; });
+  const rows = element("div", "output-fields-list");
+  const draw = () => renderAnswerRows(fieldObj.fields, rows, false);
+  draw();
+  const add = flowButton("action-button add-step-btn list-add-field", t("workflows.step.list_add"), () => {
+    fieldObj.fields.push(newEditorField());
+    draw();
+    rows.querySelectorAll(".field-name-input")[fieldObj.fields.length - 1]?.focus();
+  });
+  return [flowField(t("workflows.step.list_most"), most), element("span", "subsection-title", t("workflows.step.list_each")), rows, add];
 }
 
 // renderStartsFrom offers what the files of a task are: those of the project, or
@@ -576,22 +619,25 @@ function renderEditorInputs() {
 }
 
 // earlierSteps lists the steps that some task runs before this one, with the number that each card
-// shows. sure says that every task does. A decision has no answer or evidence to hand over.
+// shows. sure says that every task does, and near that no limit of a parallel branch is between them: a
+// branch reads from outside only what every task ran before it. A decision has no answer or evidence.
 function earlierSteps(stepObj) {
   const placed = GoWorkerLogic.placedSteps(workflowEditorState.steps);
   const at = placed.findIndex(({ step }) => step === stepObj);
-  return placed.slice(0, at).flatMap((place, index) => (
-    !place.step.paths && GoWorkerLogic.canBefore(place, placed[at])
-      ? [{ id: place.step.id, type: place.step.type, number: index + 1, sure: GoWorkerLogic.alwaysBefore(place, placed[at]) }]
-      : []));
+  return placed.slice(0, at).flatMap((place, index) => {
+    if (place.step.paths || !GoWorkerLogic.canBefore(place, placed[at])) return [];
+    const sure = GoWorkerLogic.alwaysBefore(place, placed[at]);
+    const near = GoWorkerLogic.branchAround(place) === GoWorkerLogic.branchAround(placed[at]);
+    return sure || near ? [{ id: place.step.id, type: place.step.type, number: index + 1, sure, near }] : [];
+  });
 }
 
 // cleanStepRefs drops what a step names when no task runs it before that step any more.
 function cleanStepRefs(steps) {
   for (const { step } of GoWorkerLogic.placedSteps(steps)) {
-    const earlier = new Set(earlierSteps(step).map(({ id }) => id));
-    step.from = step.from.filter((ref) => earlier.has(ref));
-    step.of = step.of.filter((ref) => earlier.has(ref));
+    const earlier = earlierSteps(step);
+    step.from = step.from.filter((ref) => earlier.some(({ id }) => id === ref));
+    step.of = step.of.filter((ref) => earlier.some(({ id, near }) => id === ref && near));
     const targets = step.rework || step.revise ? loopTargets(step) : [];
     if (step.rework && !targets.includes(step.rework.step)) step.rework = null;
     if (step.revise && !targets.includes(step.revise)) step.revise = "";
@@ -612,27 +658,24 @@ function renderStepRefsCheckboxes(candidates, selectedIds, onToggle) {
       labelEl.classList.toggle("is-checked", box.checked);
       onToggle(item.id, box.checked);
     });
-    labelEl.append(box, element("span", "", ["agent", "tool"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
+    labelEl.append(box, element("span", "", ["agent", "tool", "workflow", "parallel"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
     labelEl.title = item.id;
     wrap.append(labelEl);
   }
   return wrap;
 }
 
-function renderOutputFieldsList(stepObj, container) {
-  container.replaceChildren();
-  stepObj.outputFields.forEach((fieldObj, idx) => {
-    const row = renderFieldDefinitionRow(
-      fieldObj,
-      () => {
-        stepObj.outputFields.splice(idx, 1);
-        renderOutputFieldsList(stepObj, container);
-        refreshDecisions();
-      },
-      { defaultMaxPlaceholder: "2000", placeholder: t("workflows.step.output_placeholder"), required: t("workflows.step.output_always") },
-    );
-    container.append(row);
-  });
+// renderAnswerRows draws the answers of a step, or what each item of one of its lists has. A list has no lists.
+function renderAnswerRows(fields, container, lists) {
+  container.replaceChildren(...fields.map((fieldObj, idx) => renderFieldDefinitionRow(
+    fieldObj,
+    () => {
+      fields.splice(idx, 1);
+      renderAnswerRows(fields, container, lists);
+      refreshDecisions();
+    },
+    { lists, defaultMaxPlaceholder: "2000", placeholder: t(lists ? "workflows.step.output_placeholder" : "workflows.step.list_placeholder"), required: t("workflows.step.output_always") },
+  )));
 }
 
 function renderEditorSteps() {
@@ -676,10 +719,10 @@ function stepWho(step, displayMap) {
   return (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile || t("workflows.step.member_choose");
 }
 
-// openStep shows one step, or the path of a decision, in the panel. The one that is there closes.
+// openStep shows one step, or a path or a branch, in the panel. The one that is there closes.
 function openStep(uid) {
   for (const { step, branches } of GoWorkerLogic.placedSteps(workflowEditorState.steps)) {
-    const path = step.paths?.find((item) => item.uid === uid);
+    const path = GoWorkerLogic.lanesOf(step).find((item) => item.uid === uid);
     if (path) path.folded = false;
     if (step.uid === uid) for (const around of branches) around.path.folded = false;
   }
@@ -694,7 +737,7 @@ function openStep(uid) {
 // isStepOpen says that a step, or something inside it, is the one being edited.
 function isStepOpen(step) {
   const { open } = workflowEditorState;
-  return step.uid === open || (step.paths ?? []).some((path) => path.uid === open || path.steps.some(isStepOpen));
+  return step.uid === open || GoWorkerLogic.lanesOf(step).some((path) => path.uid === open || path.steps.some(isStepOpen));
 }
 
 // stepSentence says a closed step in three parts: its name, what it does, and who does it.
@@ -704,9 +747,11 @@ function stepSentence(step) {
   }
   if (step.type === "check") return [stepKindLabel("check"), t("workflows.step.check_note")];
   if (step.type === "tool") return [step.tool || stepKindLabel("tool"), toolOfStep(step)?.text || t(step.tool ? "tool_step.gone" : "tool_step.required", { name: step.tool })];
+  if (step.type === "workflow") return [sendWords(step.target, step.forEach), t(!step.target ? "send_step.required" : step.wait ? "send_step.wait.wait" : "send_step.wait.go")];
   if (step.type === "approval") {
     return [stepKindLabel("approval"), step.of.length ? t("flow.step.reviews", { steps: joinNames(step.of) }) : t("workflows.step.of_required")];
   }
+  if (step.type === "parallel") return [step.name || stepKindLabel("parallel"), tn("flow.step.branches", { count: step.branches.length, branches: joinNames(step.branches.map((branch) => pathTitle(step, branch))) })];
   return [step.name || stepKindLabel("decision"), t("flow.step.paths", { paths: joinNames(step.paths.map((path) => pathTitle(step, path))) })];
 }
 
@@ -736,7 +781,7 @@ function stepCard(stepObj, list, index, branches) {
   identity.append(stepToggle(stepObj, opened));
 
   const menu = stepMenu(stepObj, (summary) => {
-    if (stepObj.paths) deleteDecision(stepObj, summary);
+    if (GoWorkerLogic.lanesOf(stepObj).length) deleteDecision(stepObj, summary);
     else removeStep(list, index, []);
   });
   menu.classList.add("step-menu");
@@ -754,6 +799,8 @@ function stepCard(stepObj, list, index, branches) {
   if (stepObj.type === "agent") body.append(...agentStepFields(stepObj));
   else if (stepObj.type === "check") body.append(element("p", "step-check-note", t("workflows.step.check_note")));
   else if (stepObj.type === "tool") body.append(...toolStepFields(stepObj));
+  else if (stepObj.type === "workflow") body.append(...sendStepFields(stepObj));
+  else if (stepObj.type === "parallel") body.append(...parallelFields(stepObj, branches));
   else if (stepObj.type === "approval") body.append(...approvalStepFields(stepObj));
   else body.append(...decisionBody(stepObj, branches));
   const cardErr = element("p", "field-error dynamic-field-error step-error-card");
@@ -877,10 +924,10 @@ function receivesBlock(stepObj) {
 
 function handsOverBlock(stepObj) {
   const outList = element("div", "output-fields-list");
-  renderOutputFieldsList(stepObj, outList);
+  renderAnswerRows(stepObj.outputFields, outList, true);
   const add = flowButton("action-button add-step-btn step-add-output-btn", t("workflows.step.output_add"), () => {
     stepObj.outputFields.push(newEditorField());
-    renderOutputFieldsList(stepObj, outList);
+    renderAnswerRows(stepObj.outputFields, outList, true);
     const names = outList.querySelectorAll(".field-name-input");
     names[names.length - 1]?.focus();
   });
@@ -956,7 +1003,7 @@ function moreOptions(stepObj) {
 
 function approvalStepFields(stepObj) {
   const candidates = earlierSteps(stepObj).filter(
-    (e) => ["agent", "check", "tool"].includes(e.type) || stepObj.of.includes(e.id),
+    (e) => e.near && ["agent", "check", "tool", "workflow", "parallel"].includes(e.type) || stepObj.of.includes(e.id),
   );
   const checks = renderStepRefsCheckboxes(candidates, stepObj.of, (refId, checked) => {
     const set = new Set(stepObj.of);
@@ -999,9 +1046,9 @@ function renderWorkflowDrawerFromState() {
     kicker.textContent = t("workflows.drawer.kicker", { name: workflowEditorState.originalName });
   }
 
-  $("workflow-name-wrap").hidden = !isNew;
-  $("workflow-name").disabled = !isNew;
   $("workflow-name").value = workflowEditorState.name;
+  $("workflow-delete").hidden = isNew;
+  syncRename();
 
   renderEditorProjects();
   renderEditorInputs();
@@ -1010,8 +1057,9 @@ function renderWorkflowDrawerFromState() {
 
 // draftText is what the editor would publish. When it differs from the first one, there is work to lose.
 function draftText() {
-  const { triggers } = workflowEditorState;
-  return JSON.stringify([editorStateToEditPayload(workflowEditorState, true), triggers.map((draft) => [draft.id, draftDefinition(draft, ""), draft.password])]);
+  const { name, triggers } = workflowEditorState;
+  const launch = Boolean(GoWorkerLogic.launchTool(currentConfig)) && $("workflow-launch").checked;
+  return JSON.stringify([name, launch, editorStateToEditPayload(workflowEditorState, true), triggers.map((draft) => [draft.id, draftDefinition(draft, ""), draft.password])]);
 }
 
 // isWorkflowChanged says that the editor has work that nobody published.
@@ -1019,22 +1067,13 @@ function isWorkflowChanged() {
   return Boolean(workflowEditorState) && draftText() !== workflowEditorState.saved;
 }
 
-// syncLaunch offers to let the coordinator launch the workflow while nobody on the team launches tasks.
-// It returns the name of the coordinator that the person leaves chosen, or "".
-function syncLaunch() {
-  const name = GoWorkerLogic.workflowLauncher(currentConfig, workflowEditorState.steps);
-  $("workflow-launch-row").hidden = !name;
-  $("workflow-launch-text").textContent = name && t("workflows.drawer.launch", { name });
-  return $("workflow-launch").checked ? name : "";
-}
-
 // syncPublish says whether there is something to publish. A new workflow always can be, and so can one
 // that the coordinator is about to launch.
 function syncPublish() {
   if (!workflowEditorState || workflowEditorState.publishing) return;
-  const launcher = syncLaunch();
+  const launch = syncLaunch();
   const changed = isWorkflowChanged();
-  $("workflow-drawer-publish").disabled = !changed && !workflowEditorState.isNew && !launcher;
+  $("workflow-drawer-publish").disabled = !changed && !workflowEditorState.isNew && !launch?.changed;
   $("workflow-drawer-state").textContent = workflowEditorState.isNew ? "" : t(changed ? "workflows.drawer.changed" : "workflows.drawer.unchanged");
 }
 
@@ -1044,7 +1083,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   clearWorkflowDrawerErrors();
   pendingWorkflowAuthority = null;
   workflowEditorState = buildInitialEditorState(workflowName, templateKind, triggerEl);
-  $("workflow-launch").checked = true;
+  startLaunch();
   renderWorkflowDrawerFromState();
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
@@ -1106,34 +1145,35 @@ function addStep(type, list, index = list.length) {
   list.splice(index, 0, step);
   workflowEditorState.open = step.uid;
   if (type === "tool") Object.assign(step, { tool: "", with: {}, goOn: false });
-  if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.type === "agent").map(({ id }) => id);
+  if (type === "workflow") Object.assign(step, sendToEditor({}));
+  if (type === "parallel") Object.assign(step, newParallel());
+  if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.near && ["agent", "parallel"].includes(earlier.type)).map(({ id }) => id);
   renderEditorSteps();
-  focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".tool-step-choice", ".decision-name", ".step-remove-btn");
+  focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".tool-step-choice", ".send-step-target", ".decision-name", ".step-remove-btn");
 }
 
 function editorStateToEditPayload(state, forPreview = false) {
   const name = state.isNew
     ? (state.name.trim() || (forPreview ? "new-workflow" : ""))
-    : state.originalName;
+    : newWorkflowName(state);
 
-  const inputs = [];
-  for (const item of state.inputs) {
-    const fieldName = item.name.trim();
-    if (!fieldName && forPreview) continue;
-    inputs.push({
-      originalName: item.originalName || undefined,
-      name: fieldName,
-      kind: item.kind,
-      integerEnum: item.integerEnum,
-      required: Boolean(item.required),
-      choices: item.choices,
-      max_bytes: item.max_bytes.trim(),
-    });
-  }
+  const fieldsPayload = (fields) => fields.filter((item) => item.name.trim() || !forPreview).map((item) => ({
+    originalName: item.originalName || undefined,
+    name: item.name.trim(),
+    kind: item.kind,
+    integerEnum: item.integerEnum,
+    required: Boolean(item.required),
+    choices: item.choices,
+    max_bytes: item.max_bytes.trim(),
+    ...(item.kind === "list" && { max_items: item.max_items.trim(), fields: fieldsPayload(item.fields) }),
+  }));
+  const inputs = fieldsPayload(state.inputs);
 
   const stepPayload = (s) => {
     if (s.type === "decision") return decisionPayload(s, stepPayload);
     if (s.type === "tool") return toolStepPayload(s);
+    if (s.type === "workflow") return sendStepPayload(s);
+    if (s.type === "parallel") return parallelPayload(s, stepPayload);
     if (s.type === "check") {
       return { id: s.id, originalId: s.originalId, type: "check" };
     }
@@ -1147,20 +1187,7 @@ function editorStateToEditPayload(state, forPreview = false) {
         revise: s.revise || null,
       };
     }
-    const validOutputFields = [];
-    for (const outItem of s.outputFields) {
-      const outName = outItem.name.trim();
-      if (!outName && forPreview) continue;
-      validOutputFields.push({
-        originalName: outItem.originalName || undefined,
-        name: outName,
-        kind: outItem.kind,
-        integerEnum: outItem.integerEnum,
-        required: Boolean(outItem.required),
-        choices: outItem.choices,
-        max_bytes: outItem.max_bytes.trim(),
-      });
-    }
+    const validOutputFields = fieldsPayload(s.outputFields);
     return {
       id: s.id,
       originalId: s.originalId,
@@ -1184,7 +1211,7 @@ function editorStateToEditPayload(state, forPreview = false) {
 
   return {
     isNew: forPreview ? undefined : state.isNew,
-    originalName: !forPreview && !state.isNew ? state.originalName : undefined,
+    originalName: !forPreview && !state.isNew ? name : undefined,
     name,
     projects: [...state.projects],
     inputs,
@@ -1195,7 +1222,7 @@ function editorStateToEditPayload(state, forPreview = false) {
 
 function openWorkflowYamlPreview() {
   if (!workflowEditorState) return;
-  const base = currentConfig ? currentConfig : { apiVersion: "goworker/v1", workflows: {} };
+  const base = currentConfig ? renamedConfig() : { apiVersion: "goworker/v1", workflows: {} };
   const payload = editorStateToEditPayload(workflowEditorState, true);
   const previewConfig = {
     ...base,
@@ -1211,7 +1238,7 @@ function openWorkflowYamlPreview() {
       steps: payload.steps,
     };
   }
-  const own = Object.entries(withDraftTriggers(currentConfig ?? {}, payload.name).triggers ?? {}).filter(([, { target }]) => target?.workflow === payload.name);
+  const own = Object.entries(withDraftTriggers(base, payload.name).triggers ?? {}).filter(([, { target }]) => target?.workflow === payload.name);
   $("workflow-yaml-code").textContent = GoWorkerLogic.toYAML(own.length ? { workflows: { [payload.name]: wfObj }, triggers: Object.fromEntries(own) } : { [payload.name]: wfObj });
   $("workflow-yaml-copied").textContent = "";
   const dialog = $("workflow-yaml-dialog");
@@ -1278,13 +1305,7 @@ function showInputRowError(rowEl, field, message, openAdvanced = false) {
     errEl.hidden = false;
     errEl.textContent = message;
   }
-  const selector = field === "max_bytes"
-    ? ".field-max-bytes-input"
-    : field === "enum"
-      ? ".field-choices-input"
-      : field === "type"
-        ? ".field-type-select"
-        : ".field-name-input";
+  const selector = { max_bytes: ".field-max-bytes-input", enum: ".field-choices-input", type: ".field-type-select", max_items: ".field-max-items-input", fields: ".list-add-field" }[field] ?? ".field-name-input";
   const ctrl = rowEl.querySelector(selector) || rowEl.querySelector(".field-name-input");
   if (ctrl) {
     ctrl.setAttribute("aria-invalid", "true");
@@ -1306,7 +1327,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
   unfoldPaths(branches, step.uid);
   const card = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"]`);
   if (!card) return false;
-  if (step.paths) {
+  if (step.paths || step.branches) {
     showTopSectionError(`step-error-${step.uid}`, message, card.querySelector(".decision-name"));
     return true;
   }
@@ -1323,6 +1344,10 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
     profile: ".member-picker",
     prompt: ".step-prompt-textarea",
     tool: ".tool-step-choice",
+    target: ".send-step-target",
+    list: ".send-step-list",
+    project: ".send-step-project",
+    wait: ".send-step-wait",
     of: ".step-of-group input",
     from: ".step-from-group input",
     output: ".step-output-group .field-name-input, .step-add-output-btn",
@@ -1342,10 +1367,29 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
   return true;
 }
 
-function showOutputRowError({ step, branches }, index, field, message) {
+function showOutputRowError({ step, branches }, { row, field, text }) {
   unfoldPaths(branches, step.uid);
   const card = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"]`);
-  showInputRowError(card?.querySelectorAll(".output-fields-list .input-row-card")[index], field, message);
+  showInputRowError(card?.querySelector(`[data-field-uid="${row}"]`), field, text);
+}
+
+// answersProblem finds what is wrong in the answers of a step, or in what the items of a list have.
+function answersProblem(fields) {
+  const seen = new Set();
+  for (const { uid: row, kind, name: written, choices, max_items: most, fields: parts } of fields) {
+    const name = written.trim();
+    if (!name) return { row, field: "name", text: t("workflows.step.output_name_required") };
+    if (!GoWorkerLogic.isValidManifestId(name)) return { row, field: "name", text: t("workflows.field.name_invalid") };
+    if (seen.has(name)) return { row, field: "name", text: t("workflows.step.output_duplicate", { name }) };
+    seen.add(name);
+    if (kind === "choice" && !fieldChoices({ choices }).length) return { row, field: "enum", text: t("workflows.inputs.choices_required") };
+    if (kind !== "list") continue;
+    if (!/^\d+$/.test(most.trim()) || Number(most) < 1 || Number(most) > maxListItems) return { row, field: "max_items", text: t("workflows.step.list_most_required", { max: maxListItems }) };
+    if (!parts.length) return { row, field: "fields", text: t("workflows.step.list_empty") };
+    const inside = answersProblem(parts);
+    if (inside) return inside;
+  }
+  return null;
 }
 
 // showPathError shows what is wrong in a path next to it, with the focus on the rule or on what fixes it.
@@ -1374,16 +1418,12 @@ function validateDecision(place) {
 
 function validateWorkflowFormBeforePublish() {
   if (!workflowEditorState) return false;
-  if (workflowEditorState.isNew) {
-    const name = workflowEditorState.name.trim();
-    if (!name) {
-      showTopSectionError("error-workflow-name", t("workflows.field.name_required"), $("workflow-name"));
-      return false;
-    }
-    if (!GoWorkerLogic.isValidManifestId(name)) {
-      showTopSectionError("error-workflow-name", t("workflows.field.name_invalid"), $("workflow-name"));
-      return false;
-    }
+  const name = workflowEditorState.name.trim();
+  const taken = name !== workflowEditorState.originalName && Object.hasOwn(currentConfig?.workflows ?? {}, name);
+  const nameProblem = !name ? t("workflows.field.name_required") : !GoWorkerLogic.isValidManifestId(name) ? t("workflows.field.name_invalid") : taken ? t("workflows.field.name_taken", { name }) : "";
+  if (nameProblem) {
+    showTopSectionError("error-workflow-name", nameProblem, $("workflow-name"));
+    return false;
   }
 
   if (!workflowEditorState.projects.length && Object.keys(currentConfig?.projects ?? {}).length) {
@@ -1444,42 +1484,30 @@ function validateWorkflowFormBeforePublish() {
           return false;
         }
       }
-      const seenOut = new Set();
-      for (let j = 0; j < step.outputFields.length; j++) {
-        const outItem = step.outputFields[j];
-        const outName = outItem.name.trim();
-        if (!outName) {
-          showOutputRowError(place, j, "name", t("workflows.step.output_name_required"));
-          return false;
-        }
-        if (!GoWorkerLogic.isValidManifestId(outName)) {
-          showOutputRowError(place, j, "name", t("workflows.field.name_invalid"));
-          return false;
-        }
-        if (seenOut.has(outName)) {
-          showOutputRowError(place, j, "name", t("workflows.step.output_duplicate", { name: outName }));
-          return false;
-        }
-        seenOut.add(outName);
-        if (outItem.kind === "choice") {
-          const choices = outItem.choices.split(",").map((c) => c.trim()).filter(Boolean);
-          if (choices.length === 0) {
-            showOutputRowError(place, j, "enum", t("workflows.inputs.choices_required"));
-            return false;
-          }
-        }
+      const problem = answersProblem(step.outputFields);
+      if (problem) {
+        showOutputRowError(place, problem);
+        return false;
       }
     } else if (step.type === "approval") {
       if (step.of.length === 0) {
         showStepCardError(place, "of", t("workflows.step.of_required"));
         return false;
       }
-      if (!earlierSteps(step).some(({ id, sure }) => sure && step.of.includes(id))) {
+      if (!earlierSteps(step).some(({ id, sure, near }) => sure && near && step.of.includes(id))) {
         showStepCardError(place, "of", t("workflows.step.of_sure"));
         return false;
       }
     } else if (step.type === "tool" && toolStepProblem(step)) {
       showStepCardError(place, "tool", toolStepProblem(step));
+      return false;
+    } else if (step.type === "workflow" && sendStepProblem(step)) {
+      showSendProblem(place, sendStepProblem(step));
+      return false;
+    } else if (step.type === "parallel" && parallelProblem(step)) {
+      const { branch, text } = parallelProblem(step);
+      if (branch) showPathError(place, branch, text, ".path-add-step > summary");
+      else showStepCardError(place, "card", text);
       return false;
     } else if (step.type === "decision" && !validateDecision(place)) {
       return false;
@@ -1488,17 +1516,20 @@ function validateWorkflowFormBeforePublish() {
   return validateReviews() && validateDraftTriggers();
 }
 
-// validateReviews refuses changes that reach the end without a review when a decision chooses the way.
+// validateReviews refuses changes that reach the end without a review when a decision chooses the way, or
+// when a parallel branch makes them.
 function validateReviews() {
   const [gap] = reviewGaps();
   if (!gap) return true;
   const { steps } = workflowEditorState;
-  unfoldPaths(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => (step.paths ?? []).map((path) => ({ step, path }))), gap.path?.uid);
+  unfoldPaths(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => GoWorkerLogic.lanesOf(step).map((path) => ({ step, path }))), gap.path?.uid);
   $("workflow-steps-list").querySelector(".review-warning:not([hidden]) .review-fix").focus();
   return false;
 }
 
+// pathAt finds a path of a decision, or a branch of a parallel step, by its position.
 function pathAt(decision, index) {
+  if (decision?.branches) return decision.branches[index];
   return index === GoWorkerLogic.elsePath ? decision?.paths?.at(-1) : decision?.paths?.[index];
 }
 
@@ -1523,10 +1554,10 @@ function handleWorkflowSaveError(error, workflowName) {
   }
   if (code === "CONFIG_INVALID") {
     const path = error.payload?.path ?? "";
-    const detail = error.payload?.message || t("errors.CONFIG_INVALID");
+    const detail = GoWorkerLogic.configReason(error.payload) || t("errors.CONFIG_INVALID");
     const mapped = GoWorkerLogic.workflowFieldForPath(path, workflowName);
     if (mapped) {
-      if (mapped.section === "name" && !$("workflow-name-wrap").hidden) {
+      if (mapped.section === "name") {
         showTopSectionError("error-workflow-name", detail, $("workflow-name"));
         return;
       }
@@ -1554,6 +1585,8 @@ function handleWorkflowSaveError(error, workflowName) {
           showPathError(place, path, detail, "select");
           return;
         }
+        // What a workflow step says of its input, or of a failure, has a control of its own.
+        if (place?.step.type === "workflow" && mapped.field === "tool" && showSendProblem(place, { field: mapped.input ? "input" : "wait", input: mapped.input, text: detail })) return;
         if (place && showStepCardError(place, mapped.field, detail, mapped.advanced)) return;
       }
     }
@@ -1578,7 +1611,8 @@ async function adoptConfig(response, fallbackConfig) {
 }
 
 // publishConfig publishes a configuration. A change of permissions first asks the person.
-async function publishConfig(config, { opener, onPublished, onError }) {
+// stopped words the tasks that stop with it, when they cannot go on with the new configuration.
+async function publishConfig(config, { opener, onPublished, onError, stopped }) {
   const expected = currentConfigRevision || "none";
   try {
     await onPublished(await request("./config", post(JSON.stringify({ expected, config, confirm: false }))));
@@ -1589,6 +1623,7 @@ async function publishConfig(config, { opener, onPublished, onError }) {
         config,
         changes: error.payload?.changes,
         stops: error.payload?.stops,
+        stopped,
         opener,
         onConfirmed: onPublished,
         onError,
@@ -1624,9 +1659,7 @@ async function submitWorkflowDrawer(event) {
   clearWorkflowDrawerErrors();
   pendingWorkflowAuthority = null;
 
-  workflowEditorState.name = workflowEditorState.isNew
-    ? $("workflow-name").value.trim()
-    : workflowEditorState.originalName;
+  workflowEditorState.name = $("workflow-name").value.trim();
 
   if (!validateWorkflowFormBeforePublish()) return;
 
@@ -1635,11 +1668,11 @@ async function submitWorkflowDrawer(event) {
   let nextConfig;
   try {
     nextConfig = withDraftTriggers(GoWorkerLogic.applyWorkflowEdit(
-      currentConfig,
+      renamedConfig(),
       editorStateToEditPayload(workflowEditorState, false),
     ), workflowName);
-    const launcher = syncLaunch();
-    if (launcher) nextConfig = GoWorkerLogic.withLauncher(nextConfig, launcher, workflowName);
+    const launch = syncLaunch();
+    if (launch?.changed) nextConfig = launch.on ? GoWorkerLogic.withLauncher(nextConfig, launch.members[0], workflowName) : GoWorkerLogic.withoutLaunch(nextConfig, workflowName);
   } catch (err) {
     if (isNew) {
       showTopSectionError("error-workflow-name", err.message, $("workflow-name"));
@@ -1657,6 +1690,7 @@ async function submitWorkflowDrawer(event) {
   publishBtn.textContent = t("workflows.drawer.publishing");
   await publishConfig(nextConfig, {
     opener: publishBtn,
+    stopped: !isNew && workflowName !== workflowEditorState.originalName ? "workflows.rename.stops" : undefined,
     onPublished: (response) => finishWorkflowSave(response, nextConfig, workflowName, isNew),
     onError: (error) => handleWorkflowSaveError(error, workflowName),
   });
@@ -1667,7 +1701,7 @@ async function submitWorkflowDrawer(event) {
 
 function openWorkflowAuthorityModal(pending) {
   pendingWorkflowAuthority = pending;
-  renderAuthorityChanges($("workflow-authority-changes"), pending.changes, pending.stops);
+  renderAuthorityChanges($("workflow-authority-changes"), pending.changes, pending.stops, pending.stopped);
   const dialog = $("workflow-authority-dialog");
   if (!dialog.open) dialog.showModal();
   $("workflow-authority-confirm").focus();
@@ -1719,6 +1753,7 @@ async function reloadConflictedWorkflowConfig() {
       const target = workflowEditorState.originalName;
       if (Object.prototype.hasOwnProperty.call(currentConfig.workflows ?? {}, target)) {
         workflowEditorState = buildInitialEditorState(target, null, workflowEditorState.triggerEl);
+        startLaunch();
         renderWorkflowDrawerFromState();
         workflowEditorState.saved = draftText();
         syncPublish();
@@ -1777,9 +1812,9 @@ function initWorkflowsView() {
   });
 
   $("workflow-name").addEventListener("input", () => {
-    if (workflowEditorState && workflowEditorState.isNew) {
-      workflowEditorState.name = $("workflow-name").value;
-    }
+    if (!workflowEditorState) return;
+    workflowEditorState.name = $("workflow-name").value;
+    syncRename();
   });
 
   $("workflow-inputs-list").addEventListener("change", () => { if (workflowEditorState) renderStartsFrom(); });
@@ -1799,6 +1834,7 @@ function initWorkflowsView() {
   }
 
   $("workflow-view-yaml").addEventListener("click", openWorkflowYamlPreview);
+  $("workflow-delete").addEventListener("click", askDeleteWorkflow);
   $("workflow-yaml-close").addEventListener("click", () => $("workflow-yaml-dialog").close());
   $("workflow-yaml-done").addEventListener("click", () => $("workflow-yaml-dialog").close());
   $("workflow-yaml-copy").addEventListener("click", copyYamlToClipboard);

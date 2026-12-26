@@ -175,12 +175,27 @@ function answerNodes(summary) {
   if (values.length) {
     const list = element("dl", "answer-values");
     for (const [name, value] of values) {
-      const shown = typeof value === "boolean" ? t(`paths.${value}`) : value;
-      appendField(list, inputLabelText(name), shown);
+      appendField(list, inputLabelText(name), Array.isArray(value) ? itemsNode(value) : valueText(value));
     }
     nodes.push(list);
   }
   return nodes;
+}
+
+function valueText(value) {
+  return typeof value === "boolean" ? t(`paths.${value}`) : typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+// itemsNode shows a list of things: what each one has, the first part as its name.
+function itemsNode(items) {
+  const list = element("ol", "answer-items");
+  for (const item of items) {
+    const parts = Object.values(typeof item === "object" ? item ?? {} : { item }).filter((value) => value !== null && value !== "").map(valueText);
+    const row = element("li");
+    row.append(element("strong", "", parts[0] ?? "—"), ...parts.slice(1).map((text) => proseNode(text)));
+    list.append(row);
+  }
+  return list;
 }
 
 // closeMenuOnEscape closes an open menu, and only then lets Escape mean something else.
@@ -302,13 +317,13 @@ function setFeedback(text, tone = "info") {
 
 // renderAuthorityChanges fills a <ul> with plain-language authority changes
 // and the tasks the change would pause (textContent only).
-function renderAuthorityChanges(list, changes, stops) {
+function renderAuthorityChanges(list, changes, stops, stopped = "authority.stops") {
   list.replaceChildren();
   const items = GoWorkerLogic.authorityChangeItems(changes);
   if (items.length === 0) list.append(element("li", "", t("authority.change.generic")));
   for (const item of items) list.append(element("li", "", t(item.key, item.params)));
   if (Array.isArray(stops) && stops.length > 0) {
-    list.append(element("li", "", t("authority.stops", { tasks: stops.join(", ") })));
+    list.append(element("li", "", t(stopped, { tasks: stops.join(", ") })));
   }
 }
 

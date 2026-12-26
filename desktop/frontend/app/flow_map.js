@@ -20,6 +20,7 @@ const iconPaths = {
   tool: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3 7 13",
   mail: "M2 3.5h12v9H2zM2 4.2l6 4.6 6-4.6",
   workflow: "M2 4.5h4v7H2zM10 4.5h4v7h-4zM6 8h4",
+  parallel: "M1.5 8H4M4 8c1.5 0 1.5-4 3-4h2c1.5 0 1.5 4 3 4M4 8h8M4 8c1.5 0 1.5 4 3 4h2c1.5 0 1.5-4 3-4M12 8h2.5",
   webhook: "M9 1.8 3.5 9H8l-1 5.2L12.5 7H8z",
   fire: "M5 3.2v9.6l7.5-4.8z",
   done: "M3 8.5l3.2 3.2L13 4.8",
