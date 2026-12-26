@@ -261,7 +261,7 @@ function handleOnboardingError(error) {
   const banner = $("onboarding-error");
   if (code === "CONFIG_INVALID") {
     const path = error.payload?.path ?? "";
-    const detail = error.payload?.message || t("errors.CONFIG_INVALID");
+    const detail = GoWorkerLogic.configReason(error.payload) || t("errors.CONFIG_INVALID");
     if (onboardingPicker.fail(path, detail, () => setOnboardingStep(1))) return;
     banner.hidden = false;
     banner.textContent = path ? `${t("submit.at", { path })}: ${detail}` : detail;

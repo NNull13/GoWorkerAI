@@ -12,6 +12,7 @@ User-visible changes on `develop`.
 - New template **Split a task**: an agent divides a request into tasks, and each one goes to the workflow you choose. The sample team includes it, ready to use, when it has a reviewer.
 - An agent can answer a **list** in the editor: how many items it has at most, and what each one holds.
 - The page of a task shows the tasks that a step sent, how each one goes and who works on it, and **Waiting for 2 of 5 tasks**. A task that another one sent says which one it is part of, and a cancel lists the tasks that stop with it before it does anything.
+- What the daemon refuses in a workflow or a member shows next to its field, in words. Before, it was at the top with its code and its place in the file.
 
 - A team where nobody can launch tasks is valid, so whoever starts Empty adds members, workflows and projects in any order from the window. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow. The editor of a workflow offers to let the coordinator launch it.
 - The templates **Fix a problem** and **Write tests** leave out the check step when no project has a test command. Before, the workflow could not be published until you removed it.

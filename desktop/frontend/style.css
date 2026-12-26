@@ -1831,6 +1831,8 @@ span.connection-chips { display: contents; }
 .flow-panel .step-builder-card, .flow-panel .step-builder-card.is-picked { margin: 0; border: 0; background: none; box-shadow: none; }
 .flow-panel .step-card-body { animation: none; }
 .flow-panel .input-row-main { grid-template-columns: minmax(80px, 1fr) minmax(80px, 100px) auto; }
+.flow-panel .list-items-wrap .input-row-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.list-items-wrap .input-row-controls { grid-column: 1 / -1; }
 .flow-panel .builder-section, .flow-panel .form-field { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .flow-panel .step-card-header { padding: 0 0 var(--s-2); }
 .flow-panel .step-card-body, .flow-panel .decision-path:has(.is-picked), .flow-panel .decision-path:has(.is-picked) > .decision-path-body { padding-inline: 0; border-left: 0; }

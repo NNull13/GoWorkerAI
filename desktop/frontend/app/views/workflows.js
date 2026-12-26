@@ -1548,7 +1548,7 @@ function handleWorkflowSaveError(error, workflowName) {
   }
   if (code === "CONFIG_INVALID") {
     const path = error.payload?.path ?? "";
-    const detail = error.payload?.message || t("errors.CONFIG_INVALID");
+    const detail = GoWorkerLogic.configReason(error.payload) || t("errors.CONFIG_INVALID");
     const mapped = GoWorkerLogic.workflowFieldForPath(path, workflowName);
     if (mapped) {
       if (mapped.section === "name" && !$("workflow-name-wrap").hidden) {

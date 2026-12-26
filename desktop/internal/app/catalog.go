@@ -175,13 +175,18 @@ func (b *ClientBackend) configForRevision(ctx context.Context, expectedID string
 
 // The socket includes validation paths in the message, including one line per
 // field when several fail. Keep the complete message alongside the first path.
-var inputPath = regexp.MustCompile(`INPUT_INVALID at (inputs(?:\.[A-Za-z0-9_.-]+)?):`)
+var (
+	inputPath  = regexp.MustCompile(`INPUT_INVALID at (inputs(?:\.[A-Za-z0-9_.-]+)?):`)
+	configPath = regexp.MustCompile(`(?m)^\s*[A-Z_]+ at (\S+): `)
+)
 
 func validationPath(err *client.APIError) string {
-	if err.Code == "INPUT_INVALID" {
-		if match := inputPath.FindStringSubmatch(err.Message); match != nil {
-			return match[1]
-		}
+	path := map[string]*regexp.Regexp{"INPUT_INVALID": inputPath, "CONFIG_INVALID": configPath}[err.Code]
+	if path == nil {
+		return ""
+	}
+	if match := path.FindStringSubmatch(err.Message); match != nil {
+		return match[1]
 	}
 	return ""
 }

@@ -2035,6 +2035,12 @@
     }
   }
 
+  // configReason is why the daemon refuses a configuration, without the code and the place that its field
+  // already says. Of several reasons it is the first, the one of the path.
+  function configReason({ path, message = "" } = {}) {
+    return path && /^\s*[A-Z_]+ at \S+: (.*)$/m.exec(message)?.[1] || message;
+  }
+
   function workflowFieldForPath(path, workflowName) {
     if (!path || typeof path !== "string" || !workflowName) return null;
     if (path === "workflows") return { section: "name" };
@@ -4619,6 +4625,7 @@
     withLauncher,
     sendRefusal,
     workflowFieldForPath,
+    configReason,
     isValidManifestId,
     providerChoices,
     usableProviders,

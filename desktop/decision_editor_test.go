@@ -772,6 +772,8 @@ for (const [path, want] of [
   context.handleWorkflowSaveError(new RequestError({ code: "CONFIG_INVALID", path: "workflows.mail." + path, message: "wrong" }), "mail");
   assert.deepEqual(shown.splice(0), [want], path);
 }
+context.handleWorkflowSaveError(new RequestError({ code: "CONFIG_INVALID", path: "workflows.mail.steps[0].unknown", message: "2 configuration errors:\n\tREQUIRED at workflows.mail.steps[0].unknown: say it\n\tREQUIRED at team.b: name it" }), "mail");
+assert.deepEqual(shown.splice(0), ["route / card / say it"], "the field already says where");
 // A step that is not there any more leaves the message at the top.
 context.handleWorkflowSaveError(new RequestError({ code: "CONFIG_INVALID", path: "workflows.mail.steps[0].paths[0].steps[9]", message: "wrong" }), "mail");
 assert.deepEqual(shown, []);

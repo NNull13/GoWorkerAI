@@ -139,3 +139,19 @@ func TestWorkflowFormDecodesSend(t *testing.T) {
 		t.Fatalf("send form = %+v", step)
 	}
 }
+
+// What the daemon says of a configuration names the first place that is wrong.
+func TestValidationPath(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ code, message, want string }{
+		{"INPUT_INVALID", "INPUT_INVALID at inputs.issue: required input is missing", "inputs.issue"},
+		{"CONFIG_INVALID", `INVALID_VALUE at workflows.split.steps[1].with.task: value of "a: b" is wrong`, "workflows.split.steps[1].with.task"},
+		{"CONFIG_INVALID", "2 configuration errors:\n\tREQUIRED at workflows.a.projects: name one\n\tREQUIRED at team.b: name it", "workflows.a.projects"},
+		{"CONFIG_INVALID", "a decision needs at least one path", ""},
+		{"CONFLICT", "REQUIRED at team.b: name it", ""},
+	} {
+		if got := validationPath(&client.APIError{Code: tt.code, Message: tt.message}); got != tt.want {
+			t.Errorf("validationPath(%s, %q) = %q, want %q", tt.code, tt.message, got, tt.want)
+		}
+	}
+}

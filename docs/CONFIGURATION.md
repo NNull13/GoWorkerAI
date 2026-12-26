@@ -958,7 +958,7 @@ A tool that acts outside is never repeated by itself. If the daemon stops while 
 
 ### Sending work to another workflow
 
-A `workflow` step starts tasks in another workflow. The daemon sends the work directly, without an agent or tokens for the send step.
+A `workflow` step starts tasks in another workflow. The daemon sends the work directly, without an agent or tokens for the send step. In the window it is [**+ Send to a workflow**](../desktop/README.md#sending-work-to-another-workflow).
 
 ```yaml
 - id: split
