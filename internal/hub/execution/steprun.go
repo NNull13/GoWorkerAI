@@ -237,6 +237,8 @@ func (s *StepRun) prompt(instructions, access string) string {
 	}
 	if name := s.workflow.WorkName(s.task.Inputs); name != "" {
 		step.Prompt += prompts.Work
+	} else if s.inheritsChanges() {
+		step.Prompt += prompts.Branch
 	}
 	step.Prompt += prompts.Acceptance(step, s.task.Acceptance, access)
 	prompt := workflows.Prompt(instructions, step, s.task.Inputs, prior, s.Cfg.Language)
@@ -347,7 +349,10 @@ func (s *StepRun) readHandoff(ctx context.Context, done invocation, profile work
 	if final && !incomplete && handoff.Incomplete(answer) {
 		return nil, false, s.incomplete(ctx, profile, done.evidence.Log)
 	}
-	return answer, incomplete, nil
+	if !incomplete {
+		err = checkStored(answer)
+	}
+	return answer, incomplete, err
 }
 
 // incomplete records that the agent left the work unfinished and returns the

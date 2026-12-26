@@ -39,28 +39,39 @@ const SourceWorkflow = "workflow"
 // IsParallelWorkflow identifies reserved branch workflow names.
 func IsParallelWorkflow(id string) bool { return strings.HasPrefix(id, "parallel/") }
 
-// ParallelWorkflow names a branch of a published workflow.
+// ParallelWorkflow names a branch of a published workflow. label is what people
+// see, and can have any character.
 func ParallelWorkflow(parent, step, branch, label string) string {
 	return "parallel/" + parent + "/" + step + "/" + branch + "/" + label
 }
 
-// WorkflowTitle names a parallel child by its parent workflow and branch label.
-func (t Task) WorkflowTitle() string {
-	if IsParallelWorkflow(t.Workflow) {
-		parts := strings.SplitN(t.Workflow, "/", 5)
-		if len(parts) == 5 {
-			return parts[1] + " \u00b7 " + parts[4]
-		}
-	}
-	return t.Workflow
+// BranchStart is where the branches of one round of a parallel step start. The
+// parent records Ref alone before the snapshot exists, and then all of it; each
+// branch gets it with its admission.
+type BranchStart struct {
+	// Ref keeps Snapshot, the commit with the content of the parent's workspace.
+	Ref      string `json:"ref"`
+	Snapshot string `json:"snapshot,omitempty"`
+	// Base is the commit that the parent's own changes are measured against.
+	Base string `json:"base,omitempty"`
+	// Through is the sequence of the parent's event with the snapshot. It
+	// identifies the round.
+	Through int64 `json:"through,omitempty"`
 }
 
-// BranchStart is the parent's durable starting point shared with a branch.
-type BranchStart struct {
-	Snapshot string `json:"snapshot"`
-	Through  int64  `json:"through"`
-	Ref      string `json:"ref"`
-	Label    string `json:"label,omitempty"`
+// SendBatch is what a workflow step decided to send. The step records it before
+// it admits the first task, and always goes on from that record.
+type SendBatch struct {
+	Step     string `json:"step"`
+	Workflow string `json:"workflow"`
+	Project  string `json:"project"`
+	// Revision is the configuration that the tasks run with.
+	Revision string `json:"revision"`
+	Wait     bool   `json:"wait"`
+	// Items is the state-relative file with the key and the inputs of each task,
+	// which can be larger than an event, and Digest is its SHA-256.
+	Items  string `json:"items"`
+	Digest string `json:"digest"`
 }
 
 // SentTasks is the durable outcome of one round of a workflow step.
@@ -152,6 +163,31 @@ type Task struct {
 	// Superseded is set only by a task page: a failed or interrupted task
 	// that a newer task with the same workflow, project, parent, base and inputs replaced.
 	Superseded bool
+}
+
+// branchParts splits the reserved workflow name of a branch into its parent
+// workflow, step, name and label.
+func (t Task) branchParts() (parts []string, ok bool) {
+	parts = strings.SplitN(strings.TrimPrefix(t.Workflow, "parallel/"), "/", 4)
+	return parts, IsParallelWorkflow(t.Workflow) && len(parts) == 4
+}
+
+// Branch returns the name and the label of the branch that a task runs, both
+// empty if it runs a whole workflow.
+func (t Task) Branch() (name, label string) {
+	if parts, ok := t.branchParts(); ok {
+		return parts[2], parts[3]
+	}
+	return "", ""
+}
+
+// WorkflowTitle is the workflow of a task as people see it: a branch shows its
+// parent workflow and its label.
+func (t Task) WorkflowTitle() string {
+	if parts, ok := t.branchParts(); ok {
+		return parts[0] + " \u00b7 " + parts[3]
+	}
+	return t.Workflow
 }
 
 // MaxHandledNoteBytes bounds the note that marks a task handled.
@@ -408,8 +444,13 @@ const (
 	// Mailbox records a child task's outcome on its parent, in the same
 	// transaction as the child's transition. It carries no transcript.
 	Mailbox EventKind = "mailbox"
-	// WorkflowSending marks an idempotent step that is preparing or sending work.
+	// WorkflowSending marks an idempotent step that is sending work. Its data is
+	// the SendBatch of a workflow step or the BranchStart of a parallel one.
 	WorkflowSending EventKind = "workflow_sending"
+	// CancelRequested records that a person cancelled a task with others below it,
+	// before the first one stops, and again with done after the last one, so a
+	// restart finishes a cancellation that was cut.
+	CancelRequested EventKind = "cancel_requested"
 	// TasksSent records the children of a workflow step.
 	TasksSent EventKind = "tasks_sent"
 	// CoordinatorWoken readies a waiting coordinator. Its data holds the last
@@ -445,5 +486,5 @@ func (t Task) Title() string {
 			return line
 		}
 	}
-	return t.Workflow
+	return t.WorkflowTitle()
 }

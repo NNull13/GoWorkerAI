@@ -22,15 +22,18 @@ type Request struct {
 	BaseTaskID    string // the task whose delivered commit this one starts from; may be empty
 	Acceptance    string // what must be true for the work to be accepted; may be empty
 	FollowUpLimit int
-	// ParentAttempt fences submissions made by a running workflow step.
+	// ParentAttempt fences submissions made by a running workflow step, which
+	// can use a revision that is not active any more.
 	ParentAttempt string
-	// WaitForChild records that cancellation of the parent follows this child.
+	// WaitForChild records whether the step that sent the child waits for it, so
+	// that cancelling the parent cancels it. It needs ParentAttempt.
 	WaitForChild bool
 	// Branch pins an internal child to the parent revision and snapshot.
 	Branch  *tasks.BranchStart
 	Trigger *TriggerAdmission
 	// Mailbox posts the child's transitions to its parent even while the
-	// parent is not waiting. It is set for children launched by a wake step.
+	// parent is not waiting. It is set for children that a wake step asks for,
+	// also if an earlier step sent them.
 	Mailbox bool
 	// HoldStart makes the task wait for a person while the start approval is on.
 	// It is set for every task that no person asked for.

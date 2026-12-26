@@ -49,6 +49,10 @@ type Run struct {
 	// Models knows the adapter that ran each step, which the execution updates.
 	Models *models.Run
 	lease  *memberLease
+	// Parent is the run of the task that opened this branch, which waits at
+	// ParentStep. It is nil for a task that is not a branch.
+	Parent     *Run
+	ParentStep int
 }
 
 // NewRun restores which member ran each step of the task.
@@ -235,7 +239,7 @@ func (r *Run) Candidates(step workflows.Step, index int) ([]slots.Candidate, err
 
 // EditorAdapter returns the adapter that ran the nearest earlier agent step
 // able to edit, the same step manifest validation checks cross_provider
-// against. It returns "" when the paths of the task had no edit step.
+// against. In a branch without one it is that of its parent. It returns "" when the paths of the task had no edit step.
 func (r *Run) EditorAdapter(index int) (string, error) {
 	for i := index - 1; i >= 0; i-- {
 		step := r.Workflow.Steps[i]
@@ -264,6 +268,9 @@ func (r *Run) EditorAdapter(index int) (string, error) {
 			return "", fmt.Errorf("cross_provider cannot tell which member ran step %s", step.ID)
 		}
 		return r.Models.Adapter(i, r.Cfg.Profiles[r.Cfg.Team[name].Profile]), nil
+	}
+	if r.Parent != nil {
+		return r.Parent.EditorAdapter(r.ParentStep)
 	}
 	if r.Workflow.Decides() {
 		return "", nil

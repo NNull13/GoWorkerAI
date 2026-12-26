@@ -282,18 +282,21 @@ printf '%s\n' '{"type":"turn.completed"}'
 func TestDaemonResumesByItselfAfterAUsageLimit(t *testing.T) {
 	d := startDaemonTest(t)
 	dir := t.TempDir()
-	executable, prompts := filepath.Join(dir, "claude"), filepath.Join(dir, "prompts")
-	reset := time.Now().Add(3 * time.Second).Truncate(time.Second)
-	clitest.Write(t, executable, fmt.Sprintf(`{ cat; echo '=== next call'; } >> '%s'
+	executable, prompts, limit := filepath.Join(dir, "claude"), filepath.Join(dir, "prompts"), filepath.Join(dir, "limit")
+	// The limit counts from the first call, however long a busy machine takes to get there.
+	clitest.Write(t, executable, fmt.Sprintf(`{ cat; echo '=== next call'; } >> '%[1]s'
 printf '%%s\n' '{"type":"system","subtype":"init","session_id":"11111111-2222-4333-8444-555555555555"}'
-if [ "$(date +%%s)" -lt %d ]; then
+if ! [ -f '%[2]s' ]; then
   echo half > before-the-limit.txt
-  printf '%%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|%d"}'
+  reset=$(($(date +%%s) + 5))
+  echo "$reset" > '%[2]s'
+  printf '%%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|'"$reset"'"}'
   exit 1
 fi
 [ -f before-the-limit.txt ] || exit 1
+[ "$(date +%%s)" -ge "$(cat '%[2]s')" ] || exit 1
 printf '%%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
-`, prompts, reset.Unix(), reset.Unix()))
+`, prompts, limit))
 	var cfg map[string]json.RawMessage
 	if err := json.Unmarshal(d.manifest(t, "demo", "Implement the request."), &cfg); err != nil {
 		t.Fatal(err)
@@ -307,12 +310,16 @@ printf '%%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"
 	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{Expected: "none", Config: data}, http.StatusOK, nil)
 	task := d.submit(t, "usage-limit", "go on alone")
 	paused := d.awaitTask(t, task.ID, client.TaskPaused)
-	if paused.Reason != "provider_limit" || paused.ResumeAt == nil || !paused.ResumeAt.Equal(reset) {
-		t.Fatalf("paused task = %+v, want it to go on at %v", paused, reset)
+	said, err := os.ReadFile(limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused.Reason != "provider_limit" || paused.ResumeAt == nil || strconv.FormatInt(paused.ResumeAt.Unix(), 10) != strings.TrimSpace(string(said)) {
+		t.Fatalf("paused task = %+v, want it to go on at %s", paused, said)
 	}
 
 	d.stop()
-	time.Sleep(time.Until(reset))
+	time.Sleep(time.Until(*paused.ResumeAt))
 	d.start(t)
 
 	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)

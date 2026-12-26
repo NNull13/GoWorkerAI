@@ -263,7 +263,7 @@ func (t hubTasks) Status(ctx context.Context, input json.RawMessage) (json.RawMe
 	}
 	return json.Marshal(map[string]any{
 		"id":       task.ID,
-		"workflow": task.Workflow,
+		"workflow": task.WorkflowTitle(),
 		"project":  task.Project,
 		"status":   string(task.Status),
 		"step":     task.Step,

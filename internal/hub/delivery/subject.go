@@ -20,7 +20,7 @@ func deliverySubject(task tasks.Task) string {
 		subject = printableLine(text)
 	}
 	if subject == "" {
-		subject = task.Workflow + ": task " + task.ID
+		subject = task.WorkflowTitle() + ": task " + task.ID
 	}
 	if runes := []rune(subject); len(runes) > 72 {
 		subject = strings.TrimSpace(string(runes[:72]))

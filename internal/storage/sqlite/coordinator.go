@@ -38,9 +38,16 @@ type mailboxEntry struct {
 	Tokens     *int64 `json:"tokens,omitempty"`
 }
 
+// sentByStep selects the children c that a workflow step admitted: their first
+// event says whether that step waits for them. A coordinator waits for one only
+// after asking for it too, which sets parent_mailbox.
+const sentByStep = `EXISTS (SELECT 1 FROM events q WHERE q.task_id = c.id AND q.kind = 'queued' AND q.ephemeral = 0
+	AND json_type(q.data, '$.wait_for_child') IS NOT NULL)`
+
 // postMailbox records a child's transition on its parent in the caller's
 // transaction. Only a waiting parent, or the parent of a child launched by a
-// wake step, consumes mailbox entries; other parents get none.
+// wake step, consumes mailbox entries; other parents get none, and a child that a
+// workflow step sent posts nothing unless a coordinator asked for it as well.
 func postMailbox(ctx context.Context, tx *sql.Tx, child tasks.Task, kind string, status tasks.Status, reason, decision string, delivery tasks.Delivery, at int64) error {
 	if child.ParentID == "" {
 		return nil
@@ -51,12 +58,12 @@ func postMailbox(ctx context.Context, tx *sql.Tx, child tasks.Task, kind string,
 	}
 	var parentStatus tasks.Status
 	var parentStep int
-	var flagged bool
-	if err := tx.QueryRowContext(ctx, `SELECT p.status, p.step, c.parent_mailbox FROM tasks c JOIN tasks p ON p.id = c.parent_task_id
-		WHERE c.id = ?`, child.Seq).Scan(&parentStatus, &parentStep, &flagged); err != nil {
+	var flagged, sent bool
+	if err := tx.QueryRowContext(ctx, `SELECT p.status, p.step, c.parent_mailbox, `+sentByStep+` FROM tasks c JOIN tasks p ON p.id = c.parent_task_id
+		WHERE c.id = ?`, child.Seq).Scan(&parentStatus, &parentStep, &flagged, &sent); err != nil {
 		return findError(err)
 	}
-	if parentStatus.Terminal() || child.Source == tasks.SourceWorkflow || (parentStatus != tasks.Waiting && !flagged) {
+	if parentStatus.Terminal() || (!flagged && (sent || parentStatus != tasks.Waiting)) {
 		return nil
 	}
 	entry := mailboxEntry{Child: child.ID, Kind: kind, Status: string(status), Workflow: child.Workflow,
@@ -273,7 +280,7 @@ const (
 	mailboxCountsQuery = `SELECT
 		(SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = ?2 AND step = ?3 AND ephemeral = 0),
 		COALESCE((SELECT MAX(json_extract(data, '$.through_seq')) FROM events WHERE task_id = ?1 AND kind = ?2 AND ephemeral = 0), 0),
-		(SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?1 AND finished_at IS NULL AND source <> 'workflow')`
+		(SELECT COUNT(*) FROM tasks c INDEXED BY tasks_parent WHERE c.parent_task_id = ?1 AND c.finished_at IS NULL AND (c.parent_mailbox = 1 OR NOT ` + sentByStep + `))`
 	mailboxUnreadQuery = `SELECT seq, COALESCE(json_extract(data, '$.kind'), ''), created_at FROM events
 		WHERE task_id = ? AND kind = ? AND seq > ? AND ephemeral = 0 ORDER BY seq`
 	mailboxRoundEventsQuery = `SELECT data FROM events WHERE task_id = ? AND kind = ? AND seq > ? AND seq <= ? AND ephemeral = 0 ORDER BY seq`

@@ -46,16 +46,17 @@ func (s *Store) QueuedRevisions(ctx context.Context) ([]string, error) {
 	return revisions, rows.Err()
 }
 
-// DayUsage counts the recorded tokens and the started tasks since a time.
+// DayUsage counts the recorded tokens and the started tasks since a time. A
+// parallel branch spends the tokens of its workflow and is not one more task.
 func (s *Store) DayUsage(ctx context.Context, since time.Time, project, workflow string) (storage.DayUsage, error) {
 	from := since.UTC().UnixMilli()
 	var usage storage.DayUsage
 	err := s.readDB.QueryRowContext(ctx, `SELECT
 		(SELECT COALESCE(SUM(COALESCE(u.tokens_in, 0) + COALESCE(u.tokens_out, 0)), 0)
 			FROM step_usage u JOIN tasks t ON t.id = u.task_id
-			WHERE u.started_at >= ?1 AND ?2 IN ('', t.project) AND ?3 IN ('', t.workflow)),
+			WHERE u.started_at >= ?1 AND ?2 IN ('', t.project) AND (?3 IN ('', t.workflow) OR t.workflow GLOB 'parallel/' || ?3 || '/*')),
 		(SELECT COUNT(*) FROM attempts a JOIN tasks t ON t.id = a.task_id
-			WHERE a.attempt_no = 1 AND a.opened_at >= ?1 AND ?2 IN ('', t.project) AND ?3 IN ('', t.workflow))`,
+			WHERE a.attempt_no = 1 AND a.opened_at >= ?1 AND ?2 IN ('', t.project) AND ?3 IN ('', t.workflow) AND t.workflow NOT GLOB 'parallel/*')`,
 		from, project, workflow).Scan(&usage.Tokens, &usage.Started)
 	return usage, err
 }

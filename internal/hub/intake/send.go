@@ -3,6 +3,7 @@ package intake
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -12,107 +13,184 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// SubmitSend resolves and preflights the entire batch before admitting a child.
-// The catalog and child count stay stable across the batch. Autonomy is checked
-// in each admission transaction so a pause can cut between two children.
-func (h *Intake) SubmitSend(ctx context.Context, parent tasks.Task, pinned workflows.Catalog, step workflows.Step, prior map[string]workflows.StepEvidence) ([]string, error) {
+// SentItem is one task of the batch of a workflow step.
+type SentItem struct {
+	Key    string          `json:"key"`
+	Inputs json.RawMessage `json:"inputs"`
+}
+
+// ResolveSend decides the tasks that a workflow step sends, with the active
+// configuration, and checks the policy and the limits of all of them. The caller
+// records the batch before it admits any, so that a run that was cut goes on
+// with the same one.
+func (h *Intake) ResolveSend(ctx context.Context, parent tasks.Task, pinned workflows.Catalog, step workflows.Step, prior map[string]workflows.StepEvidence) (tasks.SendBatch, []SentItem, error) {
 	h.PolicyLock.Lock()
 	defer h.PolicyLock.Unlock()
 	h.AdmissionLock.Lock()
 	defer h.AdmissionLock.Unlock()
+	none := tasks.SendBatch{}
 	if h.Switch.AutonomyPaused(ctx) {
-		return nil, storage.ErrAutonomyPaused
+		return none, nil, storage.ErrAutonomyPaused
 	}
 	guarded := guard.Guard{Store: h.Store, Catalogs: h.Catalogs}
 	if err := guarded.RequireStep(ctx, parent, pinned, step.ID); err != nil {
-		return nil, err
+		return none, nil, err
 	}
-	active, err := h.Catalogs.ActiveCatalog(ctx)
+	revision, err := h.Store.Active(ctx)
 	if err != nil {
-		return nil, err
+		return none, nil, err
 	}
-	destination := cmp.Or(step.Send.Project, parent.Project)
-	target := active.Workflows[step.Send.Workflow]
-	if !target.AllowsProject(destination) {
-		return nil, fmt.Errorf("workflow %q does not run on project %q", step.Send.Workflow, destination)
+	active, err := h.Catalogs.Catalog(revision)
+	if err != nil {
+		return none, nil, err
+	}
+	batch := tasks.SendBatch{Step: step.ID, Workflow: step.Send.Workflow, Project: cmp.Or(step.Send.Project, parent.Project), Revision: revision.ID, Wait: step.Send.Waits()}
+	target := active.Workflows[batch.Workflow]
+	if !target.AllowsProject(batch.Project) {
+		return none, nil, fmt.Errorf("workflow %q does not run on project %q", batch.Workflow, batch.Project)
 	}
 	inputs, err := step.SendInputs(pinned.TaskWorkflow(parent.Project, parent.Workflow), target, parent.ID, parent.Project, parent.Inputs, prior)
 	if err != nil {
-		return nil, err
+		return none, nil, err
 	}
-	rails := workflows.StricterRails(workflows.EffectiveRails(pinned, parent.Project, parent.Workflow), workflows.EffectiveRails(active, parent.Project, parent.Workflow))
-	limit := rails.Budgets.ChildrenPerObjective
-	batch := make([]storage.Request, 0, len(inputs))
+	items := make([]SentItem, 0, len(inputs))
 	seen := make(map[string]bool, len(inputs))
-	newChildren := 0
+	added := 0
 	for i, raw := range inputs {
 		if len(raw) > storage.MaxTaskInputsBytes {
-			return nil, fmt.Errorf("workflow %s item %d: task inputs exceed 128 KiB", target.ID, i+1)
+			return none, nil, fmt.Errorf("workflow %s item %d: task inputs exceed 128 KiB", target.ID, i+1)
 		}
-		req := storage.Request{Workflow: target.ID, Project: destination, Inputs: raw, Source: tasks.SourceWorkflow,
-			ParentTaskID: parent.ID, ParentAttempt: parent.AttemptID, WaitForChild: step.Send.Waits(), FollowUpLimit: limit}
-		req.Inputs, err = workflows.CanonicalInputs(req.Inputs)
+		req, err := sendRequest(parent, batch, raw)
 		if err != nil {
-			return nil, err
-		}
-		if err := identify(&req); err != nil {
-			return nil, err
+			return none, nil, err
 		}
 		if seen[req.Key] {
 			continue
 		}
 		seen[req.Key] = true
-		if _, err := h.Store.Existing(ctx, req.Key, req.Signature); errors.Is(err, storage.ErrNotFound) {
-			newChildren++
-			if err := h.admitRails(ctx, active, req); err != nil {
-				return nil, err
-			}
-		} else if err != nil {
-			return nil, err
+		items = append(items, SentItem{Key: req.Key, Inputs: req.Inputs})
+		child, err := h.Store.Existing(ctx, req.Key, req.Signature)
+		if errors.Is(err, storage.ErrNotFound) {
+			added++
+			err = h.admitRails(ctx, active, req)
+		} else if err == nil {
+			err = ownChild(parent, child)
 		}
-		batch = append(batch, req)
+		if err != nil {
+			return none, nil, err
+		}
 	}
-	if limit > 0 && newChildren > 0 {
-		children, err := h.Store.Children(ctx, parent.ID)
+	rails := workflows.StricterRails(workflows.EffectiveRails(pinned, parent.Project, parent.Workflow), workflows.EffectiveRails(active, parent.Project, parent.Workflow))
+	if limit := rails.Budgets.ChildrenPerObjective; limit > 0 && added > 0 {
+		launched, err := h.launched(ctx, parent.ID)
+		if err != nil {
+			return none, nil, err
+		}
+		if launched+added > limit {
+			return none, nil, fmt.Errorf("%w: sending %d new tasks exceeds children_per_objective %d (%d already sent)", storage.ErrFollowUpLimit, added, limit, launched)
+		}
+	}
+	return batch, items, nil
+}
+
+// SubmitSend admits a recorded batch at the revision that it was resolved with,
+// whatever is active now. A batch that was cut finds the tasks it already has.
+// Autonomy is checked in each admission, so a pause can cut between two tasks.
+func (h *Intake) SubmitSend(ctx context.Context, parent tasks.Task, batch tasks.SendBatch, items []SentItem) ([]string, error) {
+	h.AdmissionLock.Lock()
+	defer h.AdmissionLock.Unlock()
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		req, err := sendRequest(parent, batch, item.Inputs)
 		if err != nil {
 			return nil, err
 		}
-		if len(children)+newChildren > limit {
-			return nil, fmt.Errorf("%w: sending %d new tasks exceeds children_per_objective %d (%d already sent)", storage.ErrFollowUpLimit, newChildren, limit, len(children))
+		if req.Key != item.Key {
+			return nil, fmt.Errorf("the recorded batch of step %s does not match its keys", batch.Step)
 		}
-	}
-	ids := make([]string, 0, len(batch))
-	for _, req := range batch {
-		child, _, err := h.submit(ctx, req, true)
+		id, err := h.admitChild(ctx, parent, batch.Revision, req)
 		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, child.ID)
+		ids = append(ids, id)
 	}
 	return ids, nil
 }
 
+// sendRequest is the admission of one task of a batch.
+func sendRequest(parent tasks.Task, batch tasks.SendBatch, inputs json.RawMessage) (storage.Request, error) {
+	canonical, err := workflows.CanonicalInputs(inputs)
+	if err != nil {
+		return storage.Request{}, err
+	}
+	req := storage.Request{Workflow: batch.Workflow, Project: batch.Project, Inputs: canonical, Source: tasks.SourceWorkflow,
+		ParentTaskID: parent.ID, ParentAttempt: parent.AttemptID, WaitForChild: batch.Wait, HoldStart: true}
+	return req, identify(&req)
+}
+
+// admitChild admits a task of a workflow step, or finds the one that an earlier
+// run of the step admitted.
+func (h *Intake) admitChild(ctx context.Context, parent tasks.Task, revision string, req storage.Request) (string, error) {
+	child, err := h.Store.Submit(ctx, revision, req)
+	if err == nil {
+		err = ownChild(parent, child)
+	}
+	if err != nil {
+		return "", err
+	}
+	h.Notify.Signal()
+	return child.ID, nil
+}
+
+// ownChild refuses a task that has the key of a child but another parent.
+func ownChild(parent, child tasks.Task) error {
+	if child.ParentID == parent.ID {
+		return nil
+	}
+	return storage.Describe(storage.ErrConflict, "task %s has the request key of a child of %s and is not one", child.ID, parent.ID)
+}
+
+// launched counts the children of a task that are not a part of it.
+func (h *Intake) launched(ctx context.Context, id string) (int, error) {
+	children, err := h.Store.Children(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, id := range children {
+		child, err := h.Store.Get(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if !tasks.IsParallelWorkflow(child.Workflow) {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// branchKeys starts the request keys of parallel branches.
+const branchKeys = "parallel/"
+
 // SubmitBranches admits the children of an already started workflow. Their
-// inputs, revision and acceptance belong to the parent's attempt.
+// inputs, revision and acceptance are those of the parent. The key has the round
+// and the branch, so a batch that was cut finds the children it already has.
 func (h *Intake) SubmitBranches(ctx context.Context, parent tasks.Task, step workflows.Step, start tasks.BranchStart) ([]string, error) {
 	h.AdmissionLock.Lock()
 	defer h.AdmissionLock.Unlock()
 	ids := make([]string, 0, len(step.Parallel))
 	for _, branch := range step.Parallel {
-		launch := start
-		launch.Label = cmp.Or(branch.Label, branch.Name)
-		req := storage.Request{Workflow: tasks.ParallelWorkflow(parent.Workflow, step.ID, branch.Name, launch.Label), Project: parent.Project, Inputs: parent.Inputs, Acceptance: parent.Acceptance, Source: tasks.SourceWorkflow,
-			ParentTaskID: parent.ID, ParentAttempt: parent.AttemptID, WaitForChild: true, Branch: &launch}
+		req := storage.Request{Workflow: tasks.ParallelWorkflow(parent.Workflow, step.ID, branch.Name, cmp.Or(branch.Label, branch.Name)), Project: parent.Project, Inputs: parent.Inputs, Acceptance: parent.Acceptance, Source: tasks.SourceWorkflow,
+			ParentTaskID: parent.ID, ParentAttempt: parent.AttemptID, WaitForChild: true, Branch: &start}
 		if err := identify(&req); err != nil {
 			return nil, err
 		}
-		req.Key = fmt.Sprintf("branch/%s/%d/%s", parent.ID, start.Through, branch.Name)
-		child, err := h.Store.Submit(ctx, parent.Revision, req)
+		req.Key = fmt.Sprintf(branchKeys+"%s/%d/%s", parent.ID, start.Through, branch.Name)
+		id, err := h.admitChild(ctx, parent, parent.Revision, req)
 		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, child.ID)
-		h.Notify.Signal()
+		ids = append(ids, id)
 	}
 	return ids, nil
 }

@@ -46,6 +46,7 @@ func existing(ctx context.Context, db taskQueryer, key, signature string) (tasks
 }
 
 // Submit deduplicates before checking the active revision and queues a new request atomically.
+// A coordinator that asks for a child it already has waits for it from then on.
 func (s *Store) Submit(ctx context.Context, revision string, request storage.Request) (tasks.Task, error) {
 	if len(request.Inputs) > maxInputsBytes {
 		return tasks.Task{}, errors.New("task inputs exceed 128 KiB")
@@ -65,16 +66,22 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		var err error
 		task, err = existing(ctx, tx, request.Key, request.Signature)
 		if err == nil {
-			return false, nil
+			if !request.Mailbox || task.ParentID != request.ParentTaskID {
+				return false, nil
+			}
+			_, err = tx.ExecContext(ctx, "UPDATE tasks SET parent_mailbox = 1 WHERE id = ?", task.Seq)
+			return true, err
 		}
 		if !errors.Is(err, storage.ErrNotFound) {
 			return false, err
 		}
-		if request.Branch == nil {
+		// A step that sends work recorded the revision of all its tasks before the first.
+		if request.ParentAttempt == "" {
 			if err := requireActive(ctx, tx, revision); err != nil {
 				return false, err
 			}
-		} else {
+		}
+		if request.Branch != nil {
 			if !tasks.IsParallelWorkflow(request.Workflow) || request.ParentAttempt == "" {
 				return false, errors.New("parallel branch requires a running parent")
 			}
@@ -116,11 +123,11 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			return false, err
 		}
 		var queued json.RawMessage
-		if request.WaitForChild {
+		if request.ParentAttempt != "" {
 			queued, err = json.Marshal(struct {
 				Wait   bool               `json:"wait_for_child"`
 				Branch *tasks.BranchStart `json:"branch_start,omitempty"`
-			}{true, request.Branch})
+			}{request.WaitForChild, request.Branch})
 			if err != nil {
 				return false, err
 			}
@@ -163,7 +170,8 @@ func requireActive(ctx context.Context, tx *sql.Tx, revision string) error {
 }
 
 // admitParent returns the row of the parent task, or nil without one. It fails
-// when the parent has launched as many tasks as the request allows.
+// when the parent has launched as many tasks as the request allows. The parallel
+// branches of the parent are part of it, not tasks that it launched.
 func admitParent(ctx context.Context, tx *sql.Tx, request storage.Request) (any, error) {
 	if request.ParentTaskID == "" {
 		return nil, nil
@@ -195,7 +203,7 @@ func admitParent(ctx context.Context, tx *sql.Tx, request storage.Request) (any,
 		return parentID, nil
 	}
 	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?", parentID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ? AND workflow NOT GLOB 'parallel/*'", parentID).Scan(&count); err != nil {
 		return nil, err
 	}
 	if count >= request.FollowUpLimit {

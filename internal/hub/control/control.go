@@ -10,6 +10,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/autonomy"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/catalogs"
@@ -40,18 +41,104 @@ type Control struct {
 	recovery      sync.Mutex
 }
 
-// Cancel durably requests cancellation and signals the owning attempt, if any.
+// cancelTimeout bounds a cancellation, which goes on when the client that asked
+// for it is gone.
+const cancelTimeout = 30 * time.Second
+
+// cancelRequest is the data of a CancelRequested event.
+type cancelRequest struct {
+	Tree bool `json:"tree"`
+	Done bool `json:"done"`
+}
+
+// Cancel durably requests cancellation of a task and of the ones it waits for,
+// those first, and signals their attempts. Cancelling a cancelled task again
+// finishes what a failure left open below it.
 func (h *Control) Cancel(ctx context.Context, taskID string) error {
+	return h.cancel(ctx, taskID, cancelRequest{}, func(ctx context.Context, task tasks.Task) error {
+		stopped, err := h.cancelSends(ctx, task)
+		if err == nil && stopped == 0 {
+			return h.cancelOne(ctx, taskID) // says why there is nothing to cancel
+		}
+		return err
+	})
+}
+
+// cancel runs stop with a context that outlives the one of the request. While
+// the task has others below it, it records the request before and after.
+func (h *Control) cancel(ctx context.Context, taskID string, request cancelRequest, stop func(context.Context, tasks.Task) error) error {
 	h.AdmissionLock.Lock()
 	defer h.AdmissionLock.Unlock()
+	ctx, end := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+	defer end()
 	task, err := h.Store.Get(ctx, taskID)
 	if err != nil {
 		return err
 	}
-	if task.Status.Terminal() || task.Status == tasks.Cancelling {
-		return h.cancelOne(ctx, taskID)
+	children, failure := h.Store.Children(ctx, taskID)
+	if len(children) > 0 && !task.Status.Terminal() {
+		failure = h.recordCancel(ctx, taskID, request)
 	}
-	return h.cancelSendTree(ctx, taskID)
+	failure = errors.Join(failure, stop(ctx, task))
+	if len(children) > 0 && failure == nil {
+		request.Done = true
+		return h.recordCancel(ctx, taskID, request)
+	}
+	return failure
+}
+
+func (h *Control) recordCancel(ctx context.Context, taskID string, request cancelRequest) error {
+	data, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	return h.Store.RecordTaskEvent(ctx, taskID, tasks.Event{Kind: tasks.CancelRequested, Data: data})
+}
+
+// ResumeCancels finishes the cancellations that a stopped daemon left half done,
+// before any task runs.
+func (h *Control) ResumeCancels(ctx context.Context) error {
+	list, err := h.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]tasks.Task, len(list))
+	for _, task := range list {
+		byID[task.ID] = task
+	}
+	seen := make(map[string]bool)
+	var failures []error
+	for _, open := range list {
+		if open.Status.Terminal() {
+			continue
+		}
+		// The task that was cancelled may have ended before the ones below it.
+		for task, ok := open, true; ok && !seen[task.ID]; task, ok = byID[task.ParentID] {
+			seen[task.ID] = true
+			failures = append(failures, h.resumeCancel(ctx, task.ID))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (h *Control) resumeCancel(ctx context.Context, taskID string) error {
+	events, err := h.Store.Events(ctx, taskID, tasks.CancelRequested)
+	if err != nil || len(events) == 0 {
+		return err
+	}
+	var last cancelRequest
+	if err := json.Unmarshal(events[len(events)-1].Data, &last); err != nil || last.Done {
+		return err
+	}
+	if last.Tree {
+		_, err = h.CancelTree(ctx, taskID)
+	} else {
+		err = h.Cancel(ctx, taskID)
+	}
+	if errors.Is(err, storage.ErrConflict) {
+		return nil // it ended by itself
+	}
+	return err
 }
 
 func (h *Control) cancelOne(ctx context.Context, taskID string) error {
@@ -63,25 +150,35 @@ func (h *Control) cancelOne(ctx context.Context, taskID string) error {
 	return nil
 }
 
-func (h *Control) cancelSendTree(ctx context.Context, taskID string) error {
-	children, lookupErr := h.waitedChildren(ctx, taskID)
-	var failures []error
-	if lookupErr != nil {
-		failures = append(failures, lookupErr)
+// cancelSends cancels the tasks that a task waits for and then the task. It goes
+// through all of them after a failure, and also below the ones that are already
+// cancelled. It returns how many it stopped.
+func (h *Control) cancelSends(ctx context.Context, task tasks.Task) (int, error) {
+	if task.Status.Terminal() && task.Status != tasks.Cancelled {
+		return 0, nil
 	}
+	children, err := h.waitedChildren(ctx, task.ID)
+	failures := []error{err}
+	stopped := 0
 	for _, id := range children {
 		child, err := h.Store.Get(ctx, id)
-		if err == nil && (child.Status.Terminal() || child.Status == tasks.Cancelling) {
-			continue
-		}
 		if err == nil {
-			err = h.cancelSendTree(ctx, id)
+			var below int
+			below, err = h.cancelSends(ctx, child)
+			stopped += below
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("cancel sent task %s: %w", id, err))
 		}
 	}
-	return errors.Join(append(failures, h.cancelOne(ctx, taskID))...)
+	if !task.Status.Terminal() && task.Status != tasks.Cancelling {
+		if err := h.cancelOne(ctx, task.ID); err != nil {
+			failures = append(failures, err)
+		} else {
+			stopped++
+		}
+	}
+	return stopped, errors.Join(failures...)
 }
 
 // waitedChildren includes interrupted batches whose admissions committed
@@ -136,38 +233,38 @@ func (h *Control) waitedChildren(ctx context.Context, taskID string) ([]string, 
 
 // CancelTree cancels a task and every non-terminal task below it, parents
 // first so a launching coordinator stops before its tasks do. It returns the
-// IDs it asked to cancel; tasks already finishing or cancelling are skipped.
+// IDs it asked to cancel, also when some fail; tasks already finishing or
+// cancelling are skipped.
 func (h *Control) CancelTree(ctx context.Context, taskID string) ([]string, error) {
-	h.AdmissionLock.Lock()
-	defer h.AdmissionLock.Unlock()
 	cancelled := []string{}
-	queue := []string{taskID}
-	for seen := map[string]bool{taskID: true}; len(queue) > 0; queue = queue[1:] {
-		id := queue[0]
-		task, err := h.Store.Get(ctx, id)
-		if err != nil {
-			return cancelled, err
-		}
-		if !task.Status.Terminal() && task.Status != tasks.Cancelling {
-			switch err := h.cancelOne(ctx, id); {
-			case err == nil:
-				cancelled = append(cancelled, id)
-			case !errors.Is(err, storage.ErrConflict): // a conflict means the task finished meanwhile
-				return cancelled, err
+	err := h.cancel(ctx, taskID, cancelRequest{Tree: true}, func(ctx context.Context, _ tasks.Task) error {
+		var failures []error
+		queue := []string{taskID}
+		for seen := map[string]bool{taskID: true}; len(queue) > 0; queue = queue[1:] {
+			id := queue[0]
+			task, err := h.Store.Get(ctx, id)
+			if err == nil && !task.Status.Terminal() && task.Status != tasks.Cancelling {
+				err = h.cancelOne(ctx, id)
+				if err == nil {
+					cancelled = append(cancelled, id)
+				} else if errors.Is(err, storage.ErrConflict) {
+					err = nil // the task finished meanwhile
+				}
+			}
+			children, childrenErr := h.Store.Children(ctx, id)
+			if err := errors.Join(err, childrenErr); err != nil {
+				failures = append(failures, fmt.Errorf("cancel task %s: %w", id, err))
+			}
+			for _, child := range children {
+				if !seen[child] {
+					seen[child] = true
+					queue = append(queue, child)
+				}
 			}
 		}
-		children, err := h.Store.Children(ctx, id)
-		if err != nil {
-			return cancelled, err
-		}
-		for _, child := range children {
-			if !seen[child] {
-				seen[child] = true
-				queue = append(queue, child)
-			}
-		}
-	}
-	return cancelled, nil
+		return errors.Join(failures...)
+	})
+	return cancelled, err
 }
 
 // Pause stops dispatching new work until Resume. Attempts that already hold a
@@ -233,7 +330,7 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 		return tasks.Task{}, err
 	}
 	if tasks.IsParallelWorkflow(task.Workflow) {
-		return tasks.Task{}, storage.Describe(storage.ErrConflict, "parallel branches use the revision of their parent")
+		return tasks.Task{}, storage.Describe(storage.ErrConflict, "a parallel branch keeps the configuration of its parent; cancel task %s and submit it again", task.ParentID)
 	}
 	if task.Status != tasks.Paused || task.Reason != tasks.PauseConfigChanged {
 		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, task.Status)

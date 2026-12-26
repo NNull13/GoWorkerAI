@@ -54,10 +54,6 @@ func (e *RailError) Error() string { return e.Detail }
 
 // Submit validates a request against the active catalog or returns its prior admission.
 func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
-	return h.submit(ctx, req, false)
-}
-
-func (h *Intake) submit(ctx context.Context, req storage.Request, admissionHeld bool) (tasks.Task, bool, error) {
 	if tasks.IsParallelWorkflow(req.Workflow) || strings.Contains(req.Workflow, " \u00b7 ") {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("a parallel branch cannot be submitted on its own; submit its parent workflow")}
 	}
@@ -66,6 +62,12 @@ func (h *Intake) submit(ctx context.Context, req storage.Request, admissionHeld 
 	}
 	if strings.HasPrefix(req.Key, "trig/") && req.Trigger == nil {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("trig/ is reserved for trigger request keys")}
+	}
+	if strings.HasPrefix(req.Key, childKeys) {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New(childKeys + " is reserved for the request keys of tasks that another task launches")}
+	}
+	if strings.HasPrefix(req.Key, branchKeys) {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New(branchKeys + " is reserved for the request keys of parallel branches")}
 	}
 	inputs, err := workflows.CanonicalInputs(req.Inputs)
 	if err != nil {
@@ -77,6 +79,11 @@ func (h *Intake) submit(ctx context.Context, req storage.Request, admissionHeld 
 	}
 	if req.Key != "" {
 		value, err := h.Store.Existing(ctx, req.Key, req.Signature)
+		if err == nil && req.Mailbox && value.ParentID == req.ParentTaskID && !value.Status.Terminal() {
+			// From now on the coordinator waits for the task that it asked for,
+			// even if an earlier step sent it without waiting.
+			value, err = h.Store.Submit(ctx, value.Revision, req)
+		}
 		if err == nil {
 			return value, true, nil
 		}
@@ -120,9 +127,7 @@ func (h *Intake) submit(ctx context.Context, req storage.Request, admissionHeld 
 	// What a person asks for starts at once; an empty source is the operator.
 	req.HoldStart = req.Source != "" && (req.Trigger == nil || req.Trigger.Reason != StartedByHand)
 	var value tasks.Task
-	if admissionHeld {
-		value, err = h.Store.Submit(ctx, active.ID, req)
-	} else if req.ParentTaskID != "" {
+	if req.ParentTaskID != "" {
 		value, err = h.admitAgent(ctx, active.ID, req)
 	} else {
 		h.AdmissionLock.Lock()
@@ -134,6 +139,9 @@ func (h *Intake) submit(ctx context.Context, req storage.Request, admissionHeld 
 	}
 	return value, value.Deduplicated, err
 }
+
+// childKeys starts the request keys of the tasks that another task launches.
+const childKeys = "child/"
 
 // identify gives an admission the same signature in preflight and on submit.
 func identify(req *storage.Request) error {
@@ -151,7 +159,7 @@ func identify(req *storage.Request) error {
 	req.Signature = evidence.Digest(identity)
 	if req.ParentTaskID != "" && req.Key == "" {
 		// A retried identical launch from the same parent returns the first child.
-		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
+		req.Key = childKeys + req.ParentTaskID + "/" + req.Signature[:40]
 	}
 	return nil
 }

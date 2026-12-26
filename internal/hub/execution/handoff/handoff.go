@@ -36,7 +36,8 @@ type InvalidError struct{ problem string }
 
 func (e *InvalidError) Error() string { return "handoff invalid: " + e.problem }
 
-func invalid(problem string) error { return &InvalidError{problem: problem} }
+// Invalid returns an InvalidError with the problem of an answer.
+func Invalid(problem string) error { return &InvalidError{problem: problem} }
 
 // candidateOf returns the report's handoff text: the last fenced json
 // block or, without one, the whole report if it is a JSON object. The byte
@@ -46,7 +47,7 @@ func candidateOf(report string, out workflows.Output) (string, error) {
 	if !ok {
 		trimmed := strings.TrimSpace(report)
 		if !strings.HasPrefix(trimmed, "{") {
-			return "", invalid("the report has no final json block and is not a JSON object")
+			return "", Invalid("the report has no final json block and is not a JSON object")
 		}
 		candidate = trimmed
 	}
@@ -122,9 +123,9 @@ func Extract(report string, out workflows.Output, completion bool) (handoff json
 	if err != nil {
 		var problems workflows.InputErrors
 		if errors.As(err, &problems) && len(problems) > 0 {
-			return nil, false, invalid(problems[0].Path + ": " + problems[0].Message)
+			return nil, false, Invalid(problems[0].Path + ": " + problems[0].Message)
 		}
-		return nil, false, invalid(err.Error())
+		return nil, false, Invalid(err.Error())
 	}
 	if completion {
 		var fields map[string]json.RawMessage
@@ -134,7 +135,7 @@ func Extract(report string, out workflows.Output, completion bool) (handoff json
 			return nil, true, nil
 		case `"done"`:
 		default:
-			return nil, false, invalid(`handoff.status: must be "done" with a complete handoff`)
+			return nil, false, Invalid(`handoff.status: must be "done" with a complete handoff`)
 		}
 	}
 	return canonical, false, nil

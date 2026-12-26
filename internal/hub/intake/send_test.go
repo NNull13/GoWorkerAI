@@ -46,7 +46,11 @@ func TestSubmitSendReusesUnchangedItemsAcrossRounds(t *testing.T) {
 	step := cfg.Workflows["parent"].Steps[1]
 	send := func(output string) []string {
 		t.Helper()
-		ids, err := h.SubmitSend(ctx, parent, cfg, step, map[string]workflows.StepEvidence{"split": {Step: "split", Handoff: true, Output: output}})
+		batch, items, err := h.ResolveSend(ctx, parent, cfg, step, map[string]workflows.StepEvidence{"split": {Step: "split", Handoff: true, Output: output}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := h.SubmitSend(ctx, parent, batch, items)
 		if err != nil {
 			t.Fatal(err)
 		}

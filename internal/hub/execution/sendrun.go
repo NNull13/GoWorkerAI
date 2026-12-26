@@ -1,16 +1,19 @@
 package execution
 
 import (
-	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/handoff"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/intake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -18,20 +21,15 @@ import (
 )
 
 func (r *TaskRun) sendWork(ctx context.Context, step workflows.Step, index int) (int, tasks.Status, error) {
-	sent, started, err := r.sentTasks(ctx, step.ID, index)
+	sent, batch, err := r.sentTasks(ctx, step.ID, index)
 	if err != nil {
 		return 0, "", err
 	}
 	if sent == nil {
-		if !started && step.Kind != workflows.StepParallel {
-			if err := r.record(ctx, tasks.WorkflowSending, index, map[string]string{"step": step.ID}); err != nil {
-				return 0, "", err
-			}
-		}
 		if step.Kind == workflows.StepParallel {
 			sent, err = r.startParallel(ctx, step, index)
 		} else {
-			sent, err = r.Runner.Intake.SubmitSend(ctx, r.task, r.Cfg, step, r.evidence.Latest)
+			sent, err = r.startSend(ctx, step, index, batch)
 		}
 		if errors.Is(err, storage.ErrAutonomyPaused) {
 			return r.parkSend(ctx, nil)
@@ -54,14 +52,15 @@ func (r *TaskRun) sendWork(ctx context.Context, step workflows.Step, index int) 
 		}
 		children = append(children, child)
 	}
-	if step.Kind == workflows.StepParallel {
-		if err := r.joinParallel(ctx, step, index, children); err != nil {
-			return 0, "", err
-		}
-	}
+	// A failed child that stops the step leaves the workspace as it is.
 	answer, err := r.sendAnswer(ctx, step, children)
 	if err != nil {
 		return 0, "", err
+	}
+	if step.Kind == workflows.StepParallel {
+		if err := r.joinParallel(ctx, index, children); err != nil {
+			return 0, "", err
+		}
 	}
 	snapshot, diff, err := r.Tree.Snapshot(ctx)
 	if err != nil {
@@ -78,6 +77,9 @@ func (r *TaskRun) sendWork(ctx context.Context, step workflows.Step, index int) 
 		}
 	}
 	next, err := r.complete(ctx, step, index, data, "")
+	if err == nil && step.Kind == workflows.StepParallel {
+		r.dropSnapshots(ctx)
+	}
 	return next, "", err
 }
 
@@ -90,12 +92,59 @@ func (r *TaskRun) parkSend(ctx context.Context, sent []string) (int, tasks.Statu
 	return 0, tasks.Waiting, nil
 }
 
-// sentTasks reads the committed batch in this round. A completed round leaves
-// its children in the audit log but resolves inputs afresh when run again.
-func (r *TaskRun) sentTasks(ctx context.Context, step string, index int) ([]string, bool, error) {
+// startSend admits the tasks of the step. The first run of a round records what
+// to send before it sends anything; one that was cut goes on from that record,
+// whatever the configuration says now.
+func (r *TaskRun) startSend(ctx context.Context, step workflows.Step, index int, batch tasks.SendBatch) ([]string, error) {
+	var items []intake.SentItem
+	if batch.Revision != "" {
+		path, err := r.Runner.Files.Absolute(batch.Items)
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read the batch of step %s: %w", step.ID, err)
+		}
+		if digest(data) != batch.Digest {
+			return nil, fmt.Errorf("the batch of step %s changed after it was recorded", step.ID)
+		}
+		if err := json.Unmarshal(data, &items); err != nil {
+			return nil, err
+		}
+		return r.Runner.Intake.SubmitSend(ctx, r.task, batch, items)
+	}
+	batch, items, err := r.Runner.Intake.ResolveSend(ctx, r.task, r.Cfg, step, r.evidence.Latest)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	batch.Digest = digest(data)
+	path := filepath.Join(r.Tree.Artifacts, ".send-"+batch.Digest[:16]+".json")
+	if batch.Items, err = r.Runner.Files.Relative(path); err != nil {
+		return nil, err
+	}
+	if err := statedir.WriteFile(path, data); err != nil {
+		return nil, err
+	}
+	if err := r.record(ctx, tasks.WorkflowSending, index, batch); err != nil {
+		return nil, err
+	}
+	return r.Runner.Intake.SubmitSend(ctx, r.task, batch, items)
+}
+
+func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+// sentTasks reads what this round of a step sent, or else the batch that it was
+// sending. A completed round leaves its children in the audit log but resolves
+// inputs afresh when run again.
+func (r *TaskRun) sentTasks(ctx context.Context, step string, index int) (sent []string, batch tasks.SendBatch, err error) {
 	events, err := r.Runner.Store.Events(ctx, r.task.ID, tasks.TasksSent, tasks.WorkflowSending, tasks.StepCompleted)
 	if err != nil {
-		return nil, false, err
+		return nil, batch, err
 	}
 	for _, event := range slices.Backward(events) {
 		if event.Step != index {
@@ -103,20 +152,27 @@ func (r *TaskRun) sentTasks(ctx context.Context, step string, index int) ([]stri
 		}
 		switch event.Kind {
 		case tasks.StepCompleted:
-			return nil, false, nil
+			return nil, batch, nil
 		case tasks.WorkflowSending:
-			return nil, true, nil
+			var sending tasks.SendBatch
+			if err := json.Unmarshal(event.Data, &sending); err != nil {
+				return nil, batch, err
+			}
+			if sending.Step == step {
+				batch = sending
+			}
+			return nil, batch, nil
 		case tasks.TasksSent:
 			var sent tasks.SentTasks
 			if err := json.Unmarshal(event.Data, &sent); err != nil {
-				return nil, false, err
+				return nil, batch, err
 			}
 			if sent.Step == step {
-				return sent.Tasks, true, nil
+				return sent.Tasks, batch, nil
 			}
 		}
 	}
-	return nil, false, nil
+	return nil, batch, nil
 }
 
 func (r *TaskRun) sendAnswer(ctx context.Context, step workflows.Step, children []tasks.Task) ([]byte, error) {
@@ -139,15 +195,13 @@ func (r *TaskRun) sendAnswer(ctx context.Context, step workflows.Step, children 
 	if len(failed) > 0 && send.OnFailure != "continue" {
 		return nil, fmt.Errorf("sent_task_failed: %d of %d tasks failed (%s)", len(failed), len(children), strings.Join(failed, ", "))
 	}
-	for i, child := range children {
+	for _, child := range children {
 		row := map[string]string{"id": child.ID, "title": child.Title(), "status": string(child.Status), "branch": "", "reason": clipSendText(child.Reason, 128), "result": ""}
 		if child.Delivery != nil {
 			row["branch"] = clipSendText(child.Delivery.Branch, 128)
 		}
 		if step.Kind == workflows.StepParallel {
-			branch := step.Parallel[i]
-			row["title"] = cmp.Or(branch.Label, branch.Name)
-			row["branch_name"] = branch.Name
+			row["branch_name"], row["title"] = child.Branch()
 		}
 		rows = append(rows, row)
 	}
@@ -171,7 +225,7 @@ func (r *TaskRun) sendAnswer(ctx context.Context, step workflows.Step, children 
 	if err != nil {
 		return nil, err
 	}
-	share := (workflows.MaxToolAnswer - 1024 - len(encoded)) / copies
+	share := (maxStoredAnswer - len(encoded)) / copies
 	for i, child := range children {
 		result, err := r.childAnswer(ctx, child)
 		if err != nil {
@@ -183,6 +237,24 @@ func (r *TaskRun) sendAnswer(ctx context.Context, step workflows.Step, children 
 		answer["result"] = rows[0]["result"]
 	}
 	return json.Marshal(answer)
+}
+
+// maxStoredAnswer bounds an answer as the evidence of its step stores it: a JSON
+// string, whose quotes, line breaks and backslashes take more room. The rest of
+// the 64 KiB is for the other fields of the evidence.
+const maxStoredAnswer = workflows.MaxToolAnswer - 1024
+
+// checkStored refuses an answer that is within its own limit and does not fit in
+// the evidence, so that whoever wrote it can write a shorter one.
+func checkStored(answer []byte) error {
+	stored, err := json.Marshal(string(answer))
+	if err != nil {
+		return err
+	}
+	if len(stored) > maxStoredAnswer {
+		return handoff.Invalid(fmt.Sprintf("it takes %d bytes once its quotes, line breaks and backslashes are escaped to store it, and at most %d fit; write a shorter one", len(stored), maxStoredAnswer))
+	}
+	return nil
 }
 
 // clipSendText counts bytes after escaping for both the handoff and the
@@ -226,8 +298,14 @@ func (r *TaskRun) childAnswer(ctx context.Context, child tasks.Task) (string, er
 		if event.Step >= len(flow.Steps) {
 			continue
 		}
-		kind := flow.Steps[event.Step].Kind
-		if kind != workflows.StepAgent && !(tasks.IsParallelWorkflow(child.Workflow) && (kind == workflows.StepWorkflow || kind == workflows.StepTool)) {
+		switch flow.Steps[event.Step].Kind {
+		case workflows.StepAgent:
+		case workflows.StepWorkflow, workflows.StepTool:
+			// A branch can end with one, and its parent has no other way to read it.
+			if !tasks.IsParallelWorkflow(child.Workflow) {
+				continue
+			}
+		default:
 			continue
 		}
 		var data struct {
