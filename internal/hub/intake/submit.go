@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -130,6 +131,9 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 	if err := h.admitRails(ctx, cfg, req); err != nil {
 		return tasks.Task{}, false, err
 	}
+	if req.ParentTaskID == "" && coordinates(workflow) && h.Switch.AutonomyPaused(ctx) {
+		return tasks.Task{}, false, storage.Describe(storage.ErrAutonomyPaused, "autonomy is paused, so workflow %s could not launch its tasks: resume it with goworker autonomy resume and submit again", req.Workflow)
+	}
 	// What a person asks for starts at once; an empty source is the operator.
 	req.HoldStart = req.Source != "" && (req.Trigger == nil || req.Trigger.Reason != StartedByHand)
 	var value tasks.Task
@@ -144,6 +148,12 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 		h.Notify.Signal()
 	}
 	return value, value.Deduplicated, err
+}
+
+// coordinates reports whether the workflow has a step that launches tasks and waits for them.
+// While autonomy is paused, it would spend its turn and end with nothing done.
+func coordinates(workflow workflows.Workflow) bool {
+	return slices.ContainsFunc(workflow.Steps, func(step workflows.Step) bool { return step.Wake != nil })
 }
 
 // childKeys starts the request keys of the tasks that another task launches.

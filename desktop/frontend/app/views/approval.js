@@ -11,6 +11,20 @@ let decisionMode = null;
 const settleMs = 600;
 let decisionsFrom = 0;
 
+// The words of a decision that a person began and did not send stay with their approval, so reading
+// another task or reloading does not lose them.
+const decisionDraftsKey = "goworker.decisions";
+
+function decisionKey({ id, hash }) {
+  return `${id}/${hash}`;
+}
+
+function keepDecision(approval) {
+  const text = $("decision-text")?.value ?? "";
+  const draft = decisionMode && text.trim() ? { mode: decisionMode, text } : undefined;
+  storeDrafts(decisionDraftsKey, { ...storedDrafts(decisionDraftsKey), [decisionKey(approval)]: draft });
+}
+
 function renderApproval(approval) {
   const previous = activeApproval;
   activeApproval = approval ?? null;
@@ -19,7 +33,8 @@ function renderApproval(approval) {
   shownApprovalKey = key;
   // A change of language draws the panel again: the decision the person began and what they typed stay.
   const sameApproval = previous?.id === approval?.id && previous?.hash === approval?.hash && previous?.state === approval?.state;
-  const draft = decisionMode && sameApproval ? { mode: decisionMode, text: $("decision-text")?.value ?? "" } : null;
+  const draft = decisionMode && sameApproval ? { mode: decisionMode, text: $("decision-text")?.value ?? "" }
+    : approval && storedDrafts(decisionDraftsKey)[decisionKey(approval)];
   decisionMode = null;
   const detail = $("approval-detail");
   const panel = $("decision-panel");
@@ -58,8 +73,8 @@ function renderApproval(approval) {
     panel.hidden = false;
     buildDecisionPanel(panel, approval);
     if (draft) {
-      openDecisionMode(draft.mode, false);
       $("decision-text").value = draft.text;
+      openDecisionMode(draft.mode, false);
     }
   }
   const review = element("div", "review-detail");
@@ -124,7 +139,10 @@ function buildDecisionPanel(panel, approval) {
 
   confirm.onclick = () => submitDecision(approval);
   cancel.onclick = () => closeDecisionMode();
-  text.addEventListener("input", () => clearDecisionError());
+  text.addEventListener("input", () => {
+    clearDecisionError();
+    keepDecision(approval);
+  });
   // The whole form answers, because approving leaves the focus on its button and not on the text.
   form.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -180,6 +198,7 @@ function clearDecisionError() {
 
 function closeDecisionMode() {
   decisionMode = null;
+  if (activeApproval) keepDecision(activeApproval);
   const form = $("decision-form");
   if (!form) return;
   form.hidden = true;
@@ -195,6 +214,7 @@ function openDecisionMode(mode, focus = true) {
   if (!config || !form || activeApproval?.state !== "pending" || Date.now() < decisionsFrom) return;
   if (mode === "changes" && !GoWorkerLogic.canRequestChanges(activeApproval)) return;
   decisionMode = mode;
+  keepDecision(activeApproval);
   clearDecisionError();
   form.hidden = false;
   $("decision-prompt").textContent = t(config.prompt);
@@ -241,6 +261,7 @@ async function submitDecision(approval) {
   confirm.disabled = true;
   try {
     await request(url, post(JSON.stringify(body)));
+    storeDrafts(decisionDraftsKey, { ...storedDrafts(decisionDraftsKey), [decisionKey(approval)]: undefined });
     // Someone who has gone to another task or tab while it was sent stays where they are.
     const next = activeTab === "work" && selectedTaskId === approval.task_id ? jumpToNextApproval(approval) : null;
     setFeedback([done, next && t("approvals.next", { task: taskTitle(next) })].filter(Boolean).join(" "), "green");

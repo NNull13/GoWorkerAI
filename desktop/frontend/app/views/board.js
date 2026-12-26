@@ -10,6 +10,15 @@ function currentPlace() {
   return { tab: activeTab, taskId: activeTab === "work" ? selectedTaskId : null, scroll: window.scrollY, focus: document.activeElement };
 }
 
+// The tab and the task on screen stay there when the window reloads.
+const placeKey = "goworker.place";
+
+function restorePlace() {
+  const { tab, task } = storedDrafts(placeKey);
+  if (task && currentSnapshot.tasks.some(({ id }) => id === task)) openTask(task);
+  else if (tab && tab !== activeTab) setTab(tab);
+}
+
 // openTask opens a task that a person picks anywhere in the window.
 function openTask(id, clearFeedback = true) {
   if (!currentSnapshot?.tasks.some((task) => task.id === id)) return;

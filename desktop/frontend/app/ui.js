@@ -229,6 +229,25 @@ function storeChoice(key, value) {
   }
 }
 
+// storedDrafts and storeDrafts keep what a person began and did not send: it outlives a reload of
+// this window, and goes when the window closes.
+function storedDrafts(key) {
+  try {
+    return JSON.parse(sessionStorage.getItem(key)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function storeDrafts(key, drafts) {
+  try {
+    if (Object.values(drafts).some((draft) => draft !== undefined)) sessionStorage.setItem(key, JSON.stringify(drafts));
+    else sessionStorage.removeItem(key);
+  } catch {
+    // Without storage the drafts last until the window reloads.
+  }
+}
+
 // guardDrawer closes a drawer with its buttons and with Escape, and asks first when there is work to lose.
 // Escape is taken at the key: a browser may let a page refuse the closing only once.
 function guardDrawer(drawer, changed, closers) {

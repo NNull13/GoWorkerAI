@@ -188,6 +188,7 @@ function openUsageDialog() {
 }
 
 function renderSnapshot(snapshot) {
+  const first = currentSnapshot === null;
   currentSnapshot = snapshot;
   renderConnection();
   const hasSnapshotConfig = Boolean(snapshot.hub?.revision);
@@ -212,4 +213,5 @@ function renderSnapshot(snapshot) {
     else setTab("work");
   }
   $("workspace").hidden = false;
+  if (first) restorePlace();
 }

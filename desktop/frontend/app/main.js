@@ -20,6 +20,7 @@ function setTab(next) {
     renderWorkPage();
     renderBoard();
   }
+  storeDrafts(placeKey, { tab: activeTab });
 }
 
 // a / c / r start a decision on the open approval; each one still asks for confirmation. Escape goes back.

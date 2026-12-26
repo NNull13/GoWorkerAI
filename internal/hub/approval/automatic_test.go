@@ -635,6 +635,10 @@ func TestAutonomyPauseHoldsCoordinatorWakes(t *testing.T) {
 	if err := rig.Hub.PauseAutonomy(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
+	// A new goal would spend its turn without launching anything.
+	if _, _, err := rig.Hub.Submit(t.Context(), storage.Request{Workflow: coordinator.Workflow, Project: coordinator.Project, Inputs: coordinator.Inputs}); !errors.Is(err, storage.ErrAutonomyPaused) {
+		t.Fatalf("submit of a goal = %v", err)
+	}
 	rig.ApproveChild(t, first.ID) // a person still decides
 	rig.Clock.Advance(2*time.Minute + time.Second)
 	select {

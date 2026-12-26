@@ -122,6 +122,55 @@ assert.equal(run("jumpToNextApproval(next)"), null);
 `, "logic.js", "app/state.js", "app/ui.js", "app/views/approval.js")
 }
 
+// The words of a decision come back after another task was read, and after a reload, until the
+// decision is sent or cancelled.
+func TestUnsentDecisionStaysWithItsApproval(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+const stored = new Map();
+const approval = (n) => ({ id: "ap_" + n, task_id: "t_" + n, hash: "h", state: "pending", revisions: 0, max_revisions: 2, subject: {}, expires_at: "2030-01-01T00:00:00Z" });
+function open() {
+  const { context, $ } = makeWindow();
+  Object.assign(context, {
+    GoWorkerLogic: logic, checksSignal: () => "", reviewerSignal: () => "", rulesSignal: () => "", post: (body) => body,
+    request: (url) => url.endsWith("/request-changes") ? Promise.resolve({}) : new Promise(() => {}),
+    sessionStorage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); }, removeItem: (key) => { stored.delete(key); } },
+    one: approval(1), two: approval(2),
+  });
+  context.document.getElementById = $;
+  load(context, ...process.argv.slice(2));
+  const run = (code) => vm.runInContext(code, context);
+  run("currentSnapshot = { tasks: [], approvals: [] }; renderApproval(one)");
+  const find = (node, id) => node.id === id ? node : (node.children ?? []).map((child) => find(child, id)).find(Boolean);
+  // The panel makes its form anew for each approval.
+  const dom = (id) => find($("decision-panel"), id) ?? $(id);
+  context.document.getElementById = dom;
+  return { run, text: () => dom("decision-text") };
+}
+(async () => {
+  const first = open();
+  first.run('openDecisionMode("changes")');
+  first.text().value = "say Buenas";
+  first.text().dispatchEvent(new Event("input"));
+  first.run("renderApproval(two)");
+  assert.equal(first.run("decisionMode"), null, "another approval starts clean");
+  first.run("renderApproval(one)");
+  assert.equal(first.text().value, "say Buenas");
+  for (const time of ["first", "second"]) {
+    const again = open();
+    again.run("shownApprovalKey = null; decisionMode = null; renderApproval(one)");
+    assert.equal(again.text().value, "say Buenas", time + " reload");
+    assert.equal(again.run("decisionMode"), "changes", time + " reload");
+  }
+  const last = open();
+  last.run("shownApprovalKey = null; decisionMode = null; renderApproval(one)");
+  await last.run("submitDecision(one)");
+  assert.equal(stored.size, 0, "a sent decision leaves nothing");
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "logic.js", "app/state.js", "app/ui.js", "app/views/approval.js")
+}
+
 // decisionScript loads the approval view with stubs for the window around it and
 // runs each case: it sends a decision, lets the person act, then answers the request.
 const decisionScript = `
@@ -142,6 +191,7 @@ function openView() {
     };
     const post = (body) => ({method: "POST", body});
     const setFeedback = () => {};
+    const storedDrafts = () => ({}), storeDrafts = () => {};
     const errorText = () => "failed";
     const selectTask = (id) => selected.push(id);
     const request = (url) => new Promise((resolve) => { calls.push(url); waiting.push(resolve); });

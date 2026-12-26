@@ -43,7 +43,7 @@ An error from an endpoint handler has `code` and `message` fields. A path or met
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority, widens the rails, or raises a dispatch limit, and needs confirmation. The response has a `changes` array of the affected entries. It has a `stops` array of task IDs when the publication would hold unfinished tasks for a repin. |
 | `TRIGGER_PAUSED` | 409 | 4 | The trigger is paused. |
-| `AUTONOMY_PAUSED` | 409 | 4 | Autonomy is paused, so a manual trigger request or a task submitted by an agent is refused. Send it again after the resume. |
+| `AUTONOMY_PAUSED` | 409 | 4 | Autonomy is paused, so a manual trigger request, a task submitted by an agent, or a new task of a workflow with a coordinator step is refused. Send it again after the resume. |
 | `RAIL_BLOCKED` | 409 | 4 | The rails refuse to admit the task ([admission rails](CONFIGURATION.md#admission-rails)) or protect the target of a delivery that does not [confirm it](#deliver). |
 | `DELIVERY_FAILED` | 409 | 4 | The work could not go into the branch, which was left as it was. The message says why. |
 | `TRIGGER_LIMIT` | 429 | 4 | A trigger admission limit was reached. Retry the same request ID later. |

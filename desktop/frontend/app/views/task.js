@@ -825,6 +825,7 @@ function selectTask(id, clearFeedback = true) {
   const task = currentSnapshot.tasks.find((item) => item.id === id);
   if (!task) return;
   if (clearFeedback) setFeedback("");
+  storeDrafts(placeKey, { tab: "work", task: id });
   const approvals = currentSnapshot.approvals.filter((item) => item.task_id === id);
   renderTask(task, approvals.find((item) => item.state === "pending") ?? approvals[0]);
 }

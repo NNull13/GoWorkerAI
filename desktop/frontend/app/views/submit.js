@@ -14,36 +14,20 @@ let submitMode = "ask";
 let askTarget = null;
 let askKey = "";
 
-// What a person wrote in New task and did not send yet, one draft for each mode and the mode written
-// last. It outlives a reload of this window, and goes when the window closes.
+// What a person wrote in New task and did not send yet, one draft for each mode and the mode written last.
 const draftsKey = "goworker.new_task";
-let drafts = readDrafts();
-
-function readDrafts() {
-  try {
-    return JSON.parse(sessionStorage.getItem(draftsKey)) ?? {};
-  } catch {
-    return {};
-  }
-}
-
-function storeDrafts(next) {
-  drafts = next;
-  try {
-    if (drafts.ask || drafts.advanced) sessionStorage.setItem(draftsKey, JSON.stringify(drafts));
-    else sessionStorage.removeItem(draftsKey);
-  } catch {
-    // Without storage the draft lasts until the window reloads.
-  }
-}
+let drafts = storedDrafts(draftsKey);
 
 // The request ID stays with its draft: sending again after a lost answer must not create a second task.
 function keepDraft(mode, draft) {
-  storeDrafts({ ...drafts, last: mode, [mode]: draft });
+  drafts = { ...drafts, last: mode, [mode]: draft };
+  storeDrafts(draftsKey, drafts);
 }
 
 function dropDraft(mode) {
-  storeDrafts({ ...drafts, [mode]: undefined });
+  drafts = { ...drafts, [mode]: undefined };
+  if (!drafts.ask && !drafts.advanced) drafts = {};
+  storeDrafts(draftsKey, drafts);
 }
 
 // inputField builds the control that a workflow input needs, and the empty label that holds it.
