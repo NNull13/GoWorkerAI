@@ -20,6 +20,7 @@ type parser struct {
 	sink      func(agents.Event)
 	events    int
 	bad       int
+	lost      bool // a line was discarded and no later message replaced it
 	completed bool
 	failure   string
 	quota     *agents.QuotaError
@@ -72,6 +73,7 @@ func (p *parser) emit(ev agents.Event) {
 func (p *parser) line(line []byte, tooLong bool) {
 	if tooLong {
 		p.bad++
+		p.lost = true
 		return
 	}
 	var ev event
@@ -184,6 +186,7 @@ func (p *parser) itemCompleted(ev event, line []byte) {
 	switch ev.Item.Type {
 	case "agent_message":
 		p.message = ev.Item.Text
+		p.lost = p.lost && strings.TrimSpace(ev.Item.Text) == ""
 		p.emit(agents.Event{Kind: agents.EventMessage, Text: ev.Item.Text})
 	case "command_execution":
 		text := "exit unknown"

@@ -20,6 +20,7 @@ type parser struct {
 	emptyAfterDenied                     string
 	usage                                agents.Usage
 	result                               bool
+	lost                                 bool // a line was discarded and no later response replaced it
 	calls                                map[int]bool
 	texts                                map[int]string
 }
@@ -79,6 +80,7 @@ func (p *parser) emit(e agents.Event) {
 
 func (p *parser) line(b []byte, long bool) {
 	if long {
+		p.lost = true
 		return
 	}
 	if line := strings.TrimSpace(string(b)); strings.HasPrefix(line, "AGY_ERROR:") {
@@ -159,6 +161,7 @@ func (p *parser) finish(e streamEvent) {
 	previous := p.message
 	if r.Response != "" {
 		p.message = r.Response
+		p.lost = p.lost && strings.TrimSpace(r.Response) == ""
 	}
 	if r.Status == "ERROR" {
 		p.failure = cmpText(jsonText(r.Error), "result reported an error")

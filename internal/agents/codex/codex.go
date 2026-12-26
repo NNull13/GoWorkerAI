@@ -115,6 +115,9 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	if err == nil && p.login != nil {
 		return res, p.login
 	}
+	if err == nil && p.lost {
+		return res, fmt.Errorf("%w: an output line over %d KiB was discarded, so the response it may have carried is lost", ErrIncomplete, process.MaxLine>>10)
+	}
 	if err == nil && res.ExitCode == 0 && !p.ok() {
 		err = ErrIncomplete
 	}

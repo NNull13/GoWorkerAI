@@ -297,6 +297,9 @@ func runTurn(ctx context.Context, spec process.Spec, session, prompt string, raw
 	if p.failure != "" {
 		return res, "", errors.New("antigravity: " + p.failure)
 	}
+	if p.lost {
+		return res, "", fmt.Errorf("antigravity: an output line over %d KiB was discarded, so the response it may have carried is lost", process.MaxLine>>10)
+	}
 	if !p.result && res.ExitCode == 0 {
 		return res, "", errors.New("antigravity: missing result")
 	}

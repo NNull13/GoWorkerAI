@@ -18,6 +18,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/internal/agenttest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/clitest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
 //go:embed testdata
@@ -667,6 +668,50 @@ func runStream(t *testing.T, stream, stderr string, exit int) (agents.Result, []
 	var events []agents.Event
 	res, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, func(e agents.Event) { events = append(events, e) })
 	return res, events, err
+}
+
+// A response on one line is kept at the line limit and reported as lost over it,
+// never returned as an empty success.
+func TestResponseLineLimit(t *testing.T) {
+	const done = `{"type":"turn.completed"}` + "\n"
+	answer := func(size int) string {
+		const head, tail = `{"type":"item.completed","item":{"type":"agent_message","text":"`, `"}}`
+		return head + strings.Repeat("a", size-len(head)-len(tail)) + tail + "\n"
+	}
+	// Result.Message is a clipped summary; the last message event is the report
+	// the hub reads, so it must carry the whole text.
+	succeeds := func(name, stream, want string) {
+		res, events, err := runStream(t, stream, "", 0)
+		var got string
+		for _, e := range events {
+			if e.Kind == agents.EventMessage {
+				got = e.Text
+			}
+		}
+		if err != nil || got != want || res.Message != process.Clip(want, process.TailLimit) {
+			t.Errorf("%s: report of %d bytes (want %d), message of %d bytes, err = %v", name, len(got), len(want), len(res.Message), err)
+		}
+	}
+	whole := answer(process.MaxLine)
+	_, text, _ := strings.Cut(whole, `"text":"`)
+	succeeds("at the limit", whole+done, strings.TrimSuffix(text, `"}}`+"\n"))
+	// Codex's answer is its last message, so a later non-blank one replaces
+	// whatever the discarded line held. The discarded text is not restored.
+	report := `{"type":"item.completed","item":{"type":"agent_message","text":"final report"}}` + "\n"
+	succeeds("then a final report", answer(process.MaxLine+1)+report+done, "final report")
+	earlier := `{"type":"item.completed","item":{"type":"agent_message","text":"working"}}` + "\n"
+	for name, stream := range map[string]string{
+		"only answer":             answer(process.MaxLine+1) + done,
+		"after an earlier answer": earlier + answer(process.MaxLine+1) + done,
+		"then an empty message":   answer(process.MaxLine+1) + `{"type":"item.completed","item":{"type":"agent_message","text":""}}` + "\n" + done,
+		"then a blank message":    answer(process.MaxLine+1) + `{"type":"item.completed","item":{"type":"agent_message","text":" \n\t "}}` + "\n" + done,
+		"no newline":              done + strings.TrimSuffix(answer(process.MaxLine+1), "\n"),
+	} {
+		_, _, err := runStream(t, stream, "", 0)
+		if !errors.Is(err, ErrIncomplete) || !strings.Contains(err.Error(), "over 256 KiB was discarded") {
+			t.Errorf("%s: err = %v, want the lost response", name, err)
+		}
+	}
 }
 
 func TestOddAnswers(t *testing.T) {

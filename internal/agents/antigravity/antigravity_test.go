@@ -224,6 +224,55 @@ fi
 	}
 }
 
+// A response on one line is kept at the line limit and reported as lost over it,
+// never returned as an empty success.
+func TestResponseLineLimit(t *testing.T) {
+	line := func(head, tail string, size int) string {
+		return head + strings.Repeat("a", size-len(head)-len(tail)) + tail + "\n"
+	}
+	result := func(size int) string {
+		return line(`{"event":"result","result":{"status":"SUCCESS","response":"`, `"}}`, size)
+	}
+	delta := line(`{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"`, `"}}`, process.MaxLine+1)
+	const empty = `{"event":"result","result":{"status":"SUCCESS"}}` + "\n"
+	const report = `{"event":"result","result":{"status":"SUCCESS","response":"final report"}}` + "\n"
+	_, full, _ := strings.Cut(result(process.MaxLine), `"response":"`)
+	full = strings.TrimSuffix(full, `"}}`+"\n")
+	for _, tt := range []struct {
+		name, stream, want string
+		lost               bool
+	}{
+		{name: "result at the limit", stream: result(process.MaxLine), want: full},
+		{name: "result over the limit", stream: result(process.MaxLine + 1), lost: true},
+		{name: "text over the limit, empty result", stream: delta + empty, lost: true},
+		{name: "text over the limit, blank result", stream: delta + `{"event":"result","result":{"status":"SUCCESS","response":" \n\t "}}` + "\n", lost: true},
+		{name: "full response follows", stream: delta + report, want: "final report"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "stream"), []byte(tt.stream), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			spec := process.Spec{Argv: []string{"/bin/sh", "-c", "cat >/dev/null; cat stream"}, Dir: dir}
+			// Result.Message is a clipped summary; the last message event is the
+			// report the hub reads, so it must carry the whole text.
+			var got string
+			res, err := runTurns(t.Context(), agents.Step{Prompt: "p"}, spec, nil, func(e agents.Event) {
+				if e.Kind == agents.EventMessage {
+					got = e.Text
+				}
+			})
+			if tt.lost {
+				if err == nil || !strings.Contains(err.Error(), "over 256 KiB was discarded") {
+					t.Fatalf("err = %v, want the lost response", err)
+				}
+			} else if err != nil || got != tt.want || res.Message != process.Clip(tt.want, process.TailLimit) {
+				t.Fatalf("report of %d bytes (want %d), message of %d bytes, err = %v", len(got), len(tt.want), len(res.Message), err)
+			}
+		})
+	}
+}
+
 // TestLive runs one real agy turn through the sandbox. It never runs by
 // default: set GOWORKER_AGY_LIVE=1 and describe the step with GOWORKER_AGY_*.
 func TestLive(t *testing.T) {
