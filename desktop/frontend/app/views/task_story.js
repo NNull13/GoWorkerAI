@@ -104,6 +104,7 @@ function storyActivity(task, run) {
 }
 
 // sentResults shows what came back from the tasks that a workflow step sent: how each one ended, and what it says.
+// An answer with fields comes as JSON alone, and reads as the ones of an agent.
 function sentResults(output) {
   const list = element("ol", "sent-results");
   for (const { id, title, status, reason, result } of JSON.parse(output).tasks ?? []) {
@@ -111,7 +112,7 @@ function sentResults(output) {
     const known = currentSnapshot.tasks.find((task) => task.id === id);
     const head = element("div", "task-child");
     head.append(...(status ? [badge(status)] : []), known ? taskLinkButton(known) : element("strong", "", title || id), element("code", "", id));
-    row.append(head, ...(reason && status !== "succeeded" ? [proseNode(reasonText(reason))] : []), ...(result ? answerNodes(result) : []));
+    row.append(head, ...(reason && status !== "succeeded" ? [proseNode(reasonText(reason))] : []), ...(result ? answerNodes(/^\{[^]*\}$/.test(result) ? `\`\`\`json\n${result}\n\`\`\`` : result) : []));
     list.append(row);
   }
   return list;

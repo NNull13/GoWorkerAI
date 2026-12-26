@@ -74,7 +74,11 @@ func TestSendStep(t *testing.T) {
 	t.Parallel()
 	runSendPage(t, `
 // From nothing: a new step asks an agent for a list, and what has the same name goes by itself.
-let page = flowPage(base([agent("read", "dev")]), "plan");
+const team = base([agent("read", "dev")]);
+team.profiles.boss = { adapter: "fake", access: "read_only", tools: ["task.submit"] };
+team.tools = [{ name: "task.submit", kind: "hub", workflows: ["implement"], max_children: 3 }];
+team.workflows.implement = { ...small, steps: [...small.steps, { id: "review", type: "approval", of: ["work"] }] };
+let page = flowPage(team, "plan");
 const { context } = page;
 context.addStep("workflow", page.state.steps);
 let step = page.state.steps[1];
@@ -88,7 +92,7 @@ same(names(select(page, step.uid, "send-step-list")), ["One task"]);
 page.press("Ask an agent for a list", page.card(step.uid));
 const [, split] = page.state.steps;
 assert.equal(page.state.steps[2], step);
-assert.equal(split.profile, "reader");
+assert.equal(split.profile, "reader", "neither who edits nor who launches tasks");
 same(names(select(page, step.uid, "send-step-list")), ["One task", "One task for each of “tasks”, from Split"]);
 same(saved(page).workflows.plan.steps[2], { id: "send", type: "workflow", workflow: "implement", for_each: "split.tasks", with: { task: { from: "item.task" } } });
 assert.equal(saved(page).workflows.plan.steps[1].output.max_bytes, 65536);

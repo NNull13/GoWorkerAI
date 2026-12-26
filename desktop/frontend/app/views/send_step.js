@@ -118,8 +118,11 @@ function sendStepProblem(step) {
 }
 
 // askForList puts an agent right before the step that divides the work into a list of tasks.
+// Who does it neither changes files nor launches tasks, when the team has someone like that.
 function askForList(step) {
-  const agent = newEditorStep("agent", readingProfile());
+  const profiles = profileOptionsList(currentConfig, "").map(({ value }) => value);
+  const reader = profiles.find((id) => !canEditFiles(id) && !currentConfig.profiles?.[id]?.tools?.includes("task.submit"));
+  const agent = newEditorStep("agent", reader ?? readingProfile());
   const part = (name, max_bytes) => ({ ...newEditorField(), name, max_bytes });
   const list = { ...newEditorField(), name: "tasks", kind: "list", max_items: "20", fields: [part("title", "200"), part("task", "8000")] };
   Object.assign(agent, { id: GoWorkerLogic.freeId("split", new Set(allStepIds())), prompt: t("send_step.ask.prompt"), outputFields: [list], outputMaxBytes: "65536" });
