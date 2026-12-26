@@ -2584,7 +2584,8 @@
   function projectUses(config, id) {
     const { own } = projectTests(config, id);
     const workflows = Object.entries(config.workflows ?? {})
-      .filter(([name, { projects }]) => projects?.includes(id) && (projects.length === 1 || own.includes(name) && testsOnly(config, name, id)))
+      .filter(([name, { projects, steps }]) => projects?.includes(id) && (projects.length === 1 || own.includes(name) && testsOnly(config, name, id))
+        || manifestSteps(steps).some(({ project }) => project === id))
       .map(([name]) => name);
     const triggers = Object.entries(config.triggers ?? {}).filter(([, { target }]) => target?.project === id).map(([name]) => name);
     return [...workflows, ...triggers].sort((a, b) => a.localeCompare(b));

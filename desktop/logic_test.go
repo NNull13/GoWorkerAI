@@ -230,3 +230,31 @@ const started = logic.intake({tasks: tasks.slice(1, 3), eventsByTask: new Map([[
 assert.deepEqual(started.groups.map(({kind, name, count}) => [kind, name, count]), [["workflow", "p", 2]]);
 `, "logic.js")
 }
+
+// A workflow that sends work follows the new names of what the other one asks for, and keeps the project that it uses.
+func TestSendersFollowTheirTarget(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const text = { type: "string", max_bytes: 80 };
+const send = (more) => ({ id: "send", type: "workflow", workflow: "build", ...more });
+const config = {
+  projects: { app: { root: "/a" }, docs: { root: "/d" } },
+  workflows: {
+    build: { projects: ["app", "docs"], inputs: { task: text, note: text }, steps: [{ id: "do", type: "agent", profile: "dev" }] },
+    plain: { projects: ["app"], inputs: { task: text }, steps: [send()] },
+    says: { projects: ["app"], inputs: {}, steps: [{ id: "route", type: "decision", paths: [{ name: "a", steps: [send({ project: "docs", with: { task: { value: "x" }, note: { from: "task.id" } } })] }] }] },
+    other: { projects: ["app"], inputs: { task: text }, steps: [send({ workflow: "plain" })] },
+  },
+};
+const edit = (inputs) => logic.applyWorkflowEdit(config, { originalName: "build", name: "build", inputs });
+const { workflows } = edit([{ ...text, originalName: "task", name: "goal" }, { ...text, originalName: "note", name: "note" }]);
+assert.deepEqual(workflows.plain.steps[0].with, { goal: { from: "input.task" } }, "it went by its name, and now it says so");
+assert.deepEqual(workflows.says.steps[0].paths[0].steps[0].with, { goal: { value: "x" }, note: { from: "task.id" } });
+assert.deepEqual(workflows.other, config.workflows.other);
+const swapped = edit([{ ...text, originalName: "task", name: "note" }, { ...text, originalName: "note", name: "task" }]).workflows.says.steps[0].paths[0].steps[0].with;
+assert.deepEqual(swapped, { note: { value: "x" }, task: { from: "task.id" } });
+assert.deepEqual(logic.projectUses(config, "docs"), ["says"]);
+`, "logic.js")
+}
