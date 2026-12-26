@@ -895,7 +895,9 @@ func (k *killTest) check(sent []string, at killPoint) {
 		runs := 0
 		if status == tasks.Succeeded {
 			runs = 1
-			branches = append(branches, "refs/heads/"+child.Delivery.Branch)
+			if !k.joins || k.tt.want != tasks.Succeeded { // the joined ones go with the end of the parent
+				branches = append(branches, "refs/heads/"+child.Delivery.Branch)
+			}
 			file := jobOf(child)
 			if k.tt.clashes {
 				file = "collision"
@@ -974,10 +976,10 @@ func (k *killTest) checkJoined(parent tasks.Task) {
 // jobOf names the job of a child.
 func jobOf(child tasks.Task) string { return jobTitle.FindString(child.Workflow + child.Title()) }
 
-// file reads a file of the branch that has the work of a task.
+// file reads a file of the commit that has the work of a task.
 func (k *killTest) file(task tasks.Task, name string) string {
 	k.Helper()
-	return hubtest.RecoveryGit(k.T, k.root, "show", task.Delivery.Branch+":"+name)
+	return hubtest.RecoveryGit(k.T, k.root, "show", task.Delivery.Commit+":"+name)
 }
 
 // checkResult compares the handoff of the last round with its children.
