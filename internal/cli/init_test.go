@@ -114,3 +114,36 @@ func TestCoordinatorStarterFitsInstalledCLIs(t *testing.T) {
 		})
 	}
 }
+
+func TestStarterSplitTaskHasNoLaunchGrant(t *testing.T) {
+	t.Parallel()
+	adapters := manifest.Adapters{{Name: agents.Codex, Policies: codex.Policies()}}
+	dir := t.TempDir()
+	raw, err := renderManifest(initTemplates["starter"].manifest, dir, "goworker.yaml", starterTeam{Adapter: agents.Codex, Parallel: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "goworker.yaml")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := manifest.LoadSnapshot(path, adapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := manifest.Parse(snapshot, adapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := catalog.Workflows["split-task"]
+	if len(flow.Steps) != 2 || flow.Steps[1].Send == nil || flow.Steps[1].Send.Workflow != "implement" {
+		t.Fatalf("split workflow = %+v", flow)
+	}
+	candidates := catalog.StepProfiles(flow.Steps[0])
+	if len(candidates) != 1 || catalog.Profiles[candidates[0]].Access != workflows.AccessReadOnly {
+		t.Fatalf("split profiles = %v", candidates)
+	}
+	if _, ok := catalog.SubmitGrant(candidates[0]); ok {
+		t.Fatal("split profile can submit work directly")
+	}
+}

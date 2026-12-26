@@ -150,20 +150,7 @@ const completionInstruction = `When the work is complete, return the full JSON h
 func handoffInstruction(o Output, completionStatus bool) string {
 	fields := make([]string, 0, len(o.Fields))
 	for _, f := range o.Fields {
-		desc := f.Name + " (" + string(f.Type)
-		if f.Required {
-			desc += ", required"
-		}
-		if len(f.Enum) > 0 {
-			desc += ", one of " + strings.Join(f.Enum, "|")
-		}
-		if f.Type == InputDecimal {
-			desc += ", a JSON number without an exponent"
-		}
-		if f.Type == InputString {
-			desc += ", at most " + strconv.Itoa(f.MaxBytes) + " bytes"
-		}
-		fields = append(fields, desc+")")
+		fields = append(fields, describeField(f))
 	}
 	if completionStatus {
 		return completionInstruction + " The full handoff may contain only these fields: " + strings.Join(fields, "; ") +
@@ -171,6 +158,30 @@ func handoffInstruction(o Output, completionStatus bool) string {
 	}
 	return "End your final reply with a ```json block holding one JSON object with only these fields: " +
 		strings.Join(fields, "; ") + ". The object must be at most " + strconv.Itoa(o.Limit()) + " bytes."
+}
+
+func describeField(f Input) string {
+	desc := f.Name + " (" + string(f.Type)
+	if f.Required {
+		desc += ", required"
+	}
+	if len(f.Enum) > 0 {
+		desc += ", one of " + strings.Join(f.Enum, "|")
+	}
+	if f.Type == InputDecimal {
+		desc += ", a JSON number without an exponent"
+	}
+	if f.Type == InputString {
+		desc += ", at most " + strconv.Itoa(f.MaxBytes) + " bytes"
+	}
+	if f.Type == InputList {
+		items := make([]string, 0, len(f.Fields))
+		for _, field := range f.Fields {
+			items = append(items, describeField(field))
+		}
+		desc += ", at most " + strconv.Itoa(f.MaxItems) + " objects with fields " + strings.Join(items, ", ")
+	}
+	return desc + ")"
 }
 
 // AnswerAgain asks for the handoff of a finished step once more, after one that

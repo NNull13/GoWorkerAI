@@ -329,6 +329,10 @@ func validateRule(errs *Errors, path string, w Workflow, decision string, rule r
 			errs.add(CodeInvalidValue, fieldPath, "the output of step %q has no field %q", step, name)
 			return
 		}
+		if fields[j].Type == string(workflows.InputList) {
+			errs.add(CodeInvalidValue, fieldPath, "a decision cannot read a list")
+			return
+		}
 		kind, enum = fieldKind(fields[j].input())
 	}
 	if err := rule.ValidateFor(kind); err != nil {

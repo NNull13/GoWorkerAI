@@ -157,6 +157,9 @@ func stepAuthority(cat workflows.Catalog, step workflows.Step, members []string)
 	if step.Decision != nil {
 		fields = append(fields, step.Decision.Canonical())
 	}
+	if step.Send != nil {
+		fields = append(fields, step.Send, step.With)
+	}
 	if step.Tool != "" {
 		// JSON tags define the canonical bytes of a tool step; changing them changes the workflow authority hash.
 		fields = append(fields, struct {
@@ -216,13 +219,23 @@ func stepAuthority(cat workflows.Catalog, step workflows.Step, members []string)
 			Required bool     `json:"required,omitempty"`
 			MaxBytes int      `json:"max_bytes,omitempty"`
 			Enum     []string `json:"enum,omitempty"`
+			MaxItems int      `json:"max_items,omitempty"`
+			Fields   []field  `json:"fields,omitempty"`
 		}
 		output := struct {
 			Fields   []field `json:"fields"`
 			MaxBytes int     `json:"max_bytes"`
 		}{Fields: make([]field, 0, len(step.Output.Fields)), MaxBytes: step.Output.Limit()}
+		var canonical func(workflows.Input) field
+		canonical = func(f workflows.Input) field {
+			out := field{f.Name, string(f.Type), f.Required, f.MaxBytes, f.Enum, f.MaxItems, nil}
+			for _, nested := range f.Fields {
+				out.Fields = append(out.Fields, canonical(nested))
+			}
+			return out
+		}
 		for _, f := range step.Output.Fields {
-			output.Fields = append(output.Fields, field{f.Name, string(f.Type), f.Required, f.MaxBytes, f.Enum})
+			output.Fields = append(output.Fields, canonical(f))
 		}
 		fields = append(fields, struct {
 			Output any `json:"output"`

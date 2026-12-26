@@ -394,15 +394,16 @@ func viewEvents(b *strings.Builder, events []client.Event) {
 // that only programs need.
 func eventLine(event client.Event, layout string) string {
 	var data struct {
-		StepID  string `json:"step_id"`
-		Step    any    `json:"step"`
-		Member  string `json:"member"`
-		Text    string `json:"text"`
-		Tool    string `json:"tool"`
-		Reason  string `json:"reason"`
-		Error   string `json:"error"`
-		Verdict string `json:"verdict"`
-		Task    string `json:"task_id"`
+		StepID  string   `json:"step_id"`
+		Step    any      `json:"step"`
+		Member  string   `json:"member"`
+		Text    string   `json:"text"`
+		Tool    string   `json:"tool"`
+		Reason  string   `json:"reason"`
+		Error   string   `json:"error"`
+		Verdict string   `json:"verdict"`
+		Task    string   `json:"task_id"`
+		Tasks   []string `json:"tasks"`
 	}
 	_ = json.Unmarshal(event.Data, &data)
 	step, _ := data.Step.(string)
@@ -411,6 +412,8 @@ func eventLine(event client.Event, layout string) string {
 	switch tasks.EventKind(event.Kind) {
 	case tasks.AgentSession, tasks.AgentUsage, tasks.AgentToolResult:
 		return ""
+	case tasks.TasksSent:
+		data.Text = strings.Join(data.Tasks, ", ")
 	case tasks.AgentMessage:
 		text = "says"
 	case tasks.AgentToolCall:

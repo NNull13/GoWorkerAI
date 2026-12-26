@@ -4,6 +4,8 @@ package tasks
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -26,10 +28,20 @@ const (
 	// Paused holds a task with its workspace and step; its Reason is one of
 	// the pause reasons and says what resumes it.
 	Paused Status = "paused"
-	// Waiting holds a coordinator between wakes. It holds no slot and no
-	// project reservation; the hub readies it when its mailbox calls for a wake.
+	// Waiting holds a task until its workflow children finish or its
+	// coordinator can wake. It holds no slot or project reservation.
 	Waiting Status = "waiting"
 )
+
+// SourceWorkflow identifies tasks admitted by a workflow step.
+const SourceWorkflow = "workflow"
+
+// SentTasks is the durable outcome of one round of a workflow step.
+type SentTasks struct {
+	Step  string   `json:"step"`
+	Tasks []string `json:"tasks"`
+	Wait  bool     `json:"wait"`
+}
 
 // Pause reasons: the Reason of a Paused task. A provider limit, a retry window
 // and a spent budget have a ResumeAt; the others wait for the operator.
@@ -96,7 +108,7 @@ type Task struct {
 	Delivery     *Delivery
 	Deduplicated bool
 	// Source is who admitted the task: operator, token/NAME, agent,
-	// trigger/ID, or recovery.
+	// trigger/ID, workflow, or recovery.
 	Source string
 	// ParentID is the task that launched this one, if any.
 	ParentID string
@@ -369,6 +381,10 @@ const (
 	// Mailbox records a child task's outcome on its parent, in the same
 	// transaction as the child's transition. It carries no transcript.
 	Mailbox EventKind = "mailbox"
+	// WorkflowSending marks an idempotent step that is preparing or sending work.
+	WorkflowSending EventKind = "workflow_sending"
+	// TasksSent records the children of a workflow step.
+	TasksSent EventKind = "tasks_sent"
 	// CoordinatorWoken readies a waiting coordinator. Its data holds the last
 	// mailbox sequence the wake consumes and the one-based wake number.
 	CoordinatorWoken EventKind = "coordinator_woken"
@@ -378,3 +394,29 @@ const (
 	// ArtifactPruned records deletion of a terminal task's artifact file by retention.
 	ArtifactPruned EventKind = "artifact_pruned"
 )
+
+// maxWorkTitle bounds the characters of a title.
+const maxWorkTitle = 120
+
+// Title names a task by its summary, or by the first line of its first text input.
+func (t Task) Title() string {
+	var inputs map[string]any
+	_ = json.Unmarshal(t.Inputs, &inputs) // Admission validated them.
+	names := []string{"summary", "brief", "issue", "title", "goal", "prompt", "request"}
+	rest := make([]string, 0, len(inputs))
+	for name := range inputs {
+		rest = append(rest, name)
+	}
+	slices.Sort(rest)
+	for _, name := range append(names, rest...) {
+		text, _ := inputs[name].(string)
+		line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+		if runes := []rune(line); len(runes) > maxWorkTitle {
+			line = string(runes[:maxWorkTitle-1]) + "…"
+		}
+		if line != "" {
+			return line
+		}
+	}
+	return t.Workflow
+}

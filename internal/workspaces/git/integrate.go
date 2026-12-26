@@ -102,27 +102,35 @@ func (w *Workspace) Merge(ctx context.Context, project, branch, commit, message 
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	out, err := run(ctx, project, nil, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", tip, commit)
-	fields := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
-	if exitCode(err) == 1 && len(fields) > 1 {
-		return "", "", &workspaces.ConflictError{Files: fields[1:]}
-	}
+	tree, err := mergeTree(ctx, project, nil, tip, commit)
 	if err != nil {
 		return "", "", err
 	}
-	tree, err := run(ctx, project, nil, "rev-parse", tip+"^{tree}")
+	tipTree, err := run(ctx, project, nil, "rev-parse", tip+"^{tree}")
 	if err != nil {
 		return "", "", err
 	}
-	if fields[0] == strings.TrimSpace(string(tree)) {
+	if tree == strings.TrimSpace(string(tipTree)) {
 		return tip, tip, nil
 	}
 	parents := []string{tip, commit}
 	if squash {
 		parents = parents[:1]
 	}
-	merged, err = commitTree(ctx, project, fields[0], message, parents...)
+	merged, err = commitTree(ctx, project, tree, message, parents...)
 	return tip, merged, err
+}
+
+// mergeTree merges two commits of the project and returns the tree of the
+// result, without touching any checkout. Conflicts return a
+// *workspaces.ConflictError.
+func mergeTree(ctx context.Context, project string, env []string, ours, theirs string) (string, error) {
+	out, err := run(ctx, project, env, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs)
+	fields := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
+	if exitCode(err) == 1 && len(fields) > 1 {
+		return "", &workspaces.ConflictError{Files: fields[1:]}
+	}
+	return fields[0], err
 }
 
 // Checkout replaces path with a new workspace at commit that knows branch.
@@ -174,14 +182,18 @@ func (*Workspace) CheckTarget(ctx context.Context, project, branch, commit strin
 // changedFiles names the first files of a git status --porcelain and counts
 // the rest.
 func changedFiles(status string) string {
-	const shown = 3
 	lines := strings.Split(strings.TrimRight(status, "\n"), "\n")
-	names := make([]string, 0, shown+1)
-	for _, line := range lines[:min(shown, len(lines))] {
-		names = append(names, line[min(3, len(line)):]) // after the two state letters and a space
+	for i, line := range lines {
+		lines[i] = line[min(3, len(line)):] // after the two state letters and a space
 	}
-	if more := len(lines) - shown; more > 0 {
-		names = append(names, fmt.Sprintf("and %d more", more))
+	return firstNames(lines)
+}
+
+// firstNames joins the first names and counts the rest.
+func firstNames(names []string) string {
+	const shown = 3
+	if more := len(names) - shown; more > 0 {
+		names = append(slices.Clone(names[:shown]), fmt.Sprintf("and %d more", more))
 	}
 	return strings.Join(names, ", ")
 }

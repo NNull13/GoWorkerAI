@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/autonomy"
@@ -18,7 +19,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// Coordinator parks, wakes and ends coordinators.
+// Coordinator parks and wakes tasks that wait for work they launched.
 type Coordinator struct {
 	Store     storage.Store
 	Now       func() time.Time
@@ -54,6 +55,9 @@ func (h *Coordinator) wakeCoordinator(ctx context.Context, w storage.WaitingTask
 		return err
 	}
 	workflow := cfg.Workflows[w.Workflow]
+	if w.Step < len(workflow.Steps) && workflow.Steps[w.Step].Kind == workflows.StepWorkflow {
+		return h.wakeSend(ctx, w.Task)
+	}
 	if w.Step >= len(workflow.Steps) || workflow.Steps[w.Step].Wake == nil {
 		return h.endWaiting(ctx, w.Task, cfg, tasks.Failed, errors.New("waiting task step has no wake configuration"))
 	}
@@ -75,6 +79,46 @@ func (h *Coordinator) wakeCoordinator(ctx context.Context, w storage.WaitingTask
 	default:
 		return nil
 	}
+}
+
+// wakeSend checks the recorded children even if every one finished before
+// the parent released its attempt. A park for autonomy has no child list yet.
+func (h *Coordinator) wakeSend(ctx context.Context, task tasks.Task) error {
+	events, err := h.Store.Events(ctx, task.ID, tasks.EventKind(tasks.Waiting))
+	if err != nil {
+		return err
+	}
+	for _, event := range slices.Backward(events) {
+		if event.Step != task.Step {
+			continue
+		}
+		var data struct {
+			Handoff struct {
+				Tasks []string `json:"tasks"`
+			} `json:"handoff"`
+		}
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			return err
+		}
+		for _, id := range data.Handoff.Tasks {
+			child, err := h.Store.Get(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !child.Status.Terminal() {
+				return nil
+			}
+		}
+		err = h.Store.WakeSend(ctx, task.ID)
+		if errors.Is(err, storage.ErrWakeDeferred) || errors.Is(err, storage.ErrAutonomyPaused) || errors.Is(err, storage.ErrConflict) {
+			return nil
+		}
+		if err == nil {
+			h.Notify.Signal()
+		}
+		return err
+	}
+	return errors.New("missing workflow wait event")
 }
 
 // endWaiting delivers a waiting coordinator's workspace like a finished

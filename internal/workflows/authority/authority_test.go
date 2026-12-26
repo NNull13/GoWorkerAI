@@ -732,3 +732,30 @@ func decisionCatalog() workflows.Catalog {
 	}}
 	return cat
 }
+
+func TestWorkflowSendAuthority(t *testing.T) {
+	t.Parallel()
+	fixture := func() workflows.Catalog {
+		cfg := authorityFixture()
+		flow := cfg.Workflows["flow"]
+		flow.Steps = append(flow.Steps, workflows.Step{ID: "send", Kind: workflows.StepWorkflow, Send: &workflows.Send{Workflow: "child"}, With: map[string]workflows.Value{"task": {From: "task.id"}}})
+		cfg.Workflows["flow"] = flow
+		return cfg
+	}
+	prior := fixture()
+	for _, edit := range []func(*workflows.Step){
+		func(s *workflows.Step) { s.Send.Workflow = "other" },
+		func(s *workflows.Step) { s.Send.Project = "other" },
+		func(s *workflows.Step) { s.Send.ForEach = "split.tasks" },
+		func(s *workflows.Step) { s.Send.Wait = new(false) },
+		func(s *workflows.Step) { s.Send.OnFailure = "continue" },
+		func(s *workflows.Step) { s.With["task"] = workflows.Value{From: "task.project"} },
+	} {
+		next := fixture()
+		steps := next.Workflows["flow"].Steps
+		edit(&steps[len(steps)-1])
+		if SameStep(prior, next, "repo", "flow", "send") {
+			t.Fatal("changed send still has the same authority")
+		}
+	}
+}

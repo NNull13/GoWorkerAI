@@ -673,3 +673,50 @@ func TestCancelledCoordinatorIgnoresItsChildAtTheApproval(t *testing.T) {
 		t.Fatalf("waiting = %+v, %v", waiting, err)
 	}
 }
+
+func TestWorkflowWakeKeepsCoordinatorMailAndDefersToProject(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "{}")
+	parent := submitProjectTask(t, s, revision, "repo")
+	running := claimID(t, s, parent.ID)
+	agentChild := submitChild(t, s, revision, parent, "agent")
+	child, err := s.Submit(ctx, revision.ID, storage.Request{Workflow: "child", Project: "repo", Source: tasks.SourceWorkflow, ParentTaskID: parent.ID, ParentAttempt: running.AttemptID, WaitForChild: true, Signature: testHash("workflow send")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ParkSend(ctx, parent.ID, running.AttemptID, []string{child.ID}); err != nil {
+		t.Fatal(err)
+	}
+	finishChild(t, s, agentChild.ID, tasks.Succeeded)
+	claimed := claimID(t, s, child.ID)
+	if err := s.WakeSend(ctx, parent.ID); !errors.Is(err, storage.ErrWakeDeferred) {
+		t.Fatalf("wake in full project = %v", err)
+	}
+	waiting := assertStatus(t, s, parent.ID, tasks.Waiting)
+	if !strings.Contains(waiting.Reason, child.ID) {
+		t.Fatalf("waiting reason = %q", waiting.Reason)
+	}
+	queued := submitProjectTask(t, s, revision, "repo")
+	if err := s.Finish(ctx, child.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Claim(ctx); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("claim ahead of a due send = %v", err)
+	}
+	if err := s.WakeSend(ctx, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	resumed := claimID(t, s, parent.ID)
+	if err := s.Park(ctx, parent.ID, resumed.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	due, err := s.DueWakes(ctx)
+	if err != nil || len(due) != 1 || due[0].Wakes != 0 || len(due[0].Mailbox) != 1 {
+		t.Fatalf("mailbox = %+v, %v", due, err)
+	}
+	if entries := mailboxEntries(t, s, parent.ID); len(entries) != 1 || entries[0].Child != agentChild.ID {
+		t.Fatalf("mailbox entries = %+v", entries)
+	}
+	assertStatus(t, s, queued.ID, tasks.Queued)
+}

@@ -134,6 +134,9 @@ func (r *TaskRun) advance(ctx context.Context, index int) (int, tasks.Status, er
 		r.output.FlushUsage(ctx)
 		return 0, tasks.AwaitingApproval, r.gate(ctx, index)
 	}
+	if step.Kind == workflows.StepWorkflow {
+		return r.sendWork(ctx, step, index)
+	}
 	data, session, err := r.runStep(ctx, step, index, 0, nil)
 	if err != nil && step.Kind == workflows.StepCheck {
 		data, err = r.repair(ctx, step, index, err)
@@ -338,7 +341,7 @@ func (r *TaskRun) latestSteps(index int) []string {
 			continue
 		}
 		from = slices.Insert(from, 0, prior.ID)
-		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool {
+		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool && prior.Kind != workflows.StepWorkflow {
 			break
 		}
 	}

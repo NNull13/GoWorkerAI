@@ -36,11 +36,13 @@ func scratchConfig(raw json.RawMessage, name string, project manifest.Project, w
 	if err != nil {
 		return nil, err
 	}
-	for _, flow := range flows {
+	for id, flow := range flows {
 		flow["projects"] = only
-	}
-	if profile != "" {
-		if flows[workflow]["steps"], err = withProfile(flows[workflow]["steps"], profile); err != nil {
+		override := ""
+		if id == workflow {
+			override = profile
+		}
+		if flow["steps"], err = scratchSteps(flow["steps"], override); err != nil {
 			return nil, err
 		}
 	}
@@ -53,8 +55,8 @@ func scratchConfig(raw json.RawMessage, name string, project manifest.Project, w
 	return json.Marshal(config)
 }
 
-// withProfile returns steps with every agent step on profile.
-func withProfile(raw json.RawMessage, profile string) (json.RawMessage, error) {
+// scratchSteps removes explicit send projects and optionally overrides agent profiles.
+func scratchSteps(raw json.RawMessage, profile string) (json.RawMessage, error) {
 	var steps []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &steps); err != nil {
 		return nil, fmt.Errorf("decode workflow steps: %w", err)
@@ -69,11 +71,15 @@ func withProfile(raw json.RawMessage, profile string) (json.RawMessage, error) {
 			return nil, fmt.Errorf("decode step type: %w", err)
 		}
 		if kind == manifest.StepDecision {
-			if err := pathsWithProfile(step, profile); err != nil {
+			if err := scratchPaths(step, profile); err != nil {
 				return nil, err
 			}
 		}
-		if kind != manifest.StepAgent {
+		if kind == manifest.StepWorkflow {
+			// With no explicit project, a send stays in the scratch project.
+			delete(step, "project")
+		}
+		if kind != manifest.StepAgent || profile == "" {
 			continue
 		}
 		step["profile"] = value
@@ -83,8 +89,8 @@ func withProfile(raw json.RawMessage, profile string) (json.RawMessage, error) {
 	return json.Marshal(steps)
 }
 
-// pathsWithProfile applies withProfile to the steps inside a decision step.
-func pathsWithProfile(step map[string]json.RawMessage, profile string) error {
+// scratchPaths insulates the steps inside a decision in the same way.
+func scratchPaths(step map[string]json.RawMessage, profile string) error {
 	var paths []map[string]json.RawMessage
 	if raw, ok := step["paths"]; ok {
 		if err := json.Unmarshal(raw, &paths); err != nil {
@@ -101,7 +107,7 @@ func pathsWithProfile(step map[string]json.RawMessage, profile string) error {
 		if path["steps"] == nil {
 			continue
 		}
-		steps, err := withProfile(path["steps"], profile)
+		steps, err := scratchSteps(path["steps"], profile)
 		if err != nil {
 			return err
 		}

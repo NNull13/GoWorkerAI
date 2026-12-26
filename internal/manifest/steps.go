@@ -1,8 +1,10 @@
 package manifest
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -61,6 +63,8 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 		if s.Type == StepTool {
 			// From here on, what it hands over reads like the answer of an agent.
 			w.Steps[i].Output = c.toolOutput(s.Step)
+		} else if s.Type == StepWorkflow {
+			w.Steps[i].Output = sendOutput(s.Step)
 		}
 		if _, ok := first[s.ID]; !ok && s.ID != "" {
 			first[s.ID] = i
@@ -152,13 +156,15 @@ func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, 
 		forbid(errs, path, "from", s.Type, len(s.From) > 0)
 		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
 		validateDecision(errs, w, at, first, order)
+	case StepWorkflow:
+		c.validateSend(errs, path, w, pos, s, first, order)
 	case StepTool:
 		c.validateToolStep(errs, path, w, pos, s, first, order)
 	case "":
 		errs.add(CodeRequired, joinPath(path, "type"), "step type is required")
 	default:
-		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q, %q, %q or %q",
-			s.Type, StepAgent, StepCheck, StepTool, StepApproval, StepDecision)
+		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q, %q, %q, %q or %q",
+			s.Type, StepAgent, StepCheck, StepTool, StepWorkflow, StepApproval, StepDecision)
 	}
 }
 
@@ -178,6 +184,14 @@ func (s Step) validateKeys(errs *Errors, path string) {
 
 	if s.Type != StepTool {
 		forbid(errs, path, "tool", s.Type, s.Tool != "")
+	}
+	if s.Type != StepWorkflow {
+		forbid(errs, path, "workflow", s.Type, s.Workflow != "")
+		forbid(errs, path, "project", s.Type, s.Project != "")
+		forbid(errs, path, "for_each", s.Type, s.ForEach != "")
+		forbid(errs, path, "wait", s.Type, s.Wait != nil)
+	}
+	if s.Type != StepTool && s.Type != StepWorkflow {
 		forbid(errs, path, "with", s.Type, len(s.With) > 0)
 		forbid(errs, path, "on_failure", s.Type, s.OnFailure != "")
 	}
@@ -427,25 +441,41 @@ func isContinuationStatus(f OutputField) bool {
 }
 
 func (o Output) validate(errs *Errors, path string) {
-	fieldsPath := joinPath(path, "fields")
-	switch {
-	case len(o.Fields) == 0:
-		errs.add(CodeRequired, fieldsPath, "output needs at least one field")
-	case len(o.Fields) > MaxInputs:
-		errs.add(CodeTooLarge, fieldsPath, "%d fields declared, more than %d", len(o.Fields), MaxInputs)
+	validateOutputFields(errs, joinPath(path, "fields"), o.Fields, true)
+	if o.MaxBytes < 0 || o.MaxBytes > MaxHandoffBytes {
+		errs.add(CodeTooLarge, joinPath(path, "max_bytes"), "max_bytes %d must be from 1 to %d, or 0 for the default", o.MaxBytes, MaxHandoffBytes)
 	}
-	seen := make(map[string]bool, len(o.Fields))
-	for i, f := range o.Fields {
+}
+
+func validateOutputFields(errs *Errors, fieldsPath string, fields []OutputField, allowLists bool) {
+	switch {
+	case len(fields) == 0:
+		errs.add(CodeRequired, fieldsPath, "output needs at least one field")
+	case len(fields) > MaxInputs:
+		errs.add(CodeTooLarge, fieldsPath, "%d fields declared, more than %d", len(fields), MaxInputs)
+	}
+	seen := make(map[string]bool, len(fields))
+	for i, f := range fields {
 		fieldPath := indexPath(fieldsPath, i)
 		if seen[f.Name] {
 			errs.add(CodeInvalidValue, joinPath(fieldPath, "name"), "field %q is declared more than once", f.Name)
 		}
 		seen[f.Name] = true
 		checkID(errs, joinPath(fieldPath, "name"), f.Name)
-		f.input().validate(errs, fieldPath)
-	}
-	if o.MaxBytes < 0 || o.MaxBytes > MaxHandoffBytes {
-		errs.add(CodeTooLarge, joinPath(path, "max_bytes"), "max_bytes %d must be from 1 to %d, or 0 for the default", o.MaxBytes, MaxHandoffBytes)
+		if allowLists && f.Type == string(workflows.InputList) {
+			if f.MaxItems < 1 || f.MaxItems > workflows.MaxSendItems {
+				errs.add(CodeInvalidValue, joinPath(fieldPath, "max_items"), "max_items must be from 1 to %d", workflows.MaxSendItems)
+			}
+			if f.MaxBytes != 0 || len(f.Enum) != 0 {
+				errs.add(CodeInvalidValue, fieldPath, "a list takes neither max_bytes nor enum")
+			}
+			validateOutputFields(errs, joinPath(fieldPath, "fields"), f.Fields, false)
+		} else {
+			if f.MaxItems != 0 || f.Fields != nil {
+				errs.add(CodeInvalidValue, fieldPath, "max_items and fields apply only to list outputs")
+			}
+			f.input().validate(errs, fieldPath)
+		}
 	}
 }
 
@@ -529,4 +559,108 @@ func (in Input) validate(errs *Errors, path string) {
 		}
 		seen[v] = true
 	}
+}
+
+func sendOutput(s Step) *Output {
+	schema := (workflows.Send{ForEach: s.ForEach, Wait: s.Wait}).Output()
+	out := &Output{MaxBytes: schema.MaxBytes}
+	for _, field := range schema.Fields {
+		out.Fields = append(out.Fields, OutputField{Name: field.Name, Type: string(field.Type), MaxBytes: field.MaxBytes, MaxItems: field.MaxItems})
+	}
+	return out
+}
+
+func (c configDTO) validateSend(errs *Errors, path string, parent Workflow, pos int, s Step, first map[string]int, order ways) {
+	forbid(errs, path, "profile", s.Type, s.Profile != "")
+	forbid(errs, path, "prompt", s.Type, s.Prompt != "")
+	forbid(errs, path, "from", s.Type, len(s.From) != 0)
+	forbid(errs, path, "of", s.Type, len(s.Of) != 0)
+	failure := joinPath(path, "on_failure")
+	switch {
+	case s.OnFailure == "":
+	case s.Wait != nil && !*s.Wait:
+		errs.add(CodeInvalidValue, failure, "on_failure requires waiting for the tasks")
+	case s.OnFailure != onFailureContinue && s.OnFailure != onFailureStop:
+		errs.add(CodeInvalidValue, failure, "on_failure must be stop or continue")
+	}
+	target, ok := c.Workflows[s.Workflow]
+	if !ok {
+		errs.add(CodeInvalidValue, joinPath(path, "workflow"), "unknown workflow %q", s.Workflow)
+		return
+	}
+	projects := parent.Projects
+	if s.Project != "" {
+		projects = []string{s.Project}
+	}
+	for _, project := range projects {
+		if !slices.Contains(target.Projects, project) {
+			errs.add(CodeInvalidValue, joinPath(path, "project"), "workflow %q does not run on project %q", s.Workflow, project)
+		}
+	}
+	var itemFields []OutputField
+	if s.ForEach != "" {
+		source, name, ok := workflows.CutStepField(s.ForEach)
+		index, found := first[source]
+		if ok && found && index < pos && order.sure(source, s.ID) {
+			producer := parent.Steps[index]
+			if producer.Type == StepAgent && producer.Output != nil {
+				for _, field := range producer.Output.Fields {
+					if field.Name == name && field.Type == string(workflows.InputList) {
+						itemFields = field.Fields
+						break
+					}
+				}
+			}
+		}
+		if itemFields == nil {
+			errs.add(CodeInvalidValue, joinPath(path, "for_each"), "%q must name a list field of an earlier agent step that always runs before this step", s.ForEach)
+		}
+	}
+	with := joinPath(path, "with")
+	for _, name := range sortedKeys(s.With) {
+		if _, declared := target.Inputs[name]; !declared {
+			errs.add(CodeInvalidValue, joinPath(with, name), "workflow %q does not take %q", s.Workflow, name)
+		}
+	}
+	for _, name := range sortedKeys(target.Inputs) {
+		field := target.Inputs[name]
+		value, explicit := s.With[name]
+		at := joinPath(with, name)
+		switch {
+		case !explicit:
+			if parent.Inputs[name].Type != field.Type && field.Required {
+				errs.add(CodeRequired, at, "supply %q for workflow %q, or declare a task input of type %s with the same name", name, s.Workflow, field.Type)
+			}
+		case (value.From == "") == (value.Value == nil):
+			errs.add(CodeInvalidValue, at, "say either from or value")
+		case value.Value != nil:
+			raw := fmt.Appendf(nil, `{"field":%s}`, value.Value)
+			schema := []workflows.Input{{Name: "field", Type: workflows.InputType(field.Type), MaxBytes: field.MaxBytes, Enum: field.Enum}}
+			if _, err := workflows.ValidateObject("value", schema, raw, workflows.MaxInputsPayloadBytes); err != nil {
+				errs.add(CodeInvalidValue, at, "value does not match target input %q: %v", name, err)
+			}
+		default:
+			kind, problem := sendSourceKind(parent, pos, s, value.From, first, order, itemFields)
+			if problem != "" {
+				errs.add(CodeInvalidValue, at, "%s", problem)
+			} else if kind != field.Type {
+				errs.add(CodeInvalidValue, at, "%q takes %s, and %s is %s", name, field.Type, value.From, kind)
+			}
+		}
+	}
+}
+
+func sendSourceKind(parent Workflow, pos int, s Step, from string, first map[string]int, order ways, fields []OutputField) (string, string) {
+	if name, ok := strings.CutPrefix(from, "item."); ok && s.ForEach != "" {
+		if _, problem := sourceKind(parent, pos, s.ID, from, first, order); problem == "" {
+			return "", fmt.Sprintf("%q is ambiguous with a step ID; rename that step to use item fields here", from)
+		}
+		for _, field := range fields {
+			if field.Name == name {
+				return field.Type, ""
+			}
+		}
+		return "", fmt.Sprintf("the list item has no field %q", name)
+	}
+	return sourceKind(parent, pos, s.ID, from, first, order)
 }

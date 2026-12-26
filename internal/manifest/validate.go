@@ -3,6 +3,7 @@ package manifest
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -66,6 +67,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	c.Retention.validate(errs)
 	c.Webhooks.validate(errs)
 	if publishing {
+		c.validateSendRoutes(errs)
 		c.validateRailsCeilings(errs)
 		c.validateRailPaths(errs)
 		c.validateCheckPrograms(errs)
@@ -168,5 +170,64 @@ func checkText(errs *Errors, path, s string, limit int, singleLine bool) {
 	forbidden := func(r rune) bool { return r == 0 || (singleLine && unicode.IsControl(r)) }
 	if strings.IndexFunc(s, forbidden) >= 0 {
 		errs.add(CodeInvalidValue, path, "text contains a forbidden control character")
+	}
+}
+
+func (c configDTO) validateSendRoutes(errs *Errors) {
+	var grants []string
+	for _, tool := range c.Tools {
+		if tool.Kind == "hub" && tool.Name == workflows.TaskSubmitTool {
+			grants = append(grants, tool.Workflows...)
+		}
+	}
+	edges := make(map[string][]string)
+	for _, id := range sortedKeys(c.Workflows) {
+		for _, step := range c.Workflows[id].flat("") {
+			switch step.Type {
+			case StepWorkflow:
+				edges[id] = append(edges[id], step.Workflow)
+				if slices.Contains(grants, id) {
+					errs.add(CodeConflict, joinPath("workflows", id), "workflow %q is in a task.submit grant and cannot send work to workflow %q", id, step.Workflow)
+				}
+			case StepAgent:
+				if slices.ContainsFunc(c.stepCandidates(step.Step), func(candidate stepCandidate) bool {
+					return slices.Contains(c.Profiles[candidate.profile].Tools, workflows.TaskSubmitTool)
+				}) {
+					edges[id] = append(edges[id], grants...)
+				}
+			}
+		}
+	}
+	longest := make(map[string][]string)
+	visiting := make(map[string]int)
+	var visit func(string, []string) []string
+	visit = func(id string, route []string) []string {
+		if at, ok := visiting[id]; ok {
+			cycle := append(slices.Clone(route[at:]), id)
+			errs.add(CodeConflict, joinPath("workflows", id), "workflow launch cycle: %s", strings.Join(cycle, " -> "))
+			return nil
+		}
+		if known := longest[id]; known != nil {
+			return known
+		}
+		visiting[id] = len(route)
+		route = append(route, id)
+		var tail []string
+		for _, next := range edges[id] {
+			if _, ok := c.Workflows[next]; !ok {
+				continue
+			}
+			if candidate := visit(next, route); len(candidate) > len(tail) {
+				tail = candidate
+			}
+		}
+		delete(visiting, id)
+		longest[id] = append([]string{id}, tail...)
+		return longest[id]
+	}
+	for _, id := range sortedKeys(c.Workflows) {
+		if route := visit(id, nil); len(route) > 4 {
+			errs.add(CodeConflict, joinPath("workflows", id), "more than 3 levels of workflow launches: %s", strings.Join(route, " -> "))
+		}
 	}
 }

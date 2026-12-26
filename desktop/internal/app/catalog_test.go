@@ -127,3 +127,15 @@ func TestConfigTreatsNotFoundAsUnconfiguredAndCachesRevision(t *testing.T) {
 		t.Fatalf("GET /config calls = %d, want 2 (1 before apply + 1 cached)", calls)
 	}
 }
+
+func TestWorkflowFormDecodesSend(t *testing.T) {
+	t.Parallel()
+	var form workflowForm
+	if err := json.Unmarshal([]byte(`{"steps":[{"id":"send","type":"workflow","workflow":"implement","project":"api","for_each":"split.tasks","wait":false}]}`), &form); err != nil {
+		t.Fatal(err)
+	}
+	step := form.Steps[0]
+	if step.Kind != "workflow" || step.Workflow != "implement" || step.Project != "api" || step.ForEach != "split.tasks" || step.Wait == nil || *step.Wait {
+		t.Fatalf("send form = %+v", step)
+	}
+}

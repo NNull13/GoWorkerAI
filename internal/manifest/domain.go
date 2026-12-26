@@ -300,8 +300,14 @@ func (s Step) domain(profile workflows.Profile) workflows.Step {
 	if s.Rework != nil {
 		step.Rework = s.Rework.normalized().domain()
 	}
+	if s.Type == StepWorkflow {
+		step.Send = &workflows.Send{Workflow: s.Workflow, Project: s.Project, ForEach: s.ForEach, Wait: s.Wait, OnFailure: s.OnFailure}
+		step.Output = step.Send.Output()
+	}
 	if s.Type == StepTool {
 		step.Tool, step.GoOn = s.Tool, s.OnFailure == onFailureContinue
+	}
+	if s.Type == StepTool || s.Type == StepWorkflow {
 		for name, value := range s.With {
 			if step.With == nil {
 				step.With = make(map[string]workflows.Value, len(s.With))
@@ -329,12 +335,18 @@ func (c StepContext) domain() *workflows.StepContext {
 func (o Output) domain() *workflows.Output {
 	out := workflows.Output{MaxBytes: o.MaxBytes}
 	for _, f := range o.Fields {
-		out.Fields = append(out.Fields, workflows.Input{
-			Name: f.Name, Type: workflows.InputType(f.Type), Required: f.Required,
-			MaxBytes: f.MaxBytes, Enum: cloneStrings(f.Enum),
-		})
+		out.Fields = append(out.Fields, f.domain())
 	}
 	return &out
+}
+
+func (f OutputField) domain() workflows.Input {
+	field := workflows.Input{Name: f.Name, Type: workflows.InputType(f.Type), Required: f.Required,
+		MaxBytes: f.MaxBytes, Enum: cloneStrings(f.Enum), MaxItems: f.MaxItems}
+	for _, item := range f.Fields {
+		field.Fields = append(field.Fields, item.domain())
+	}
+	return field
 }
 
 const implicitCheckSuffix = ".check"

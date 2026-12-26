@@ -182,3 +182,33 @@ func TestAutonomyPauseAdmitsNoChildAfterItReturns(t *testing.T) {
 		t.Fatalf("children admitted after the pause returned: %d at pause, %d at the end", len(atPause), len(final))
 	}
 }
+
+func TestAgentCanReadWorkflowChildOfItsTask(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h, _, parent, other, catalog := hubtest.SubmitTestHub(t, `{"name":"task.submit","kind":"hub","workflows":["child"]}`)
+	session := hubtest.BindTestSession(t, h, parent, catalog)
+	for _, tt := range []struct {
+		name, parentID, source string
+		allowed                bool
+	}{
+		{"workflow child", parent.ID, tasks.SourceWorkflow, true},
+		{"other parent", other.ID, tasks.SourceWorkflow, false},
+		{"recovery child", parent.ID, "recovery", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			child, _, err := h.Submit(ctx, storage.Request{Workflow: "child", Project: parent.Project, Inputs: json.RawMessage(`{}`), ParentTaskID: tt.parentID, Source: tt.source, Key: tt.name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, source, err := h.AgentTaskStatus(ctx, session, child.ID)
+			if tt.allowed {
+				if err != nil || got.ID != child.ID || source != tasks.SourceWorkflow {
+					t.Fatalf("status = %+v, %q, %v", got, source, err)
+				}
+			} else if !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("status error = %v", err)
+			}
+		})
+	}
+}

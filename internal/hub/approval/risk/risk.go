@@ -165,9 +165,9 @@ func matchSegments(pattern, name []string) bool {
 	return len(name) == 0
 }
 
-// Confined reports whether the agent steps before a gate ran without the
-// network or effect tools, each edit-capable step declared the paths it
-// touches, and every changed path lies inside them. A touch ending in "/"
+// Confined reports whether the steps before a gate used only local work
+// with no network, effect tools or workflow sends, and every changed path
+// lies within the paths declared by the editing steps. A touch ending in "/"
 // covers its descendants.
 func Confined(cfg workflows.Catalog, steps []workflows.Step, inputs json.RawMessage, change patch.Change) bool {
 	if change.Unread {
@@ -179,7 +179,7 @@ func Confined(cfg workflows.Catalog, steps []workflows.Step, inputs json.RawMess
 	}
 	var touches []string
 	for _, step := range steps {
-		if step.Kind == workflows.StepTool && effects[step.Tool] {
+		if step.Kind == workflows.StepWorkflow || (step.Kind == workflows.StepTool && effects[step.Tool]) {
 			return false
 		}
 		if step.Kind != workflows.StepAgent {

@@ -21,6 +21,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/models"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/output"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/guard"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/intake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/signals"
@@ -48,6 +49,7 @@ type Runner struct {
 	Catalogs    *catalogs.Catalogs
 	Chooser     *models.Chooser
 	Coordinator *coordination.Coordinator
+	Intake      *intake.Intake
 	Deliverer   *delivery.Deliverer
 	Guard       *guard.Guard
 	History     *evidence.History
