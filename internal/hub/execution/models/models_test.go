@@ -479,6 +479,55 @@ func TestAlternateTakesOverWhenAProviderRunsOut(t *testing.T) {
 	}
 }
 
+// A provider that is signed out hands the work over like one without quota. Only when no provider
+// is left does the task wait, for a person or for the quota that renews first.
+func TestAlternateTakesOverWhenAProviderIsSignedOut(t *testing.T) {
+	renews := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
+	signedOut := agents.LoginRequired("Please run /login")
+	for _, tt := range []struct {
+		name   string
+		second error
+		status tasks.Status
+		reason string
+		resume time.Time
+	}{
+		{"the other one works", nil, tasks.AwaitingApproval, "", time.Time{}},
+		{"both signed out", signedOut, tasks.Paused, tasks.PauseLoginRequired, time.Time{}},
+		{"the other one has no quota", &agents.QuotaError{Scope: agents.QuotaProvider, ResumeAt: renews}, tasks.Paused, tasks.PauseProviderLimit, renews},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := hubtest.OpenStore(t)
+			specs := append(hubtest.Adapters(), manifest.Adapter{Name: "fake-b"})
+			h := hub.New(hub.Deps{Store: db, Workspace: &hubtest.AcceptanceWorkspace{Diff: []byte("changed")}, StateDir: t.TempDir(), Specs: specs,
+				NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+					return hubtest.FuncAgent(func(context.Context, agents.Step, func(agents.Event)) (agents.Result, error) {
+						switch name {
+						case agents.Fake:
+							return agents.Result{}, signedOut
+						case "fake-b":
+							return agents.Result{Output: "done"}, tt.second
+						}
+						return agents.Result{Output: "check passed"}, nil
+					}), nil
+				}})
+			hubtest.StartHub(t, h)
+			config := strings.Replace(sharedConfig("fallback"), `{"id":"review","type":"agent","role":"reviewer","cross_provider":true},`, "", 1)
+			config = strings.Replace(config, `"of":["implement","review"],"revise":"implement"`, `"of":["implement"]`, 1)
+			if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+				t.Fatal(err)
+			}
+			task := hubtest.WaitForStatus(t, db, hubtest.SubmitRoute(t, h).ID, tt.status)
+			if task.Reason != tt.reason || !task.ResumeAt.Equal(tt.resume) {
+				t.Fatalf("task = %s until %v, want %s until %v", task.Reason, task.ResumeAt, tt.reason, tt.resume)
+			}
+			events, err := db.Events(t.Context(), task.ID, tasks.ModelFallback)
+			if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"reason":"login_required"`) || strings.Contains(string(events[0].Data), "resume_at") {
+				t.Fatalf("fallback events = %+v, %v", events, err)
+			}
+		})
+	}
+}
+
 func TestTaskWaitsWhenEveryAlternateRanOut(t *testing.T) {
 	db, agentsFor := hubtest.OpenStore(t), hubtest.NewMemberAgents(false)
 	h := hubtest.TeamHub(t, db, t.TempDir(), agentsFor)

@@ -594,6 +594,8 @@ recognized), the task does not fail. It pauses with the reason `login_required`
 and no resume time, keeps its workspace, and records a `paused` event. Log
 in again with the provider's command (`claude auth login`, `codex login`, or
 `agy login`), then run `goworker resume` to queue the paused tasks again.
+With `alternates`, the next provider goes on instead, and the task pauses for
+this reason only when every provider of the profile is signed out.
 
 When an agent step fails with an error the adapter does not recognize, the hub
 runs that provider's connection check once, the same check

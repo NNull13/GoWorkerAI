@@ -364,7 +364,8 @@ func latestSteps(steps []workflows.Step, latest map[string]workflows.StepEvidenc
 }
 
 // runWithFallback runs an agent step of a profile with several models or
-// adapters, and runs it again with the next one while one stops at its usage limit.
+// adapters, and runs it again with the next one while one stops at its usage limit or is
+// signed out.
 func (r *TaskRun) runWithFallback(ctx context.Context, run StepRun, profile workflows.Profile, checkpoint string, newStream func() *output.Step) (workflows.StepEvidence, string, error) {
 	excluded := ""
 	if run.Step.CrossProvider {
@@ -380,12 +381,20 @@ func (r *TaskRun) runWithFallback(ctx context.Context, run StepRun, profile work
 			return workflows.StepEvidence{}, "", err
 		}
 		data, err := run.Run(ctx)
-		if !errors.Is(err, agents.ErrQuota) || errors.Is(err, agents.ErrUncertain) {
+		signedOut := errors.Is(err, agents.ErrLoginRequired) && len(profile.Alternates) > 0
+		if !errors.Is(err, agents.ErrQuota) && !signedOut || errors.Is(err, agents.ErrUncertain) {
 			return data, run.Stream.ReviseSession, err
 		}
-		key, window := r.Runner.Monitor.MarkQuota(run.Stream.Choice.Adapter, run.Stream.Choice.Model, err)
 		if refused == nil {
 			refused = make(map[providers.QuotaKey]providers.QuotaWindow)
+		}
+		var key providers.QuotaKey
+		var window providers.QuotaWindow
+		if signedOut {
+			// Only this step skips it: a person can sign in at any moment.
+			key, window = r.Runner.Monitor.SignedOut(run.Stream.Choice.Adapter, err)
+		} else {
+			key, window = r.Runner.Monitor.MarkQuota(run.Stream.Choice.Adapter, run.Stream.Choice.Model, err)
 		}
 		refused[key] = window
 		for len(r.output.Pending) > 0 {

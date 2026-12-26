@@ -106,7 +106,10 @@ function actorText(actor) {
 function modelEventText({ kind, data }) {
   const named = (provider, model) => [provider && providerName(provider), model].filter(Boolean).join(" · ");
   if (kind === "model_selected") return named(data?.provider, data?.model);
-  if (kind === "model_fallback") return `${named(data?.from_provider, data?.from)} → ${named(data?.to_provider, data?.to)}`;
+  if (kind === "model_fallback") {
+    const why = t(data?.reason === "login_required" ? "model.why.login" : "model.why.quota", { name: named(data?.from_provider, data?.from) });
+    return `${why} → ${named(data?.to_provider, data?.to)}`;
+  }
   return undefined;
 }
 

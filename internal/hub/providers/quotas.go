@@ -9,6 +9,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 // An empty model key denotes a provider-wide limit.
@@ -18,6 +19,8 @@ type QuotaKey struct{ Adapter, Model string }
 type QuotaWindow struct {
 	start, End time.Time
 	Reason     string
+	// Login is why the provider refused, when it is signed out.
+	Login error
 }
 
 type modelQuotas struct {
@@ -70,6 +73,12 @@ func (h *Monitor) MarkQuota(adapter, model string, cause error) (QuotaKey, Quota
 	key := QuotaKey{adapter, model}
 	h.quotas.remember(key, window)
 	return key, window
+}
+
+// SignedOut is the window of a provider that needs a person to sign in. Nothing remembers it.
+func (h *Monitor) SignedOut(adapter string, cause error) (QuotaKey, QuotaWindow) {
+	now := h.Now()
+	return QuotaKey{adapter, ""}, QuotaWindow{start: now, End: now.Add(DefaultQuotaPause), Reason: tasks.PauseLoginRequired, Login: cause}
 }
 
 // KeepQuotas remembers the windows that only the pauses of stored tasks tell, for

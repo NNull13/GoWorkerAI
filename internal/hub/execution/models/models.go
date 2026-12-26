@@ -46,7 +46,7 @@ type Fallback struct {
 	To           string    `json:"to"`
 	Reason       string    `json:"reason"`
 	Scope        string    `json:"scope"`
-	ResumeAt     time.Time `json:"resume_at"`
+	ResumeAt     time.Time `json:"resume_at,omitzero"`
 }
 
 // ChoiceName names a choice among those of its profile: by its model when they
@@ -73,7 +73,7 @@ func (h *Chooser) ChooseModel(ctx context.Context, task tasks.Task, profile work
 		return err
 	}
 	for key, window := range refused {
-		if window.End.After(windows[key].End) {
+		if window.End.After(windows[key].End) || window.Login != nil {
 			windows[key] = window
 		}
 	}
@@ -104,9 +104,14 @@ func (h *Chooser) ChooseModel(ctx context.Context, task tasks.Task, profile work
 			continue
 		}
 		skipped = append(skipped, ChoiceName(profile, choice))
-		if earliest.End.IsZero() || window.End.Before(earliest.End) {
+		if earliest.End.IsZero() || earliest.Login != nil && window.Login == nil ||
+			(earliest.Login == nil) == (window.Login == nil) && window.End.Before(earliest.End) {
 			earliest = window
 		}
+	}
+	if len(available) == 0 && earliest.Login != nil {
+		// Time does not sign anyone in, so the task waits for a person.
+		return earliest.Login
 	}
 	if len(available) == 0 {
 		stream.Attempt.Quota = storage.QuotaNotice{Provider: cmp.Or(sticky.Adapter, profile.Adapter), Model: sticky.Model, Reason: earliest.Reason, Exhausted: skipped}
@@ -120,6 +125,9 @@ func (h *Chooser) ChooseModel(ctx context.Context, task tasks.Task, profile work
 	if kept {
 		change := Fallback{Member: stream.Member, Profile: profile.ID, FromProvider: sticky.Adapter, From: sticky.Model,
 			ToProvider: chosen.Adapter, To: chosen.Model, Reason: "quota_limit", Scope: agents.QuotaModel, ResumeAt: stickyQuota.End.UTC()}
+		if stickyQuota.Login != nil {
+			change.Reason, change.ResumeAt = stickyQuota.Reason, time.Time{}
+		}
 		if chosen.Adapter != sticky.Adapter {
 			change.Scope = agents.QuotaProvider
 		}
