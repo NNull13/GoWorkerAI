@@ -20,6 +20,14 @@ const short = (runs) => runs.map((r) => r.who + ":" + r.state + ":" + r.round + 
 const ada = ["member_assigned", 0, {member: "ada"}], rex = ["member_assigned", 2, {member: "rex"}];
 const made = ["step_completed", 0], reviewed = ["step_completed", 2], asked = ["awaiting_approval", 3];
 
+const switched = run("awaiting_approval", 3, story(
+  ada, ["model_selected", 0, { provider: "fake" }],
+  ["model_fallback", 0, { from_provider: "fake", to_provider: "claude" }],
+  ["model_fallback", 0, { from_provider: "claude", to_provider: "claude" }], made,
+  ["member_assigned", 2, { member: "rex", provider: "codex" }], reviewed, asked,
+));
+assert.deepEqual(switched.map(({ providers }) => providers), [["fake", "claude"], ["codex"], undefined]);
+
 const auto = (outcome, facts = []) => ["approval_auto", 0, {outcome, facts}];
 const byRules = {actor: {kind: "auto"}};
 assert.equal(short(run("succeeded", 4, story(ada, made, rex, reviewed, asked, auto("approve"), ["approval_approved", 3, byRules], ["succeeded", 4]))),

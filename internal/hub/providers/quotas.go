@@ -72,6 +72,16 @@ func (h *Monitor) MarkQuota(adapter, model string, cause error) (QuotaKey, Quota
 	return key, window
 }
 
+// KeepQuotas remembers the windows that only the pauses of stored tasks tell, for
+// when one of those tasks goes on before its window ends.
+func (h *Monitor) KeepQuotas(ctx context.Context) error {
+	windows, err := h.QuotaWindows(ctx, h.Now())
+	for key, window := range windows {
+		h.quotas.remember(key, window)
+	}
+	return err
+}
+
 // ModelStates returns model quota state in the caller's configuration order.
 func (h *Monitor) ModelStates(adapter string, models []string) []client.ModelQuota {
 	return modelStates(h.quotas.snapshot(h.Now()), adapter, models)

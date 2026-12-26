@@ -10,10 +10,14 @@ function runName(run) {
   return ["member", "tool", "workflow"].includes(run.kind) ? run.who : t(`relay.${run.kind}`);
 }
 
+function runProviders(run) {
+  return (run.providers ?? []).map(providerName).join(" → ");
+}
+
 // runWords says a turn in one line: the name, how it ended, how long it took, and why it came back.
 function runWords(run) {
   const state = run.kind === "you" && run.state === "failed" ? "rejected" : run.state;
-  return [runName(run), t(`relay.state.${state}`), runTime(run), run.reason].filter(Boolean).join(" · ");
+  return [runName(run), runProviders(run), t(`relay.state.${state}`), runTime(run), run.reason].filter(Boolean).join(" · ");
 }
 
 function runTime(run) {
@@ -22,13 +26,15 @@ function runTime(run) {
   return run.fixes ? [time, tn("relay.fixes", { count: run.fixes })].filter(Boolean).join(" · ") : time;
 }
 
-function runBlock(run, { late = false } = {}) {
+function runBlock(run, { late = false, showProviders = false } = {}) {
   const block = element("span", `run is-${run.state}${late && run.state === "live" ? " is-late" : ""}`);
   block.title = runWords(run);
   const initial = element("span", "run-initial", run.kind === "member" ? runName(run).slice(0, 1).toUpperCase() : undefined);
   initial.setAttribute("aria-hidden", "true");
   if (run.kind !== "member") initial.append(icon(run.kind));
   block.append(initial, element("span", "run-name", runName(run)));
+  const providers = showProviders ? runProviders(run) : "";
+  if (providers) block.append(element("span", "run-time", providers));
   const time = runTime(run);
   if (time) block.append(element("span", "run-time numeric", time));
   if (runIcons[run.state]) block.append(icon(runIcons[run.state]));

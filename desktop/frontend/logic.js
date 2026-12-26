@@ -3533,6 +3533,12 @@
       runs.push(open);
     };
     const lastOf = (step) => runs.findLast((run) => run.kind === "member" && run.step === step);
+    const noteProviders = (run, ...providers) => {
+      if (!run) return;
+      for (const provider of providers) {
+        if (provider && run.providers?.at(-1) !== provider) (run.providers ??= []).push(provider);
+      }
+    };
     const back = (run, reason = "") => {
       if (!run || run.state === "back") return;
       run.state = "back";
@@ -3552,6 +3558,13 @@
             Object.assign(open, { who: data.member, state: "live" });
             since = time;
           } else start({ who: data.member, step: event.step }, time);
+          noteProviders(open, data.provider);
+          break;
+        case "model_selected":
+          noteProviders(lastOf(event.step), data.provider);
+          break;
+        case "model_fallback":
+          noteProviders(lastOf(event.step), data.from_provider, data.to_provider);
           break;
         case "workflow_sending": case "tasks_sent":
           if (sends(type) && !(open?.kind === type && open.step === event.step)) start({ who: targetOf(steps[event.step]), kind: type, step: event.step }, time);

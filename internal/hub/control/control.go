@@ -17,6 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/signals"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -33,6 +34,7 @@ type Control struct {
 	Files         statedir.Dir
 	Notify        *signals.Notifier
 	Catalogs      *catalogs.Catalogs
+	Monitor       *providers.Monitor
 	Deliverer     *delivery.Deliverer
 	History       *evidence.History
 	GitLock       *sync.Mutex
@@ -355,6 +357,10 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	}
 	if err := continues(pinned, next, task, taken); err != nil {
 		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s cannot move to the published configuration: %v", id, err)
+	}
+	// The step must not try again the provider whose limit paused it.
+	if err := h.Monitor.KeepQuotas(ctx); err != nil {
+		return tasks.Task{}, err
 	}
 	task, err = h.Store.Repin(ctx, id, active.ID)
 	if err == nil {

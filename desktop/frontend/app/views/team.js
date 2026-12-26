@@ -805,7 +805,10 @@ function initTeamView() {
     teamDrawerState = null;
     const targetMember = state?.savedMemberName || state?.memberName || "";
     let focusTarget = null;
-    if (targetMember) {
+    if ($("panel-team").hidden) {
+      // A task opened the editor: go back to its button, or to the one that took its place.
+      focusTarget = state?.triggerEl?.isConnected ? state.triggerEl : $("task-stop-banner").querySelector("button");
+    } else if (targetMember) {
       for (const btn of $("team-grid").querySelectorAll(".member-edit-button")) {
         if (btn.dataset.editMember === targetMember) {
           focusTarget = btn;
@@ -816,7 +819,7 @@ function initTeamView() {
     if (!focusTarget && state?.triggerEl?.isConnected) {
       focusTarget = state.triggerEl;
     }
-    if (!focusTarget && !$("team-grid").hidden) {
+    if (!focusTarget && !$("panel-team").hidden && !$("team-grid").hidden) {
       focusTarget = $("team-add-card");
     }
     focusTarget?.focus();

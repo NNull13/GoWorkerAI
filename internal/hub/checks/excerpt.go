@@ -32,15 +32,15 @@ const (
 )
 
 // Excerpt returns the output to keep of a failed check that printed body, given
-// the end of it, already bounded. The end is not enough when the check goes on
-// printing after a failure, so the lines that report one go first, in at most
-// half of process.OutputLimit, and the end takes the rest.
+// the end of it, already bounded. In a long output a failure is hard to find even
+// near the end, so the lines that report one go first, in at most half of
+// process.OutputLimit, and the end takes the rest.
 func Excerpt(body, end string) string {
 	if len(body) <= process.OutputLimit {
 		return end
 	}
 	room := process.OutputLimit/2 - len(failureHeading) - len("\n") - len(endHeading)
-	found := failureExcerpt(body[:len(body)-process.TailLimit], room)
+	found := failureExcerpt(body, room)
 	if found == "" {
 		return end
 	}
@@ -59,7 +59,7 @@ func RepairExcerpt(body, kept string) string {
 	if len(body) <= process.OutputLimit {
 		return end
 	}
-	found := failureExcerpt(body[:len(body)-process.TailLimit], failureLimit)
+	found := failureExcerpt(body[:len(body)-min(len(end), len(body))], failureLimit)
 	if found == "" {
 		return end
 	}

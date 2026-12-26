@@ -93,6 +93,7 @@ func TestExcerpt(t *testing.T) {
 		want       []string // in this order
 	}{
 		{"failure at the start of a long output", goFail + noise, true, []string{failureHeading + goFail, endHeading}},
+		{"failure near the end of a long output", noise + goFail + "FAIL\n", true, []string{failureHeading + goFail, endHeading, goFail}},
 		{"short output", goFail + "FAIL\n", false, nil},
 		{"long output without a failure line", noise, false, nil},
 		{"multibyte text", "error: " + multibyte + goFail + multibyte, true, []string{failureHeading + "error: ñandú€", endHeading}},
@@ -146,5 +147,15 @@ func TestRepairExcerptDoesNotRepeatTheKeptOne(t *testing.T) {
 	_, end, _ := strings.Cut(kept, endHeading)
 	if !strings.HasSuffix(got, "\n"+endHeading+end) || !strings.Contains(got, "error: later") {
 		t.Errorf("repair output = %q, want the larger excerpt and the end", got)
+	}
+}
+
+// What the shorter end leaves out must reach the repair in the lines before it.
+func TestRepairExcerptKeepsAFailureNearTheEnd(t *testing.T) {
+	const goFail = "--- FAIL: TestApply (0.25s)\n    main_test.go:1177: revision stayed\n"
+	body := strings.Repeat("noise\n", 1000) + goFail + strings.Repeat("noise\n", 500)
+	got := RepairExcerpt(body, Excerpt(body, process.Clip(body, process.OutputLimit)))
+	if strings.Count(got, goFail) != 1 {
+		t.Fatalf("repair output = %q, want the failure once", got)
 	}
 }

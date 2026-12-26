@@ -210,22 +210,21 @@ func TestLimitBannerOffersTheNewConfiguration(t *testing.T) {
 	runNode(t, fakeWindow+`
 const logic = require(process.argv[1]);
 for (const [name, reason, active, hint, button] of [
-  ["same configuration", "provider_limit", "r1", "task.banner.paused_sooner", false],
-  ["new configuration", "provider_limit", "r2", "task.banner.paused_changed", true],
-  ["spent budget", "budget", "r2", undefined, false],
+  ["same configuration", "provider_limit", "r1", "task.banner.paused_sooner", "ada"],
+  ["new configuration", "provider_limit", "r2", "task.banner.paused_changed", "./tasks/t_1/repin"],
+  ["spent budget", "budget", "r2", undefined, undefined],
 ]) {
   const { context, $ } = makeWindow();
   const sent = [];
-  Object.assign(context, { GoWorkerLogic: logic, sendAction: (path) => sent.push(path), setInterval: () => 1, clearInterval() {}, timestamp: () => "", formatDate: () => "" });
+  const events = new Map([["t_1", [{ kind: "member_assigned", data: { member: "ada" } }]]]);
+  Object.assign(context, { GoWorkerLogic: logic, taskEvents: events, loadTeam() {}, openTeamDrawer: (name) => sent.push(name), sendAction: (path) => sent.push(path), setInterval: () => 1, clearInterval() {}, timestamp: () => "", formatDate: () => "" });
   load(context, process.argv[2], process.argv[3]);
   context.task = { id: "t_1", status: "paused", reason, revision: "r1" };
   context.active = active;
   vm.runInContext("var quotaCountdownTimer = null, currentSnapshot = {hub: {revision: active}}; renderStopBanner(task)", context);
   const [, text, action] = $("task-stop-banner").children;
   assert.equal(text?.textContent, hint, name);
-  assert.equal(Boolean(action), button, name);
-  action?.onclick();
-  assert.deepEqual(sent, button ? ["./tasks/t_1/repin"] : [], name);
+  Promise.resolve(action?.onclick()).then(() => assert.equal(sent[0], button, name));
 }
 `, "logic.js", "app/ui.js", "app/views/task.js")
 }

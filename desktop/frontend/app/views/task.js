@@ -238,6 +238,17 @@ function repinButton(task, className) {
   return button;
 }
 
+// memberButton opens the settings of a member over the task that waits for it.
+function memberButton(name) {
+  const button = element("button", "action-button", t("task.banner.edit_member", { name }));
+  button.type = "button";
+  button.onclick = async () => {
+    await loadTeam();
+    openTeamDrawer(name, button);
+  };
+  return button;
+}
+
 function renderStopBanner(task) {
   const node = $("task-stop-banner");
   node.replaceChildren();
@@ -276,7 +287,9 @@ function renderStopBanner(task) {
       const active = currentSnapshot?.hub?.revision;
       const changed = Boolean(active) && active !== task.revision;
       node.append(element("p", "stop-banner-reason", t(changed ? "task.banner.paused_changed" : "task.banner.paused_sooner")));
+      const member = (taskEvents.get(task.id) ?? []).findLast((event) => event.kind === "member_assigned")?.data?.member;
       if (changed) node.append(repinButton(task, "action-button"));
+      else if (member) node.append(memberButton(member));
     }
     return;
   }

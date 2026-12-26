@@ -42,7 +42,7 @@ function storyRound(task, runs, round, numbered) {
   const line = element("div", "relay");
   for (const [index, run] of runs.entries()) {
     if (run.round !== round) continue;
-    const block = runBlock(run);
+    const block = runBlock(run, { showProviders: true });
     if (!(run.kind === "member" || run.text) || run.state === "todo") {
       block.append(element("span", "sr-only", t(`relay.state.${run.state}`)));
       line.append(block);

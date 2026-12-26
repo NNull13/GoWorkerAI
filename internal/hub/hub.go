@@ -146,7 +146,7 @@ func New(deps Deps) *Hub {
 		CheckSlots: checkSlots, GitLock: git, Stopping: h.stopping, RetryEvery: h.MaintenanceEvery,
 	}
 	h.Control = &control.Control{
-		Store: db, Workspaces: ws, Files: h.files, Notify: h.notify, Catalogs: h.Catalogs, Deliverer: h.Deliverer, History: h.History, GitLock: git, PolicyLock: h.policy, AdmissionLock: &h.Admission,
+		Store: db, Workspaces: ws, Files: h.files, Notify: h.notify, Catalogs: h.Catalogs, Monitor: h.Monitor, Deliverer: h.Deliverer, History: h.History, GitLock: git, PolicyLock: h.policy, AdmissionLock: &h.Admission,
 	}
 	h.Coordinator = &coordination.Coordinator{Store: db, Now: now, Notify: h.notify, Catalogs: h.Catalogs, Switch: h.Switch, Deliverer: h.Deliverer}
 	h.Poller = &triggering.Poller{

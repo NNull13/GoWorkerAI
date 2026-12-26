@@ -116,7 +116,7 @@ func TestAllModelsExhaustedResumeAtEarliestReset(t *testing.T) {
 }
 
 // A person need not wait for the limit: with another model published, the task
-// goes on from its partial work.
+// goes on from its partial work and does not try the refused one again.
 func TestRepinGoesOnBeforeTheLimitEnds(t *testing.T) {
 	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	c := hubtest.StartContinueHub(t, hubtest.ContinueConfig(1, `,"model":"a"`), hubtest.Sequence(
@@ -132,7 +132,7 @@ func TestRepinGoesOnBeforeTheLimitEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Publish(t.Context(), []byte(hubtest.ContinueConfig(1, `,"model":"b"`)), active.ID, true); err != nil {
+	if _, err := c.Publish(t.Context(), []byte(hubtest.ContinueConfig(1, `,"models":["a","b"]`)), active.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Repin(t.Context(), task.ID); err != nil {
