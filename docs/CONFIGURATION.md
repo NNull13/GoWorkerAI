@@ -1027,11 +1027,13 @@ A `parallel` step runs two to eight branches at the same time, each in its own w
 
 **How it runs.** Each branch is a child task on the configuration revision of the parent. It starts from the files as the parent has them, including changes that are not committed, but without the files that Git ignores. The [setup command](#projects) runs in each branch that needs it. A branch does not wait for start approval, is not delivered by itself and starts no triggers; its work goes on with the parent. If a review sends the parent back to a step before the parallel step, the branches run again.
 
+When a new configuration changes what a branch is allowed to do, that branch pauses like any task. You can move it alone to the new configuration while that one still has the branch. Otherwise, cancel the parent and submit it again.
+
 **The join.** The parent gives up its slot while it waits. When all branches have ended, the changes of those that succeeded are combined in the order of the file. With `stop`, a branch that did not succeed fails the parent once the others have ended. With `continue`, the parent goes on without its changes.
 
 The join refuses, also with `continue`, in these cases:
 
-- Two branches change the same part of a file. The parent fails with `branch_conflict`, the names of the files and the Git branches that keep the work. Its workspace stays as it was.
+- Two branches change the same part of a file. The parent fails with `branch_conflict`, the names of the files and the Git branches that keep the work. Its workspace stays as it was. When the parent succeeds, the Git branches of the joined work are deleted.
 - A branch changes a submodule.
 - A file that Git ignores in the parent's workspace is where a branch adds one. It is not overwritten.
 

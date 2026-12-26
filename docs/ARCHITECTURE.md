@@ -152,7 +152,7 @@ Each task works in its own Git repository, checked out detached at the commit th
 
 - The repository lives in the workspace directory. It reads the objects of the project in place through Git alternates, so creating it copies only the files of the checkout.
 - It has no remote and no hook. It has a copy of the branch it starts from and of the tags in that history, and no other ref. Of the project settings it keeps only the identity and the line endings.
-- While the workspace exists, a ref under `refs/goworker/` in the project keeps the starting commit from being pruned.
+- While the workspace exists, a ref under `refs/goworker/` in the project keeps the starting commit from being pruned. The Git processes that change these refs or create a workspace hold a lock on the Git directory of the project. After a daemon is killed, the next one waits for the Git that still runs. A file system without `flock` has no such wait.
 - The daemon never opens the repository of a workspace once it exists. Evidence and delivery read the workspace files through the project's own repository with a temporary index. Nothing an agent does with Git in its workspace changes them.
 - Git runs with an argument vector and the allowlisted environment, so filters never see daemon secrets. It runs no hooks.
 - Agent adapters start commands the same way. Each command runs in its own process group with bounded output, a deadline and signal escalation.

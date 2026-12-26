@@ -131,10 +131,9 @@ func (o *operator) checkRepository(ctx context.Context, env []string, project, r
 		switch {
 		case ref == "refs/heads/"+branch:
 		case ofTask && o.replaced(task):
-			// The crash came between the branch and the success of the task.
+			// The crash came between the branch and the success of the task, or
+			// the task was a parallel branch of one that failed.
 			o.report.StrayBranches++
-		case ofTask && slices.ContainsFunc(o.jobs, func(j *job) bool { return j.workflow == hasBranches && slices.Contains(j.children, task) }):
-			o.report.ChildBranches++
 		default:
 			o.report.find("%s keeps %s", project, ref)
 		}

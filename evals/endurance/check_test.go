@@ -29,7 +29,7 @@ func TestCheckRepository(t *testing.T) {
 		{"file missing", append(append(merge(done), merge(other)...), "remove "+done), "the file of p0-000001 is not in the checkout"},
 		{"branch of a replaced task", append(append(merge(done), merge(other)...), "branch goworker/t_0"), ""},
 		{"branch of a delivered task", append(append(merge(done), merge(other)...), "branch goworker/t_1"), "keeps refs/heads/goworker/t_1"},
-		{"branch of a parallel branch", append(append(merge(done), merge(other)...), "branch goworker/t_8"), ""},
+		{"branch of a joined part", append(append(merge(done), merge(other)...), "branch goworker/t_8"), "p0 keeps refs/heads/goworker/t_8"},
 		{"lost part", append(append(merge(done), merge(other)...), "remove p0-000006-2"), "the file of p0-000006-2 is not in the checkout"},
 		{"snapshot ref", append(append(merge(done), merge(other)...), "ref refs/goworker/parallel/a/1/2"), "keeps refs/goworker/parallel/a/1/2"},
 		{"workspace ref", append(append(merge(done), merge(other)...), "ref refs/goworker/t_1-0"), "keeps refs/goworker/t_1-0"},

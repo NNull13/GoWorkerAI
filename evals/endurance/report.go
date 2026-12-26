@@ -38,8 +38,6 @@ type report struct {
 	// StrayBranches counts the task branches that a crash left without a
 	// succeeded task. Their work was done again by the replacement.
 	StrayBranches int `json:"stray_branches"`
-	// ChildBranches have the work of a parallel branch, which its parent joined.
-	ChildBranches int `json:"child_branches"`
 
 	MaxMemoryKiB  int      `json:"max_memory_kib"`
 	DatabaseBytes int64    `json:"database_bytes"`
@@ -66,7 +64,7 @@ func (r *report) print(out io.Writer) {
 	for _, fault := range slices.Sorted(maps.Keys(r.Faults)) {
 		fmt.Fprintf(out, "fault      %s: %d\n", fault, r.Faults[fault])
 	}
-	fmt.Fprintf(out, "branches   %d left by a crash before the success was recorded, %d of parallel branches\n", r.StrayBranches, r.ChildBranches)
+	fmt.Fprintf(out, "branches   %d of tasks that others replaced\n", r.StrayBranches)
 	fmt.Fprintf(out, "by hand    %d approvals, %d recovered, %d resubmitted, %d repeated submissions, %d deliveries\n", r.Approvals, r.Recovered, r.Resubmitted, r.Deduplicated, r.DeliveredByHand)
 	fmt.Fprintf(out, "daemon     %d MiB of memory at most, database of %d KiB\n", r.MaxMemoryKiB>>10, r.DatabaseBytes>>10)
 	for _, finding := range r.Findings {
