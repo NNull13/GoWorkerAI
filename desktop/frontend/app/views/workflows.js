@@ -1600,14 +1600,15 @@ function handleWorkflowSaveError(error, workflowName) {
   topErr.textContent = errorText(error);
 }
 
-// adoptConfig takes the configuration that was just published and draws the cards again.
+// adoptConfig takes the configuration that was just published and draws the cards again, and the state
+// with it: New task takes its workflows and projects from there.
 async function adoptConfig(response, fallbackConfig) {
   currentConfigRevision = response?.revision ?? currentConfigRevision;
   currentConfig = response?.config !== undefined ? response.config : fallbackConfig;
   workflowsConfigLoaded = true;
   homeConfigChecked = true;
   renderOnboarding();
-  await loadWorkflows();
+  await Promise.all([loadWorkflows(), refreshState()]);
 }
 
 // publishConfig publishes a configuration. A change of permissions first asks the person.
@@ -1640,11 +1641,6 @@ async function finishWorkflowSave(response, fallbackConfig, workflowName, isNew)
     workflowEditorState.savedWorkflowName = workflowName;
   }
   await adoptConfig(response, fallbackConfig);
-  try {
-    renderSnapshot(await loadSnapshot());
-  } catch {
-    // Feed loop will refresh snapshot if busy.
-  }
   const problems = await finishDraftTriggers(drafts);
   $("workflow-drawer").close();
   setWorkflowsFeedback(

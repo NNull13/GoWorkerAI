@@ -197,3 +197,20 @@ func TestLaunchListOfTheTeam(t *testing.T) {
 })().catch((error) => { console.error(error); process.exit(1); });
 `)
 }
+
+// New task takes its workflows from the state, so publishing from any view reads it again.
+func TestPublishRefreshesState(t *testing.T) {
+	t.Parallel()
+	runSendPage(t, usesPage+`
+(async () => {
+  const page = flowPage(team(), "fix");
+  const { context } = page;
+  const read = [];
+  Object.assign(context, { next: team(), renderOnboarding() {}, loadWorkflows: async () => { read.push("workflows"); }, refreshState: async () => { read.push("state"); } });
+  vm.runInContext("var currentConfigRevision, workflowsConfigLoaded, homeConfigChecked;", context);
+  await vm.runInContext('adoptConfig({ revision: "r2" }, next)', context);
+  same(read.sort(), ["state", "workflows"]);
+  assert.equal(vm.runInContext("currentConfigRevision", context), "r2");
+})().catch((error) => { console.error(error); process.exit(1); });
+`)
+}
