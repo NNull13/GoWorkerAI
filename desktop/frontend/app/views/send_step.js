@@ -5,8 +5,6 @@
 // the step, so the steps and the decisions after it read it like any other.
 
 const itemSource = "item:";
-// The most bytes of what comes back from the tasks.
-const maxSentAnswer = 65536;
 
 // sendToEditor reads the settings of a send step. Its values stay as the configuration writes them
 // until linkSends ties them to their fields.
@@ -19,7 +17,7 @@ function sendToEditor(step) {
 // syncSendStep gives the step the answers that come back. A field that stays is still the same one.
 function syncSendStep(step) {
   const back = step.wait ? [["succeeded", "integer"], ["failed", "integer"], ["ok", "boolean"], ...(step.forEach ? [] : ["task", "status", "branch", "result"].map((name) => [name, "string"]))] : [];
-  step.outputFields = [["total", "integer"], ...back].map(([name, type]) => ({ ...schemaToEditorField(name, { type, required: true, max_bytes: maxSentAnswer }), uid: step.outputFields.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
+  step.outputFields = [["total", "integer"], ...back].map(([name, type]) => ({ ...schemaToEditorField(name, { type, required: true, max_bytes: maxStepAnswer }), uid: step.outputFields.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
 }
 
 // sendInputs lists what the workflow that gets the work asks for. The kinds must be the same ones.
@@ -46,25 +44,32 @@ function sendSourcesFor(step, input) {
   return [...items, ...toolSourcesFor(step, input)];
 }
 
-// sourceField finds the field that an input receives, and whether each item of the list has its own.
+// sourceField finds the field that an input receives. from is the step that answers it, "item" for a
+// part of each item of the list, or null for the data of the task.
 function sourceField(step, key) {
-  const ofItem = key.startsWith(itemSource);
-  const fields = ofItem ? listOfSend(step)?.field.fields ?? []
-    : [workflowEditorState.inputs, ...GoWorkerLogic.placedSteps(workflowEditorState.steps).map((place) => place.step.outputFields)].flat();
-  const field = fields.find(({ uid }) => uid === (ofItem ? key.slice(itemSource.length) : key));
-  return field && { field, ofItem, most: Number(field.max_bytes) || (workflowEditorState.inputs.includes(field) ? 4000 : 2000) };
+  const uid = key.startsWith(itemSource) ? key.slice(itemSource.length) : key;
+  const places = key !== uid ? [["item", listOfSend(step)?.field.fields ?? []]]
+    : [[null, workflowEditorState.inputs], ...GoWorkerLogic.placedSteps(workflowEditorState.steps).map((place) => [place.step, place.step.outputFields])];
+  for (const [from, fields] of places) {
+    const field = fields.find((one) => one.uid === uid);
+    if (field) return { field, from, most: Number(field.max_bytes) || (from ? 2000 : 4000) };
+  }
+  return null;
 }
 
 // sendInputNote says what can go wrong with what an input receives, as {text, refused}, or null. The
-// daemon refuses a part that an item may lack when the input is required, and warns of the rest: a
-// longer text, or a value that is not one of the options.
+// daemon refuses what may be missing when the input is required, and warns of the rest: a longer text,
+// or a value that is not one of the options.
 function sendInputNote(step, input) {
   const value = step.with[input.name];
   const source = sourceField(step, value ? value.source ?? "" : sameName(input));
   if (!source) return null;
-  const { field, ofItem, most } = source;
+  const { field, from, most } = source;
   const params = { name: field.name.trim(), target: step.target };
-  if (!input.optional && !field.required) return { text: t(ofItem ? "send_step.note.item_missing" : "send_step.note.missing", params), refused: ofItem };
+  if (!input.optional && !field.required) {
+    const where = !from ? "input" : from === "item" ? "item" : from.type === "agent" ? "answer" : "tool";
+    return { text: t(`send_step.note.${where}_missing`, { ...params, step: from?.id ?? "" }), refused: true };
+  }
   const choices = field.kind === "choice" ? fieldChoices(field) : null;
   if (input.choices) {
     const others = (choices ?? []).filter((choice) => !input.choices.map(String).includes(choice));

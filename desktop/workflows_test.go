@@ -755,8 +755,8 @@ run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
 `, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/workflows.js")
 }
 
-// The template that divides a task is the split-task workflow of goworker init, apart from who does
-// the split. The daemon says it in its own form.
+// The template that divides a task, and the one of the sample team, are the split-task workflow of
+// goworker init. The daemon says it in its own form.
 func TestSplitTemplateIsTheOneOfInit(t *testing.T) {
 	t.Parallel()
 	node, err := exec.LookPath("node")
@@ -804,8 +804,7 @@ func TestSplitTemplateIsTheOneOfInit(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const { config } = JSON.parse(process.argv[2]);
-const { role, ...split } = config.workflows["split-task"].steps[0];
-assert.equal(role, "Splitter");
+const { role: _, ...split } = config.workflows["split-task"].steps[0];
 const { name, ...template } = logic.workflowTemplate("split-task", { ...config, workflows: { implement: config.workflows.implement } });
 assert.equal(name, "split-task");
 const who = template.steps[0].profile;
@@ -813,7 +812,7 @@ assert.equal(who, "reviewer");
 assert.deepEqual(template, { ...config.workflows["split-task"], steps: [{ ...split, profile: who }, config.workflows["split-task"].steps[1]] });
 
 const sample = logic.starterManifest({ projects: [{ root: "/work", name: template.projects[0] }], members: logic.proposeTeam([]) });
-assert.deepEqual(sample.workflows["split-task"], { ...template, steps: [{ ...split, role: "Reviewer" }, template.steps[1]] });
+assert.deepEqual(sample.workflows["split-task"], config.workflows["split-task"]);
 
 // Without implement, or where it does not run, the person chooses who gets the tasks.
 for (const workflows of [undefined, { implement: { ...config.workflows.implement, projects: ["other"] } }]) {

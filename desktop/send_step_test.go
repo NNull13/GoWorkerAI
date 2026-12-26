@@ -18,14 +18,16 @@ const base = (steps, inputs = { task: text(8000, { required: true }) }) => ({
   profiles: { dev: { adapter: "fake", access: "edit" }, reader: { adapter: "fake", access: "read_only" } },
   workflows: { implement: small, plan: { projects: ["app"], inputs, steps } },
 });
-const daemonSays = (config) => {
+// daemonAnswers gives why the daemon refuses a configuration, and what it warns of in the one that it takes.
+const daemonAnswers = (config) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "send-step-"));
   try {
     fs.writeFileSync(path.join(dir, "goworker.json"), JSON.stringify(config));
-    execFileSync(binary, ["config", "validate", path.join(dir, "goworker.json")], { stdio: "pipe" });
-    return "";
-  } catch (error) { return String(error.stderr) + String(error.stdout); } finally { fs.rmSync(dir, { recursive: true }); }
+    const { warnings = [] } = JSON.parse(execFileSync(binary, ["config", "validate", path.join(dir, "goworker.json")], { stdio: "pipe" }));
+    return { refused: "", warnings };
+  } catch (error) { return { refused: String(error.stderr) + String(error.stdout), warnings: [] }; } finally { fs.rmSync(dir, { recursive: true }); }
 };
+const daemonSays = (config) => daemonAnswers(config).refused;
 const saved = (page) => page.context.GoWorkerLogic.applyWorkflowEdit(page.context.currentConfig, page.context.editorStateToEditPayload(page.state));
 const reads = (page, uid) => page.all((node) => ["select", "input"].includes(node.tag), page.card(uid));
 const select = (page, uid, name) => page.byClass(name, page.card(uid))[0];
@@ -264,18 +266,25 @@ assert.equal(daemonSays(saved(page)), "");
 `)
 }
 
-// What may not fit in the other workflow shows next to its field, and only a part that an item may
-// lack stops the publication.
+// What may not fit in the other workflow shows next to its field. What may be missing stops the
+// publication and the rest does not, as in the daemon.
 func TestSendStepNotes(t *testing.T) {
 	t.Parallel()
 	runSendPage(t, `
 const field = (name, more) => ({ name, ...text(80, { required: true }), ...more });
-const missing = /may come without “from”/, late = /“from” may be missing/;
-for (const [name, target, from, want, refused] of [
+// The daemon refuses and warns where the editor does.
+const agrees = (page, note, name) => {
+  const { refused, warnings } = daemonAnswers(saved(page));
+  assert.equal(/ is optional: make it required/.test(refused), Boolean(note?.refused), name + ": " + refused);
+  assert.equal(Boolean(refused), Boolean(note?.refused), name + ": " + refused);
+  assert.equal(warnings.some((one) => one.startsWith("workflow plan step send: ")), Boolean(note && !note.refused), name + ": " + warnings);
+};
+const missing = [/An item may come without “from”/, /split may leave out “from”/];
+for (const [name, target, from, want] of [
   ["it fits", { required: true, max_bytes: 80 }, {}, null],
   ["longer", { max_bytes: 10 }, {}, /“from” can have up to 80 bytes, and build takes 10/],
   ["optional to optional", {}, { required: false }, null],
-  ["optional to required", { required: true }, { required: false }, missing, true],
+  ["optional to required", { required: true }, { required: false }, missing],
   ["choices that fit", { enum: ["a", "b"] }, { enum: ["b"] }, null],
   ["other choices", { enum: ["a", "b"] }, { enum: ["b", "c", "d"] }, /build does not take c and d/],
   ["any text to choices", { enum: ["a", "b"] }, {}, /build only takes a or b/],
@@ -294,23 +303,31 @@ for (const [name, target, from, want, refused] of [
     const page = flowPage(config, "plan");
     const send = page.state.steps[1];
     const note = page.context.sendInputNote(send, page.context.sendInputs(send)[0]);
-    const words = !each && want === missing ? late : want;
-    if (words) assert.match(note.text, words, name);
+    if (want) assert.match(note.text, want === missing ? missing[each ? 0 : 1] : want, name);
     else assert.equal(note, null, name);
     const shown = page.byClass("step-input-note", page.card(send.uid));
     same(shown.map((node) => node.children[0]), note ? [note.text] : [], name);
     const problem = page.context.sendStepProblem(send);
-    same(problem && [problem.field, problem.input], refused && each ? ["input", "to"] : null, name);
-    // The daemon never refuses what the editor takes.
-    if (!problem) assert.equal(daemonSays(saved(page)), "", name);
+    same(problem && [problem.field, problem.input], want === missing ? ["input", "to"] : null, name);
+    agrees(page, note, name);
   }
 }
 
 // The data of the task with the same name goes by itself, and it may not fit either.
 const page = flowPage(base([{ id: "send", type: "workflow", workflow: "implement" }], { task: text(9000) }), "plan");
 const [send] = page.state.steps;
-assert.match(page.context.sendInputNote(send, page.context.sendInputs(send).find(({ name }) => name === "task")).text, /“task” may be missing/);
+const note = () => page.context.sendInputNote(send, page.context.sendInputs(send).find(({ name }) => name === "task"));
+assert.match(note().text, /A task may come without “task”.*Tick Required/);
+agrees(page, note(), "optional data of the task");
 page.state.inputs[0].required = true;
-assert.match(page.context.sendInputNote(send, page.context.sendInputs(send).find(({ name }) => name === "task")).text, /up to 9,000 bytes, and implement takes 8,000/);
+assert.match(note().text, /up to 9,000 bytes, and implement takes 8,000/);
+agrees(page, note(), "longer data of the task");
+
+// What comes back from another send is always there, and may be longer.
+const chained = flowPage(base([{ id: "first", type: "workflow", workflow: "implement" }, { id: "send", type: "workflow", workflow: "implement", with: { task: { from: "first.result" } } }]), "plan");
+const [, second] = chained.state.steps;
+const back = chained.context.sendInputNote(second, chained.context.sendInputs(second).find(({ name }) => name === "task"));
+assert.match(back.text, /up to 65,536 bytes/);
+agrees(chained, back, "result of another send");
 `)
 }

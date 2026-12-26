@@ -4,6 +4,8 @@
 // what to do when it fails. What the tool returns is the answer of the step, so the steps and the
 // decisions after it read it like any other.
 
+// The most bytes of what comes back from a tool, or from the tasks of another workflow.
+const maxStepAnswer = 65536;
 const taskFacts = ["task.id", "task.project"];
 const mailInputs = ["to", "subject", "body"].map((name) => ({ name, type: "string" }));
 
@@ -35,8 +37,8 @@ function givenValues(given = {}) {
 // syncToolStep gives the step the fields that its tool returns. A field that stays is still the same one.
 function syncToolStep(step) {
   const outputs = toolOfStep(step)?.outputs ?? [];
-  const fields = step.goOn ? [{ name: "ok", type: "boolean" }, { name: "error", type: "string" }, ...outputs] : outputs;
-  step.outputFields = fields.map(({ name, type }) => ({ ...schemaToEditorField(name, { type, required: !step.goOn }), uid: step.outputFields.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
+  const fields = step.goOn ? [{ name: "ok", type: "boolean", always: true }, { name: "error", type: "string" }, ...outputs] : outputs;
+  step.outputFields = fields.map(({ name, type, optional, always }) => ({ ...schemaToEditorField(name, { type, required: always || (!optional && !step.goOn), max_bytes: maxStepAnswer }), uid: step.outputFields.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
 }
 
 // refreshToolSteps draws the open workflow again after its tools changed.
