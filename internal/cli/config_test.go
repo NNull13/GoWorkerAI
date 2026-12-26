@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 func TestApplyAsksForConfirmation(t *testing.T) {
@@ -29,7 +31,7 @@ func TestApplyAsksForConfirmation(t *testing.T) {
 			})
 			var prompt strings.Builder
 			stubPrompt(t, tt.tty, tt.reply, &prompt)
-			err := applyConfig(t.Context(), c, []byte(`{}`), nil, tt.args)
+			err := applyConfig(t.Context(), c, []byte(`{}`), workflows.Catalog{}, tt.args)
 			if exitCode(err) != tt.wantExit {
 				t.Fatalf("err = %v (exit %d), want exit %d", err, exitCode(err), tt.wantExit)
 			}
@@ -51,5 +53,25 @@ func TestApplyAsksForConfirmation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestApplyWarnsAboutTasksWithoutTheirWorkflow(t *testing.T) {
+	c, _ := startRecordingDaemon(t, map[string]canned{
+		"GET /config": {body: `{"id":"rev1"}`}, "POST /config": {body: `{"id":"rev2"}`},
+		"GET /tasks": {body: `{"tasks":[
+			{"id":"t_0001","project":"shop","workflow":"gone","status":"awaiting_approval"},
+			{"id":"t_0002","project":"shop","workflow":"gone","status":"succeeded"},
+			{"id":"t_0003","project":"shop","workflow":"parallel/gone/s/b/b","status":"running"},
+			{"id":"t_0004","project":"shop","workflow":"kept","status":"running"}]}`},
+	})
+	next := workflows.Catalog{Workflows: map[string]workflows.Workflow{"kept": {}}}
+	stderr := captureStderr(t, func() {
+		if err := applyConfig(t.Context(), c, []byte(`{}`), next, nil); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(stderr, "without their workflow: t_0001;") {
+		t.Errorf("stderr = %q", stderr)
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -42,7 +43,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	case "validate":
 		return validateConfig(ctx, catalog, args[2:])
 	default:
-		return applyConfig(ctx, c, payload, manifest.Warnings(catalog), args[2:])
+		return applyConfig(ctx, c, payload, catalog, args[2:])
 	}
 }
 
@@ -64,7 +65,7 @@ func validateConfig(ctx context.Context, catalog workflows.Catalog, args []strin
 	return say(ctx, result, "The configuration is valid.\n")
 }
 
-func applyConfig(ctx context.Context, c *client.Client, payload []byte, warnings, args []string) error {
+func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog workflows.Catalog, args []string) error {
 	flags := flag.NewFlagSet("config apply", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	expect := flags.String("expect", "current", "expected revision, none or current")
@@ -72,6 +73,7 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, warnings
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage(Usage("config"))
 	}
+	warnings := append(manifest.Warnings(catalog), stranded(ctx, c, catalog)...)
 	printWarnings(warnings)
 	if *expect == "current" {
 		current, err := CurrentRevision(ctx, c)
@@ -98,6 +100,26 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, warnings
 		result["warnings"] = warnings
 	}
 	return say(ctx, result, "Published the configuration "+rev.ID+".\n")
+}
+
+// stranded warns about the unfinished tasks whose workflow the configuration
+// does not have: they pause, and even a repin has nothing to continue with.
+func stranded(ctx context.Context, c *client.Client, next workflows.Catalog) []string {
+	page, err := c.ListTasks(ctx, client.ListTasksOptions{Limit: 1})
+	if err != nil {
+		return nil // Publishing meets the same problem and reports it.
+	}
+	var ids []string
+	for _, task := range page.Tasks {
+		// A branch goes with the task that opened it.
+		if _, found := next.Workflows[task.Workflow]; !found && !task.Status.Terminal() && !tasks.IsParallelWorkflow(task.Workflow) {
+			ids = append(ids, task.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return []string{"these tasks are not finished and cannot go on without their workflow: " + strings.Join(ids, ", ") + "; to keep them, publish it again and run goworker repin TASK when they pause"}
 }
 
 // confirmAuthority shows what a configuration lets run that the published one
