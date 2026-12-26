@@ -126,6 +126,11 @@ func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []sto
 		wire[i] = wireTask(task)
 	}
 	superseded := client.Superseded(wire)
+	for _, task := range list {
+		if task.Status == tasks.Failed && tasks.IsParallelWorkflow(task.Workflow) {
+			superseded[task.ID] = true // its parent says what to do
+		}
+	}
 	holds := map[string]string{}
 	for _, project := range held {
 		for _, id := range project.Tasks {

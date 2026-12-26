@@ -378,7 +378,8 @@ func (s *Store) ListPage(ctx context.Context, limit int, before string) (storage
 		if scanErr != nil {
 			return storage.TaskPage{}, scanErr
 		}
-		task.Superseded = superseded
+		// The parent of a parallel branch says what to do about its failure.
+		task.Superseded = superseded || task.Status == tasks.Failed && tasks.IsParallelWorkflow(task.Workflow)
 		if task.Status.Terminal() {
 			finished++
 		}

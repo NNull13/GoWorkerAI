@@ -77,7 +77,7 @@ To keep the list small, a listed task's `inputs` holds only what a list shows. E
 
 `GET /tasks/{id}` returns the full `inputs`. Read it before resubmitting a task.
 
-A listed failed or interrupted task has `superseded: true` when a newer task, anywhere in the history, has the same workflow, project, parent, base task and inputs. A resubmission leaves them the same. `GET /tasks/{id}` and `POST /tasks` never set `superseded`.
+A listed failed or interrupted task has `superseded: true` when a newer task, anywhere in the history, has the same workflow, project, parent, base task and inputs. A resubmission leaves them the same. A failed parallel branch has it too, because its parent is the task to look at. `GET /tasks/{id}` and `POST /tasks` never set `superseded`.
 
 A listed task whose work was delivered into another branch has its `integration`, so a commit there leads back to its task.
 

@@ -168,7 +168,8 @@ type Task struct {
 	// HandledNote is the operator's note recorded with HandledAt.
 	HandledNote string
 	// Superseded is set only by a task page: a failed or interrupted task
-	// that a newer task with the same workflow, project, parent, base and inputs replaced.
+	// that a newer task with the same workflow, project, parent, base and inputs replaced,
+	// or a failed parallel branch, whose parent is the one to look at.
 	Superseded bool
 }
 
