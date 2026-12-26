@@ -40,6 +40,7 @@
     <script defer src="./app/views/tool_step.js"></script>
     <script defer src="./app/views/send_step.js"></script>
     <script defer src="./app/views/parallel_step.js"></script>
+    <script defer src="./app/views/workflow_uses.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_drafts.js"></script>
@@ -761,6 +762,7 @@
                   <label for="workflow-name"><span data-i18n="workflows.field.name">Workflow name</span></label>
                   <input id="workflow-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="workflows.field.name_placeholder">
                   <small class="field-hint" data-i18n="workflows.field.name_hint">Letters, numbers, hyphens, dots, or underscores (up to 64 characters).</small>
+                  <small id="workflow-name-note" class="field-hint" aria-live="polite"></small>
                   <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
                 </div>
 
@@ -821,7 +823,10 @@
                 <span id="workflow-launch-text"></span>
               </label>
               <div class="drawer-footer drawer-footer-split">
-                <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
+                <div class="drawer-footer-left">
+                  <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
+                  <button type="button" id="workflow-delete" class="action-button action-danger" data-i18n="workflows.delete.button" hidden>Delete workflow</button>
+                </div>
                 <p id="workflow-drawer-state" class="drawer-state" aria-live="polite"></p>
                 <div class="drawer-footer-right">
                   <button type="button" id="workflow-drawer-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
@@ -1024,7 +1029,7 @@
             <div id="trigger-trial" class="trigger-trial" role="status"></div>
             <p id="trigger-error" class="field-error" role="alert"></p>
             <div class="trigger-actions">
-              <button type="button" id="trigger-remove" class="action-button" data-i18n="triggers.remove">Delete</button>
+              <button type="button" id="trigger-remove" class="action-button" data-i18n="triggers.remove">Delete workflow</button>
               <button type="button" id="trigger-try" class="action-button" data-i18n="triggers.try">Try it</button>
               <button type="button" id="trigger-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
               <button type="submit" id="trigger-save" class="action-button action-primary" data-i18n="triggers.save">Save</button>

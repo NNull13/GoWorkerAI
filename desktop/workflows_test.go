@@ -47,7 +47,7 @@ const view = vm.createContext({
   element: node, structuredClone,
   $: () => fake,
 });
-for (const name of ["../flow_map", "../flow_graph", "../member_picker", "member_role", "decisions", "decision_editor", "triggers", "trigger_drafts", "tool_step", "send_step", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "../flow_graph", "../member_picker", "member_role", "decisions", "decision_editor", "triggers", "trigger_drafts", "tool_step", "send_step", "parallel_step", "workflow_uses", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
 Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {}, offerUndo(text, undo) { view.undo = undo; } });
@@ -640,7 +640,7 @@ const does = {
       ? { ...logic.workflowTemplate("blank", config), name: "check", steps: [{ id: "test", type: "check" }, { id: "review", type: "approval", of: ["test"] }] }
       : logic.workflowTemplate(kind, config);
     const next = logic.applyWorkflowEdit(config, { isNew: true, name, ...template });
-    const launcher = logic.workflowLauncher(config, template.steps);
+    const [launcher] = logic.workflowLaunchers(config, template.steps);
     return launch === "launch" ? logic.withLauncher(next, launcher, name) : next;
   },
 };
@@ -724,10 +724,11 @@ const config = {
 let sent;
 Object.assign(context, { GoWorkerLogic: logic, currentConfig: config, toolbox: null });
 load(context, ...process.argv.slice(2));
-Object.assign(context, { publishConfig: async (next) => { sent = next; }, clearWorkflowDrawerErrors() {}, validateWorkflowFormBeforePublish: () => true });
+Object.assign(context, { joinNames: (names) => names.join(", "), currentSnapshot: { tasks: [] }, publishConfig: async (next) => { sent = next; }, clearWorkflowDrawerErrors() {}, validateWorkflowFormBeforePublish: () => true });
 const run = (code) => vm.runInContext(code, context);
 const open = () => {
   run('workflowEditorState = buildInitialEditorState("fix", null, null); workflowEditorState.saved = draftText();');
+  $("workflow-name").value = "fix";
   $("workflow-launch").checked = true;
   run("syncPublish()");
 };
@@ -736,7 +737,7 @@ run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
 (async () => {
   open();
   assert.equal($("workflow-launch-row").hidden, false);
-  assert.equal($("workflow-launch-text").textContent, 'workflows.drawer.launch{"name":"boss"}');
+  assert.equal($("workflow-launch-text").textContent, "workflows.drawer.launch");
   assert.equal($("workflow-drawer-publish").disabled, false, "the box alone is something to publish");
   assert.equal(run("isWorkflowChanged()"), false, "and nothing to lose");
   const ticked = await publish();
@@ -755,7 +756,7 @@ run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
   const own = await publish();
   assert.deepEqual([own.tools, own.profiles], [undefined, config.profiles]);
 })().catch((error) => { console.error(error); process.exit(1); });
-`, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/parallel_step.js", "app/views/workflows.js")
+`, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/parallel_step.js", "app/views/workflow_uses.js", "app/views/workflows.js")
 }
 
 // The template that divides a task, and the one of the sample team, are the split-task workflow of

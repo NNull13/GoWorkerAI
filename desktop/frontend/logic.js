@@ -2432,15 +2432,81 @@
     return next;
   }
 
-  // workflowLauncher names the coordinator that could launch a workflow of the editor in a team where
-  // nobody launches tasks yet, or "". Who launches a workflow cannot do one of its steps, and the
-  // workflow cannot send work to another one.
-  function workflowLauncher(config, steps) {
-    const sends = placedSteps(steps).some(({ step }) => step.type === "workflow");
-    if (sends || config.tools?.some(({ name }) => name === "task.submit") || !endsReviewed(steps)) return "";
-    const busy = new Set(placedSteps(steps).flatMap(({ step }) => stepProfiles(config, step)));
+  // workflowUses lists what names a workflow: the workflows with a step that sends work to it, the
+  // triggers that start it, those of other workflows that wait for it, and whether someone can launch it.
+  function workflowUses(config, name) {
+    const triggers = Object.entries(config?.triggers ?? {});
+    const starts = triggers.filter(([, { target }]) => target?.workflow === name);
+    return {
+      senders: Object.entries(config?.workflows ?? {}).filter(([, { steps }]) => manifestSteps(steps).some((step) => step.workflow === name)).map(([id]) => id).sort(),
+      triggers: starts.map(([id]) => id),
+      waiting: triggers.filter((entry) => entry[1].after === name && !starts.includes(entry)).map(([id]) => id),
+      launches: launchable(config, name),
+    };
+  }
+
+  // renameWorkflow gives a workflow of the configuration another name, in its place and in all that names it.
+  function renameWorkflow(config, from, to) {
+    if (from === to) return config;
+    const next = deepClone(config);
+    next.workflows = Object.fromEntries(Object.entries(next.workflows).map(([id, workflow]) => [id === from ? to : id, workflow]));
+    for (const { steps } of Object.values(next.workflows)) {
+      for (const step of manifestSteps(steps)) if (step.workflow === from) step.workflow = to;
+    }
+    for (const trigger of Object.values(next.triggers ?? {})) {
+      if (trigger.target?.workflow === from) trigger.target.workflow = to;
+      if (trigger.after === from) trigger.after = to;
+    }
+    const launch = launchTool(next);
+    if (launch?.workflows) launch.workflows = launch.workflows.map((id) => (id === from ? to : id));
+    return next;
+  }
+
+  // withoutWorkflow takes a workflow out, with the triggers that start it or wait for it and with the
+  // permission to launch it. The steps that send work to it stay, so nobody uses it in one of those.
+  function withoutWorkflow(config, name) {
+    const { triggers, waiting } = workflowUses(config, name);
+    let next = launchable(config, name) ? withoutLaunch(config, name) : config;
+    for (const id of [...triggers, ...waiting]) next = withTrigger(next, id, null);
+    next = deepClone(next);
+    delete next.workflows[name];
+    return next;
+  }
+
+  // unfinishedOf lists the tasks of a workflow that still have work to do. A branch goes with its task.
+  function unfinishedOf(tasks, name) {
+    return (tasks ?? []).filter(({ workflow, status }) => workflow === name && !FINISHED.includes(status));
+  }
+
+  const maxLaunchable = 16;
+
+  // launchTool is the tool that launches tasks, if the team has it.
+  function launchTool(config) {
+    return config?.tools?.find(({ name }) => name === "task.submit");
+  }
+
+  function launchable(config, name) {
+    return launchTool(config)?.workflows?.includes(name) === true;
+  }
+
+  // launchHolders names the members who launch tasks.
+  function launchHolders(config) {
+    return Object.entries(config?.team ?? {}).filter(([, { profile }]) => config.profiles?.[profile]?.tools?.includes("task.submit")).map(([name]) => name).sort((a, b) => a.localeCompare(b));
+  }
+
+  // workflowLaunchers names who could launch a workflow of the editor: the members who launch tasks, or
+  // the coordinator while nobody does. Who launches a workflow cannot do one of its steps, and the
+  // workflow cannot send work to another one. Those who can launch it already are always there.
+  function workflowLaunchers(config, steps, name = "") {
+    const launch = launchTool(config), holders = launchHolders(config);
+    if (launchable(config, name)) return holders;
+    if (launch && !(launch.workflows?.length < maxLaunchable)) return [];
+    const placed = placedSteps(steps).map(({ step }) => step);
+    if (placed.some(({ type }) => type === "workflow") || !endsReviewed(steps)) return [];
+    const busy = new Set(placed.flatMap((step) => stepProfiles(config, step)));
+    if (launch) return holders.some((member) => busy.has(config.team[member].profile)) ? [] : holders;
     const team = Object.entries(config.team ?? {}).sort(([a], [b]) => a.localeCompare(b));
-    return team.find(([, { role, profile }]) => standardRole(role) === "coordinator" && !busy.has(profile))?.[0] ?? "";
+    return team.filter(([, { role, profile }]) => standardRole(role) === "coordinator" && !busy.has(profile)).slice(0, 1).map(([member]) => member);
   }
 
   // takesTurns says what makes the branches of a parallel step run one after another, as {slots,
@@ -2489,12 +2555,36 @@
     return after + before - 1 > maxSends ? { key: "send_step.refused.deep", params: { max: maxSends } } : null;
   }
 
-  // withLauncher lets a member launch a workflow, the first one that the team can launch.
+  // withLauncher lets whoever launches tasks launch a workflow, or a member if nobody does yet.
   function withLauncher(config, member, workflow) {
     const next = deepClone(config);
+    const launch = launchTool(next);
+    if (launch) {
+      launch.workflows = [...launch.workflows, workflow];
+      return next;
+    }
     const profile = next.profiles[next.team[member].profile];
     next.tools = [...(next.tools ?? []), submitTool([workflow], next.workflows[workflow].projects ?? [])];
     profile.tools = [...(profile.tools ?? []), "task.submit"];
+    return next;
+  }
+
+  // withoutLaunch takes a workflow out of those that someone can launch. The tool needs one, so it goes
+  // with the last.
+  function withoutLaunch(config, workflow) {
+    const next = deepClone(config);
+    const launch = launchTool(next);
+    launch.workflows = launch.workflows.filter((id) => id !== workflow);
+    if (launch.workflows.length) {
+      const projects = launch.projects?.filter((id) => launch.workflows.some((one) => next.workflows[one]?.projects?.includes(id)));
+      if (projects?.length) launch.projects = projects;
+      else delete launch.projects;
+      return next;
+    }
+    next.tools = next.tools.filter((tool) => tool !== launch);
+    for (const profile of Object.values(next.profiles)) {
+      if (profile.tools) profile.tools = profile.tools.filter((tool) => tool !== "task.submit");
+    }
     return next;
   }
 
@@ -4785,7 +4875,15 @@
     roleName,
     roleWorkflow,
     addRoleWorkflow,
-    workflowLauncher,
+    workflowLaunchers,
+    launchTool,
+    launchable,
+    launchHolders,
+    withoutLaunch,
+    workflowUses,
+    renameWorkflow,
+    withoutWorkflow,
+    unfinishedOf,
     withLauncher,
     sendRefusal,
     workflowFieldForPath,

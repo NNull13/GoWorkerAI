@@ -181,7 +181,19 @@ for (const [name, change, steps, want] of [
   ["a path ends without a review", {}, [agent(), decision(path([], true), path([])), approval], ""],
   ["a path ends after its review", {}, [agent(), decision(path([approval], true), path([])), approval], "lead"],
   ["no steps", {}, [], ""],
-]) assert.equal(logic.workflowLauncher({ ...base, ...change }, steps), want, name);
+]) assert.deepEqual(logic.workflowLaunchers({ ...base, ...change }, steps), want ? [want] : [], name);
+
+// Once the team launches tasks, whoever does is asked for each workflow, and always for one that they launch.
+const launching = { ...base, profiles: { ...base.profiles, lead: { adapter: "claude", tools: ["task.submit"] } }, team: { ...base.team, ann: role("Planner", "lead") }, tools: [{ name: "task.submit", kind: "hub", workflows: ["other"] }] };
+for (const [name, change, steps, want, id] of [
+  ["a reviewed change", {}, [agent(), approval], ["ann", "lead"]],
+  ["one who launches does a step", {}, [agent({ profile: "lead" }), approval], []],
+  ["nobody reviews", {}, [agent()], []],
+  ["it sends work", {}, [{ id: "send", type: "workflow" }, approval], []],
+  ["the list is full", { tools: [{ ...launching.tools[0], workflows: Array.from({ length: 16 }, (_, i) => "w" + i) }] }, [agent(), approval], []],
+  ["there is no list", { tools: [{ name: "task.submit", kind: "hub" }] }, [agent(), approval], []],
+  ["one of the list that lost its review", {}, [agent()], ["ann", "lead"], "other"],
+]) assert.deepEqual(logic.workflowLaunchers({ ...launching, ...change }, steps, id), want, name);
 
 const published = { ...base, workflows: { fix: { projects: ["shop"], steps: [] }, all: { projects: ["shop", "web"], steps: [] }, loose: { steps: [] } } };
 for (const [workflow, projects] of [["fix", undefined], ["all", ["shop", "web"]], ["loose", undefined]]) {

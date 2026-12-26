@@ -969,6 +969,7 @@ button.card-trigger:hover { border-color: var(--line-strong); color: var(--text)
 
 /* Workflow builder drawer */
 .drawer-footer-split { justify-content: space-between; flex-wrap: wrap; }
+.drawer-footer-left { display: flex; gap: 10px; }
 .drawer-footer-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .fieldset-hint { color: var(--muted); font-size: var(--t-xs); margin-top: -4px; }
 .check-pill-list, .step-refs-list { display: flex; flex-wrap: wrap; gap: 7px; }

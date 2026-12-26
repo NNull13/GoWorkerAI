@@ -17,6 +17,8 @@ User-visible changes on `develop`.
 - **+ At the same time** adds those branches from the editor of a workflow, side by side in the graph. Each one has its name and its steps, and the editor says when one changes files with no review, and when they will take turns.
 - New template **Review from several angles**: three agents look at a pull request at the same time, for correctness, security and tests, one sums up what they found, and you approve.
 - The page of a task shows its branches, how each one goes and who works on it, and **Waiting for 1 of 3 branches**. When two of them change the same part of a file, it says which ones and where the work of each one is.
+- **Rename a workflow** in its editor, and everything that uses it follows: the steps that send work to it, the triggers and the permission to launch it. **Delete workflow** lists what goes away with it before it does anything, and waits while a step of another workflow sends work to it.
+- When the team can launch tasks, the box **Let NAME launch this workflow** is in the editor of every workflow that its coordinator can launch, and unticking it takes the permission out.
 - The editor of a workflow refuses to send a value that may be missing where the other workflow always needs one, as the daemon does.
 - A team where nobody can launch tasks is valid, so whoever starts Empty adds members, workflows and projects in any order from the window. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow. The editor of a workflow offers to let the coordinator launch it.
 - The templates **Fix a problem** and **Write tests** leave out the check step when no project has a test command. Before, the workflow could not be published until you removed it.

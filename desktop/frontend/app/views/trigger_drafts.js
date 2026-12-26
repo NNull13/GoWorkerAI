@@ -23,10 +23,10 @@ function draftDefinition({ trigger, fills }, workflow) {
 
 // withDraftTriggers puts the triggers of the editor in a configuration and gives an ID to the new ones.
 function withDraftTriggers(config, workflow) {
-  const { triggers, originalName } = workflowEditorState;
+  const { triggers } = workflowEditorState;
   let next = config;
   for (const [id, { target }] of Object.entries(config.triggers ?? {})) {
-    if (target?.workflow === originalName && !triggers.some((draft) => draft.id === id)) next = GoWorkerLogic.withTrigger(next, id, null);
+    if (target?.workflow === workflow && !triggers.some((draft) => draft.id === id)) next = GoWorkerLogic.withTrigger(next, id, null);
   }
   for (const draft of triggers) {
     draft.publishAs = draft.id ?? GoWorkerLogic.newTriggerID(next.triggers, workflow, draft.trigger.source);
@@ -38,7 +38,7 @@ function withDraftTriggers(config, workflow) {
 // editedWorkflow is the workflow of the editor as a trigger sees it: what it asks for and where it runs.
 function editedWorkflow() {
   const payload = editorStateToEditPayload(workflowEditorState, true);
-  const config = GoWorkerLogic.applyWorkflowEdit({ ...currentConfig, workflows: { ...currentConfig.workflows } }, payload);
+  const config = GoWorkerLogic.applyWorkflowEdit({ ...renamedConfig() }, payload);
   return { name: payload.name, definition: config.workflows[payload.name] };
 }
 

@@ -1024,13 +1024,15 @@ function askAboutSteps({ title, steps, keep, opener, remove }) {
   });
 }
 
-// openFlowDialog asks before a change. An action gets the chosen place, if there are any. stay names the button that changes nothing.
-function openFlowDialog({ title, text, places, actions, stay = t("flow.cancel"), opener }) {
+// openFlowDialog asks before a change. An action gets the chosen place, if there are any. items lists what
+// the change does, and stay names the button that changes nothing.
+function openFlowDialog({ title, text, items = [], places, actions, stay = t("flow.cancel"), opener }) {
   const dialog = $("flow-dialog");
   $("flow-dialog-title").textContent = title;
   const body = [];
   let chosen = 0;
   if (text) body.push(element("p", "", text));
+  if (items.length) body.push(build("ul", {}, items.map((item) => element("li", "", item))));
   if (places) {
     const names = places.map(({ name }, index) => [String(index), name]);
     body.push(flowField(t("flow.place"), flowSelect(t("flow.place"), names, "0", (value) => { chosen = Number(value); })));

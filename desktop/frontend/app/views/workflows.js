@@ -1046,9 +1046,9 @@ function renderWorkflowDrawerFromState() {
     kicker.textContent = t("workflows.drawer.kicker", { name: workflowEditorState.originalName });
   }
 
-  $("workflow-name-wrap").hidden = !isNew;
-  $("workflow-name").disabled = !isNew;
   $("workflow-name").value = workflowEditorState.name;
+  $("workflow-delete").hidden = isNew;
+  syncRename();
 
   renderEditorProjects();
   renderEditorInputs();
@@ -1057,8 +1057,9 @@ function renderWorkflowDrawerFromState() {
 
 // draftText is what the editor would publish. When it differs from the first one, there is work to lose.
 function draftText() {
-  const { triggers } = workflowEditorState;
-  return JSON.stringify([editorStateToEditPayload(workflowEditorState, true), triggers.map((draft) => [draft.id, draftDefinition(draft, ""), draft.password])]);
+  const { name, triggers } = workflowEditorState;
+  const launch = Boolean(GoWorkerLogic.launchTool(currentConfig)) && $("workflow-launch").checked;
+  return JSON.stringify([name, launch, editorStateToEditPayload(workflowEditorState, true), triggers.map((draft) => [draft.id, draftDefinition(draft, ""), draft.password])]);
 }
 
 // isWorkflowChanged says that the editor has work that nobody published.
@@ -1066,22 +1067,13 @@ function isWorkflowChanged() {
   return Boolean(workflowEditorState) && draftText() !== workflowEditorState.saved;
 }
 
-// syncLaunch offers to let the coordinator launch the workflow while nobody on the team launches tasks.
-// It returns the name of the coordinator that the person leaves chosen, or "".
-function syncLaunch() {
-  const name = GoWorkerLogic.workflowLauncher(currentConfig, workflowEditorState.steps);
-  $("workflow-launch-row").hidden = !name;
-  $("workflow-launch-text").textContent = name && t("workflows.drawer.launch", { name });
-  return $("workflow-launch").checked ? name : "";
-}
-
 // syncPublish says whether there is something to publish. A new workflow always can be, and so can one
 // that the coordinator is about to launch.
 function syncPublish() {
   if (!workflowEditorState || workflowEditorState.publishing) return;
-  const launcher = syncLaunch();
+  const launch = syncLaunch();
   const changed = isWorkflowChanged();
-  $("workflow-drawer-publish").disabled = !changed && !workflowEditorState.isNew && !launcher;
+  $("workflow-drawer-publish").disabled = !changed && !workflowEditorState.isNew && !launch?.changed;
   $("workflow-drawer-state").textContent = workflowEditorState.isNew ? "" : t(changed ? "workflows.drawer.changed" : "workflows.drawer.unchanged");
 }
 
@@ -1091,7 +1083,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   clearWorkflowDrawerErrors();
   pendingWorkflowAuthority = null;
   workflowEditorState = buildInitialEditorState(workflowName, templateKind, triggerEl);
-  $("workflow-launch").checked = true;
+  startLaunch();
   renderWorkflowDrawerFromState();
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
@@ -1163,7 +1155,7 @@ function addStep(type, list, index = list.length) {
 function editorStateToEditPayload(state, forPreview = false) {
   const name = state.isNew
     ? (state.name.trim() || (forPreview ? "new-workflow" : ""))
-    : state.originalName;
+    : newWorkflowName(state);
 
   const fieldsPayload = (fields) => fields.filter((item) => item.name.trim() || !forPreview).map((item) => ({
     originalName: item.originalName || undefined,
@@ -1219,7 +1211,7 @@ function editorStateToEditPayload(state, forPreview = false) {
 
   return {
     isNew: forPreview ? undefined : state.isNew,
-    originalName: !forPreview && !state.isNew ? state.originalName : undefined,
+    originalName: !forPreview && !state.isNew ? name : undefined,
     name,
     projects: [...state.projects],
     inputs,
@@ -1230,7 +1222,7 @@ function editorStateToEditPayload(state, forPreview = false) {
 
 function openWorkflowYamlPreview() {
   if (!workflowEditorState) return;
-  const base = currentConfig ? currentConfig : { apiVersion: "goworker/v1", workflows: {} };
+  const base = currentConfig ? renamedConfig() : { apiVersion: "goworker/v1", workflows: {} };
   const payload = editorStateToEditPayload(workflowEditorState, true);
   const previewConfig = {
     ...base,
@@ -1246,7 +1238,7 @@ function openWorkflowYamlPreview() {
       steps: payload.steps,
     };
   }
-  const own = Object.entries(withDraftTriggers(currentConfig ?? {}, payload.name).triggers ?? {}).filter(([, { target }]) => target?.workflow === payload.name);
+  const own = Object.entries(withDraftTriggers(base, payload.name).triggers ?? {}).filter(([, { target }]) => target?.workflow === payload.name);
   $("workflow-yaml-code").textContent = GoWorkerLogic.toYAML(own.length ? { workflows: { [payload.name]: wfObj }, triggers: Object.fromEntries(own) } : { [payload.name]: wfObj });
   $("workflow-yaml-copied").textContent = "";
   const dialog = $("workflow-yaml-dialog");
@@ -1426,16 +1418,12 @@ function validateDecision(place) {
 
 function validateWorkflowFormBeforePublish() {
   if (!workflowEditorState) return false;
-  if (workflowEditorState.isNew) {
-    const name = workflowEditorState.name.trim();
-    if (!name) {
-      showTopSectionError("error-workflow-name", t("workflows.field.name_required"), $("workflow-name"));
-      return false;
-    }
-    if (!GoWorkerLogic.isValidManifestId(name)) {
-      showTopSectionError("error-workflow-name", t("workflows.field.name_invalid"), $("workflow-name"));
-      return false;
-    }
+  const name = workflowEditorState.name.trim();
+  const taken = name !== workflowEditorState.originalName && Object.hasOwn(currentConfig?.workflows ?? {}, name);
+  const nameProblem = !name ? t("workflows.field.name_required") : !GoWorkerLogic.isValidManifestId(name) ? t("workflows.field.name_invalid") : taken ? t("workflows.field.name_taken", { name }) : "";
+  if (nameProblem) {
+    showTopSectionError("error-workflow-name", nameProblem, $("workflow-name"));
+    return false;
   }
 
   if (!workflowEditorState.projects.length && Object.keys(currentConfig?.projects ?? {}).length) {
@@ -1569,7 +1557,7 @@ function handleWorkflowSaveError(error, workflowName) {
     const detail = GoWorkerLogic.configReason(error.payload) || t("errors.CONFIG_INVALID");
     const mapped = GoWorkerLogic.workflowFieldForPath(path, workflowName);
     if (mapped) {
-      if (mapped.section === "name" && !$("workflow-name-wrap").hidden) {
+      if (mapped.section === "name") {
         showTopSectionError("error-workflow-name", detail, $("workflow-name"));
         return;
       }
@@ -1623,7 +1611,8 @@ async function adoptConfig(response, fallbackConfig) {
 }
 
 // publishConfig publishes a configuration. A change of permissions first asks the person.
-async function publishConfig(config, { opener, onPublished, onError }) {
+// stopped words the tasks that stop with it, when they cannot go on with the new configuration.
+async function publishConfig(config, { opener, onPublished, onError, stopped }) {
   const expected = currentConfigRevision || "none";
   try {
     await onPublished(await request("./config", post(JSON.stringify({ expected, config, confirm: false }))));
@@ -1634,6 +1623,7 @@ async function publishConfig(config, { opener, onPublished, onError }) {
         config,
         changes: error.payload?.changes,
         stops: error.payload?.stops,
+        stopped,
         opener,
         onConfirmed: onPublished,
         onError,
@@ -1669,9 +1659,7 @@ async function submitWorkflowDrawer(event) {
   clearWorkflowDrawerErrors();
   pendingWorkflowAuthority = null;
 
-  workflowEditorState.name = workflowEditorState.isNew
-    ? $("workflow-name").value.trim()
-    : workflowEditorState.originalName;
+  workflowEditorState.name = $("workflow-name").value.trim();
 
   if (!validateWorkflowFormBeforePublish()) return;
 
@@ -1680,11 +1668,11 @@ async function submitWorkflowDrawer(event) {
   let nextConfig;
   try {
     nextConfig = withDraftTriggers(GoWorkerLogic.applyWorkflowEdit(
-      currentConfig,
+      renamedConfig(),
       editorStateToEditPayload(workflowEditorState, false),
     ), workflowName);
-    const launcher = syncLaunch();
-    if (launcher) nextConfig = GoWorkerLogic.withLauncher(nextConfig, launcher, workflowName);
+    const launch = syncLaunch();
+    if (launch?.changed) nextConfig = launch.on ? GoWorkerLogic.withLauncher(nextConfig, launch.members[0], workflowName) : GoWorkerLogic.withoutLaunch(nextConfig, workflowName);
   } catch (err) {
     if (isNew) {
       showTopSectionError("error-workflow-name", err.message, $("workflow-name"));
@@ -1702,6 +1690,7 @@ async function submitWorkflowDrawer(event) {
   publishBtn.textContent = t("workflows.drawer.publishing");
   await publishConfig(nextConfig, {
     opener: publishBtn,
+    stopped: !isNew && workflowName !== workflowEditorState.originalName ? "workflows.rename.stops" : undefined,
     onPublished: (response) => finishWorkflowSave(response, nextConfig, workflowName, isNew),
     onError: (error) => handleWorkflowSaveError(error, workflowName),
   });
@@ -1712,7 +1701,7 @@ async function submitWorkflowDrawer(event) {
 
 function openWorkflowAuthorityModal(pending) {
   pendingWorkflowAuthority = pending;
-  renderAuthorityChanges($("workflow-authority-changes"), pending.changes, pending.stops);
+  renderAuthorityChanges($("workflow-authority-changes"), pending.changes, pending.stops, pending.stopped);
   const dialog = $("workflow-authority-dialog");
   if (!dialog.open) dialog.showModal();
   $("workflow-authority-confirm").focus();
@@ -1764,6 +1753,7 @@ async function reloadConflictedWorkflowConfig() {
       const target = workflowEditorState.originalName;
       if (Object.prototype.hasOwnProperty.call(currentConfig.workflows ?? {}, target)) {
         workflowEditorState = buildInitialEditorState(target, null, workflowEditorState.triggerEl);
+        startLaunch();
         renderWorkflowDrawerFromState();
         workflowEditorState.saved = draftText();
         syncPublish();
@@ -1822,9 +1812,9 @@ function initWorkflowsView() {
   });
 
   $("workflow-name").addEventListener("input", () => {
-    if (workflowEditorState && workflowEditorState.isNew) {
-      workflowEditorState.name = $("workflow-name").value;
-    }
+    if (!workflowEditorState) return;
+    workflowEditorState.name = $("workflow-name").value;
+    syncRename();
   });
 
   $("workflow-inputs-list").addEventListener("change", () => { if (workflowEditorState) renderStartsFrom(); });
@@ -1844,6 +1834,7 @@ function initWorkflowsView() {
   }
 
   $("workflow-view-yaml").addEventListener("click", openWorkflowYamlPreview);
+  $("workflow-delete").addEventListener("click", askDeleteWorkflow);
   $("workflow-yaml-close").addEventListener("click", () => $("workflow-yaml-dialog").close());
   $("workflow-yaml-done").addEventListener("click", () => $("workflow-yaml-dialog").close());
   $("workflow-yaml-copy").addEventListener("click", copyYamlToClipboard);
