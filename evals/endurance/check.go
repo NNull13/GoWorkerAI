@@ -28,11 +28,11 @@ func (o *operator) checkDaemon(ctx context.Context) error {
 	}
 	owners := make(map[string]string)
 	for _, j := range o.jobs {
-		owners[j.task] = j.id
-		for _, id := range j.past {
+		for _, id := range slices.Concat([]string{j.task}, j.past, j.children) {
 			owners[id] = j.id
 		}
 	}
+	started := make(map[string][]string)
 	seen := 0
 	for opts := (client.ListTasksOptions{Limit: 1000}); ; {
 		page, err := o.client.ListTasks(ctx, opts)
@@ -49,6 +49,10 @@ func (o *operator) checkDaemon(ctx context.Context) error {
 			if owners[t.ID] == "" {
 				o.report.find("task %s came from no submission", t.ID)
 			}
+			if t.Source == "workflow" {
+				// The workflow names the branch, and the inputs the sent part.
+				started[t.ParentID] = append(started[t.ParentID], t.Workflow+" "+string(t.Inputs))
+			}
 		}
 		if page.Next == "" {
 			break
@@ -59,7 +63,27 @@ func (o *operator) checkDaemon(ctx context.Context) error {
 	if seen != len(owners) {
 		o.report.find("%d tasks were accepted and %d are on record", len(owners), seen)
 	}
+	o.checkChildren(started)
 	return nil
+}
+
+// checkChildren looks for lost and repeated children. started has what each
+// parent started.
+func (o *operator) checkChildren(started map[string][]string) {
+	for parent, children := range started {
+		slices.Sort(children)
+		if n := len(slices.Compact(slices.Clone(children))); n != len(children) {
+			o.report.find("task %s started the same work twice: %q", parent, children)
+		}
+	}
+	for _, j := range o.jobs {
+		if j.workflow != sendsParts && j.workflow != hasBranches {
+			continue
+		}
+		if n := len(started[j.task]); n != jobParts {
+			o.report.find("task %s of %s started %d tasks, want %d", j.task, j.id, n, jobParts)
+		}
+	}
 }
 
 // checkRepository compares the branch of a project with its jobs: the work of
@@ -75,7 +99,7 @@ func (o *operator) checkRepository(ctx context.Context, env []string, project, r
 	}
 	delete(merges, firstCommit)
 	for _, j := range o.jobs {
-		if j.project != project {
+		if j.project != project || j.workflow == sendsParts {
 			continue
 		}
 		subject := fmt.Sprintf("Merge %q", j.summary())
@@ -85,8 +109,14 @@ func (o *operator) checkRepository(ctx context.Context, env []string, project, r
 			o.report.Delivered++
 		}
 		delete(merges, subject)
-		if data, err := os.ReadFile(filepath.Join(repo, jobFile(j.id))); err != nil || strings.TrimSpace(string(data)) != j.id {
-			o.report.find("the file of %s is not in the checkout: %v", j.id, err)
+		files := []string{j.id}
+		if j.workflow == hasBranches {
+			files = partsOf(j.id)
+		}
+		for _, id := range files {
+			if data, err := os.ReadFile(filepath.Join(repo, jobFile(id))); err != nil || strings.TrimSpace(string(data)) != id {
+				o.report.find("the file of %s is not in the checkout: %v", id, err)
+			}
 		}
 	}
 	for subject := range merges {
@@ -103,6 +133,8 @@ func (o *operator) checkRepository(ctx context.Context, env []string, project, r
 		case ofTask && o.replaced(task):
 			// The crash came between the branch and the success of the task.
 			o.report.StrayBranches++
+		case ofTask && slices.ContainsFunc(o.jobs, func(j *job) bool { return j.workflow == hasBranches && slices.Contains(j.children, task) }):
+			o.report.ChildBranches++
 		default:
 			o.report.find("%s keeps %s", project, ref)
 		}

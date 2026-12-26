@@ -211,15 +211,38 @@ func publish(ctx context.Context, c *client.Client, work string) error {
 		"summary": map[string]any{"type": "string", "max_bytes": 200},
 		"brief":   map[string]any{"type": "string", "required": true, "max_bytes": 1000},
 	}
+	partFields := []any{
+		map[string]any{"name": "summary", "type": "string", "required": true, "max_bytes": 200},
+		map[string]any{"name": "brief", "type": "string", "required": true, "max_bytes": 1000},
+	}
+	batch := []any{
+		map[string]any{"id": "split", "type": "agent", "profile": "reader", "prompt": splitPrompt, "output": map[string]any{
+			"fields": []any{map[string]any{"name": "parts", "type": "list", "required": true, "max_items": jobParts, "fields": partFields}}}},
+		map[string]any{"id": "send", "type": "workflow", "workflow": "plain", "for_each": "split.parts", "on_failure": "continue", "with": map[string]any{
+			"summary": map[string]any{"from": "item.summary"}, "brief": map[string]any{"from": "item.brief"}}},
+	}
+	var branches []any
+	for part := range jobParts {
+		branches = append(branches, map[string]any{"name": fmt.Sprintf("part-%d", part+1), "steps": []any{
+			map[string]any{"id": fmt.Sprintf("write-%d", part+1), "type": "agent", "profile": "stand-in", "prompt": fmt.Sprintf("Do part %d of the job.", part+1)},
+		}})
+	}
 	steps := []any{map[string]any{"id": "write", "type": "agent", "profile": "stand-in"}, map[string]any{"id": "check", "type": "check"}}
 	approval := map[string]any{"id": "approve", "type": "approval", "of": []string{"write", "check"}, "policy": "always"}
 	config, err := json.Marshal(map[string]any{
 		"apiVersion": "goworker/v1", "max_slots": 6, "projects": roots,
-		"profiles": map[string]any{"stand-in": map[string]any{"adapter": standInName, "access": "edit", "timeout": "1m"}},
-		"rails":    map[string]any{"git": map[string]any{"integrate": map[string]any{"into": []string{branch}}}},
+		"profiles": map[string]any{
+			"stand-in": map[string]any{"adapter": standInName, "access": "edit", "timeout": "1m"},
+			"reader":   map[string]any{"adapter": standInName, "access": "read_only", "timeout": "1m"},
+		},
+		"rails": map[string]any{"git": map[string]any{"integrate": map[string]any{"into": []string{branch}}}},
 		"workflows": map[string]any{
 			"plain":    map[string]any{"projects": projects, "inputs": inputs, "steps": steps},
 			"approved": map[string]any{"projects": projects, "inputs": inputs, "steps": append(slices.Clone(steps), approval)},
+			sendsParts: map[string]any{"projects": projects, "inputs": inputs, "steps": batch},
+			hasBranches: map[string]any{"projects": projects, "inputs": inputs, "steps": []any{
+				map[string]any{"id": "write", "type": "parallel", "branches": branches}, map[string]any{"id": "check", "type": "check"}, approval,
+			}},
 		},
 	})
 	if err != nil {
@@ -240,10 +263,12 @@ func killTimes(n int, d time.Duration) []time.Duration {
 }
 
 // drive submits jobs and kills the daemon for the duration, then waits until
-// every job is done or stuck.
+// every job is done or stuck. Two of the kills come while a task waits for the
+// ones it started, one for each kind of step that does so.
 func (o *operator) drive(ctx context.Context, d *daemon, opts options, out io.Writer) error {
 	start := time.Now()
-	kills := killTimes(opts.kills, opts.duration)
+	aims := []string{sendsParts, hasBranches}[:min(opts.kills, 2)]
+	kills := killTimes(opts.kills-len(aims), opts.duration)
 	arm := func() {
 		if len(kills) > 0 {
 			d.killAfter(kills[0] - time.Since(start))
@@ -254,7 +279,7 @@ func (o *operator) drive(ctx context.Context, d *daemon, opts options, out io.Wr
 	nextNote := time.Minute
 	for {
 		elapsed := time.Since(start)
-		working := elapsed < opts.duration || len(o.jobs) < opts.jobs
+		working := elapsed < opts.duration || o.next < opts.jobs
 		if !working && o.open() == 0 && len(kills) == 0 {
 			return nil
 		}
@@ -274,11 +299,23 @@ func (o *operator) drive(ctx context.Context, d *daemon, opts options, out io.Wr
 		if err != nil {
 			return err
 		}
+		aim := slices.IndexFunc(aims, o.waits)
+		if err == nil && aim >= 0 && !d.ended() {
+			d.killAfter(0)
+			<-d.done
+		} else {
+			aim = -1
+		}
 		if d.ended() {
-			if len(kills) == 0 || time.Since(start) < kills[0] {
+			switch {
+			case aim >= 0:
+				aims = slices.Delete(aims, aim, aim+1)
+				o.report.KillsWaiting++
+			case len(kills) == 0 || time.Since(start) < kills[0]:
 				return fmt.Errorf("the daemon died by itself: %s", d.cmd.ProcessState)
+			default:
+				kills = kills[1:]
 			}
-			kills = kills[1:]
 			o.report.Kills++
 			if err := d.start(ctx, o.client); err != nil {
 				return err
