@@ -74,6 +74,7 @@ func wireUsage(report reading.UsageReport) client.UsageReport {
 		Days:     report.Days,
 		Attempts: make([]client.UsageAttempt, 0, len(report.Attempts)),
 		Totals:   make([]client.UsageTotal, 0, len(report.Totals)),
+		Models:   make([]client.UsageModel, 0, len(report.Models)),
 	}
 	for _, a := range report.Attempts {
 		out.Attempts = append(out.Attempts, client.UsageAttempt{
@@ -89,6 +90,15 @@ func wireUsage(report reading.UsageReport) client.UsageReport {
 			UnknownAttempts: d.UnknownAttempts, UnknownCostAttempts: d.UnknownCostAttempts,
 			TokensIn: d.TokensIn, TokensOut: d.TokensOut, TokensCached: d.Cached, TokensReasoning: d.Reasoning,
 			CostMicroUSD: d.CostMicroUSD, DurationMS: d.Duration.Milliseconds(),
+		})
+	}
+	for _, model := range report.Models {
+		out.Models = append(out.Models, client.UsageModel{
+			Day: model.Day, Provider: model.Provider, Model: model.Model, Members: model.Members, Attempts: model.Attempts,
+			UnknownAttempts: model.UnknownAttempts, UnknownOutputAttempts: model.UnknownOutputAttempts,
+			UnknownCacheAttempts: model.UnknownCacheAttempts, UnknownCostAttempts: model.UnknownCostAttempts,
+			TokensIn: model.TokensIn, TokensOut: model.TokensOut, TokensCached: model.Cached, TokensReasoning: model.Reasoning,
+			CostMicroUSD: model.CostMicroUSD, DurationMS: model.DurationMS,
 		})
 	}
 	return out

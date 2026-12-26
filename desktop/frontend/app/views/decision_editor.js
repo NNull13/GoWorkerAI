@@ -203,7 +203,7 @@ function cardMenu(name, items) {
     run(summary);
   })));
   menu.append(summary, list);
-  closeMenuOnEscape(menu);
+  menuKeys(menu);
   return menu;
 }
 

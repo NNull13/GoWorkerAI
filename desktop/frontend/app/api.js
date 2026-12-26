@@ -75,18 +75,28 @@ async function loadOlderTasks() {
   }
 }
 
-async function loadUsage(force = false) {
+const usageReports = new Map();
+const usageRequests = new Set();
+
+function usageReading(days) {
+  return usageReports.get(days) ?? [...usageReports]
+    .filter(([period]) => period >= days)
+    .sort(([a], [b]) => a - b)[0]?.[1];
+}
+
+async function loadUsage(days, force = false) {
   const now = Date.now();
-  if (!force && now - usageLoadedAt < 3000) return;
-  usageLoadedAt = now;
+  if (usageRequests.has(days) || (!force && now - (usageReports.get(days)?.at ?? 0) < 3000)) return;
+  usageRequests.add(days);
   try {
-    const report = await request("./usage?days=7");
-    currentUsage = report;
-    usageByTask = GoWorkerLogic.taskUsageMap(report);
-    cockpitSoon();
-    if ($("usage-dialog").open) renderUsageDialog();
+    const report = await request(`./usage?days=${days}`);
+    usageReports.set(days, { report, at: Date.now() });
   } catch {
     // Keep the last rendered usage if the endpoint is unavailable.
+  } finally {
+    usageRequests.delete(days);
+    cockpitSoon();
+    if (days === 7 && $("usage-dialog").open) renderUsageDialog();
   }
 }
 
@@ -239,10 +249,7 @@ async function watchFeed() {
         if (event.kind === "hub_paused") hubPausedAt = event.at;
         if (event.kind === "hub_resumed") hubPausedAt = null;
         news.add(event.kind);
-        if (GoWorkerLogic.isAutonomyEvent(event.kind)) {
-          autonomyEvents.push(event);
-          if (autonomyEvents.length > maxAutonomyEvents) autonomyEvents.shift();
-        }
+        if (event.kind === "autonomy_paused" || event.kind === "autonomy_resumed") lastAutonomyEvent = event;
         if (!event.task_id) continue;
         if (!taskEvents.has(event.task_id)) taskEvents.set(event.task_id, []);
         const kept = taskEvents.get(event.task_id);

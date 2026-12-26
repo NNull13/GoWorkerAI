@@ -109,12 +109,15 @@ func TestWirePausedTaskAndUsage(t *testing.T) {
 			{TaskID: "t_0001", Attempt: 2, Profile: "p", Provider: "fake", StartedAt: at},
 		},
 		Totals: []reading.UsageDay{{Day: "2026-12-19", Profile: "p", Provider: "fake", Attempts: 2, UnknownAttempts: 1, UnknownCostAttempts: 2, Duration: time.Second}},
+		Models: []storage.ModelUsage{{Day: "2026-12-19", Provider: "fake", Members: []string{"ada"}, Attempts: 2,
+			UnknownAttempts: 1, UnknownOutputAttempts: 1, UnknownCacheAttempts: 1, UnknownCostAttempts: 2, DurationMS: 2000}},
 	}
 	assertJSONRoundTrip(t, wireUsage(report), `{"days":7,"attempts":[`+
 		`{"task_id":"t_0001","attempt":1,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":1500,"tokens_in":0,"tokens_out":0,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":null},`+
 		`{"task_id":"t_0001","attempt":2,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":0,"tokens_in":null,"tokens_out":null,"tokens_cached":null,"tokens_reasoning":null,"cost_micro_usd":null}],`+
-		`"totals":[{"day":"2026-12-19","profile":"p","provider":"fake","attempts":2,"unknown_attempts":1,"unknown_cost_attempts":2,"tokens_in":0,"tokens_out":0,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":0,"duration_ms":1000}]}`)
-	assertJSONRoundTrip(t, wireUsage(reading.UsageReport{Days: 7}), `{"days":7,"attempts":[],"totals":[]}`)
+		`"totals":[{"day":"2026-12-19","profile":"p","provider":"fake","attempts":2,"unknown_attempts":1,"unknown_cost_attempts":2,"tokens_in":0,"tokens_out":0,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":0,"duration_ms":1000}],`+
+		`"models":[{"day":"2026-12-19","provider":"fake","model":"","members":["ada"],"attempts":2,"unknown_attempts":1,"unknown_output_attempts":1,"unknown_cache_attempts":1,"unknown_cost_attempts":2,"tokens_in":0,"tokens_out":0,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":0,"duration_ms":2000}]}`)
+	assertJSONRoundTrip(t, wireUsage(reading.UsageReport{Days: 7}), `{"days":7,"attempts":[],"totals":[],"models":[]}`)
 }
 
 func TestBrokerErrorsHTTP(t *testing.T) {

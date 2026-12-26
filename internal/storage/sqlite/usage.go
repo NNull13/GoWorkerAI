@@ -103,6 +103,41 @@ func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.Atte
 	return out, rows.Err()
 }
 
+// ModelUsageSince reports usage by UTC step start day, provider and model.
+func (s *Store) ModelUsageSince(ctx context.Context, since time.Time) ([]storage.ModelUsage, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT date(started_at / 1000.0, 'unixepoch') AS day, provider, model,
+		json_group_array(DISTINCT member) FILTER (WHERE member <> ''),
+		COUNT(*), COUNT(*) - COUNT(tokens_in), COUNT(*) - COUNT(tokens_out),
+		COUNT(*) - COUNT(cached), COUNT(*) - COUNT(cost_micro_usd),
+		COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cached), 0),
+		COALESCE(SUM(reasoning), 0), COALESCE(SUM(cost_micro_usd), 0), SUM(duration_ms)
+		FROM step_usage INDEXED BY step_usage_started WHERE started_at >= ?
+		GROUP BY day, provider, model ORDER BY day, provider, model`, since.UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("query model usage: %w", err)
+	}
+	defer rows.Close()
+	out := []storage.ModelUsage{}
+	for rows.Next() {
+		var usage storage.ModelUsage
+		var members []byte
+		if err := rows.Scan(&usage.Day, &usage.Provider, &usage.Model, &members,
+			&usage.Attempts, &usage.UnknownAttempts, &usage.UnknownOutputAttempts, &usage.UnknownCacheAttempts, &usage.UnknownCostAttempts,
+			&usage.TokensIn, &usage.TokensOut, &usage.Cached, &usage.Reasoning, &usage.CostMicroUSD, &usage.DurationMS); err != nil {
+			return nil, fmt.Errorf("scan model usage: %w", err)
+		}
+		if err := json.Unmarshal(members, &usage.Members); err != nil {
+			return nil, fmt.Errorf("decode model usage members: %w", err)
+		}
+		slices.Sort(usage.Members)
+		out = append(out, usage)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read model usage: %w", err)
+	}
+	return out, nil
+}
+
 // ModelTokensSince totals input and output counts for models on one adapter.
 // Cached and reasoning counts are already included in the corresponding totals.
 func (s *Store) ModelTokensSince(ctx context.Context, provider string, since time.Time) (map[string]int64, error) {

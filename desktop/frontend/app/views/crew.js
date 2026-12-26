@@ -1,89 +1,142 @@
 "use strict";
 
-let openCrew = "";
-let showFree = false;
+const crewLimit = 6;
+let freeExpanded = false;
 
-function crewItem(entry) {
-  const { member, row, state, queued, others } = entry;
-  const expanded = openCrew === member.name;
-  const item = element("li", "crew-item tone-" + (row?.lane?.overBudget ? "amber" : flightTone[state] || "neutral"));
-  item.dataset.key = member.name;
-  const button = element("button", "crew-row");
+function crewMemberButton(member, className) {
+  const button = element("button", className);
   button.type = "button";
-  button.setAttribute("aria-expanded", String(expanded));
-  button.onclick = () => {
-    openCrew = expanded ? "" : member.name;
-    renderCockpit();
-  };
-  const [status, fact] = GoWorkerLogic.crewWords(entry, flightHelpers());
-  const turn = row?.turn?.who === member.name ? row.turn : null;
-  const adapter = turn?.providers?.at(-1) || member.adapter;
-  const model = turn?.model || GoWorkerLogic.memberProviders(member).find((entry) => entry.adapter === adapter)?.model;
-  const identity = [providerName(adapter), model].filter(Boolean).join(" · ");
-  const initial = element("span", "crew-initial", member.name.slice(0, 1).toUpperCase());
+  button.dataset.focus = "member/" + member.name;
+  button.title = member.name;
+  button.setAttribute("aria-label", t("crew.open", { name: member.name }));
+  button.onclick = () => openTeamMember(member.name);
+  return button;
+}
+
+function crewAge(ms) {
+  const [unit, length] = ms >= 3600000 ? ["hour", 3600000] : ms >= 60000 ? ["minute", 60000] : ["second", 1000];
+  return new Intl.NumberFormat(languages[language], { style: "unit", unit }).format(Math.floor(ms / length));
+}
+
+function crewRow(member, activity, lane) {
+  const { state, title, taskId, elapsedMs, resumeAt } = activity;
+  const time = Date.parse(resumeAt);
+  const paused = state === "paused";
+  const age = crewAge(elapsedMs ?? 0);
+  const words = paused ? Number.isFinite(time) ? t("flight.paused_until", { time: clockTime(time) }) : t("crew.paused_for", { time: age })
+    : lane?.overBudget ? t("crew.over_short") : state === "coordinating" ? t("crew.coordinates") : t("cockpit.card.working", { time: age });
+  const li = element("li", "crew-row tone-" + (paused || lane?.overBudget ? "amber" : "blue"));
+  li.dataset.key = taskId;
+  const name = crewMemberButton(member, "text-button crew-member");
+  name.textContent = member.name;
+  const task = element("button", "text-button crew-task", title);
+  task.type = "button";
+  task.title = title;
+  task.dataset.key = taskId;
+  task.dataset.focus = "crew-task/" + member.name + "/" + taskId;
+  task.onclick = () => openTask(taskId);
+  const stateText = element("span", "crew-state numeric", words);
+  stateText.id = "crew-state-" + encodeURIComponent(taskId);
+  task.setAttribute("aria-describedby", stateText.id);
+  li.append(name, task, stateText);
+  return li;
+}
+
+function freeChip(member) {
+  const item = element("li");
+  item.dataset.key = member.name;
+  const button = crewMemberButton(member, "chip");
+  const initial = element("span", "chip-initial", member.name.slice(0, 1).toUpperCase());
   initial.setAttribute("aria-hidden", "true");
-  const stateNode = element("span", "instrument-state numeric", status);
-  if (flightIcon[state]) stateNode.prepend(icon(flightIcon[state]));
-  button.append(initial, element("strong", "instrument-title", member.name),
-    stateNode,
-    element("span", "crew-provider", identity), icon("chevron"));
-  button.title = [member.name, status, identity].join(" · ");
-  if (row && state !== "review") {
-    const { position, actions, task } = row;
-    const line = element("span", "crew-line");
-    const live = fact || (state === "working" && actions.length ? actionWords(actions.at(-1)) : "");
-    line.append(element("span", "instrument-title", taskTitle(task)));
-    if (position.n && position.total && !["failed", "queued"].includes(state)) {
-      line.append(element("span", "numeric", t("task.step_of", position)),
-        laneTrack({ stepNumber: position.n, stepTotal: position.total, still: state !== "working" }));
-    }
-    if (live) line.append(element("span", "crew-fact", live));
-    button.title += " · " + [taskTitle(task), live].filter(Boolean).join(" · ");
-    button.append(line);
-  }
+  button.append(initial, element("span", "chip-name", member.name));
   item.append(button);
-  if (!expanded) return item;
-  const detail = row ? flightDetail(row, 5) : element("div", "instrument-detail");
-  detail.prepend(element("strong", "", [member.role, member.description].filter(Boolean).join(" · ")));
-  for (const [label, entries] of [["outcome.queued", queued], ["outcome.working", others]]) {
-    if (!entries.length) continue;
-    const links = element("div", "instrument-links", t(label));
-    for (const entry of entries) links.append(flightLink(entry.task));
-    detail.append(links);
-  }
-  const configured = GoWorkerLogic.memberProviders(member).map(({ adapter, model }) => [providerName(adapter), model].filter(Boolean).join(" · "));
-  detail.append(element("span", "", t("quota.configured", { model: configured.join(" → ") })));
-  if (member.usage_7d) detail.append(element("span", "numeric", t("cockpit.kpi.tokens_week") + " · " + formatUsageTokens(member.usage_7d)));
-  const links = element("div", "instrument-links");
-  if (row) links.append(flightLink(row.task, t("decisions.open")));
-  const edit = element("button", "action-button", t("crew.open"));
-  edit.type = "button";
-  edit.onclick = (event) => openTeamDrawer(member.name, event.currentTarget);
-  links.append(edit);
-  detail.append(links);
-  item.append(detail);
   return item;
 }
 
-function renderCrew(entries) {
-  const list = $("crew-list");
-  $("crew-count").textContent = currentMembers ? tn("crew.members", { count: entries.length }) : "";
-  const free = entries.filter(({ state }) => state === "free");
-  const fold = entries.length > 6 && free.length;
-  const items = entries.filter(({ state }) => !fold || showFree || state !== "free").map(crewItem);
-  if (fold) {
+function fitChips(list) {
+  const items = [...list.children];
+  const last = items.pop();
+  if (!last) return;
+  const button = last.firstChild;
+  const active = items.findIndex((item) => item.contains(document.activeElement));
+  last.hidden = true;
+  const wraps = () => [...items, last].some((item) => !item.hidden && item.offsetTop !== items[0].offsetTop);
+  if (!wraps()) return;
+  last.hidden = false;
+  if (freeExpanded) return;
+  let shown = items.length;
+  while (shown && wraps()) {
+    // Keep a focused chip visible when the window gets narrower.
+    if (shown - 1 === active) {
+      freeExpanded = true;
+      button.textContent = t("cockpit.log.less");
+      button.setAttribute("aria-expanded", "true");
+      for (const item of items) item.hidden = false;
+      return;
+    }
+    items[--shown].hidden = true;
+    button.textContent = "+" + formatNumber(items.length - shown);
+    button.setAttribute("aria-label", tn("crew.more", { count: items.length - shown }));
+  }
+}
+
+function renderFree(free, force) {
+  const block = $("crew-free");
+  block.hidden = !free.length;
+  if (block.hidden) return;
+  const open = renderCockpitSection("free", "free-toggle", "free-list", true);
+  $("crew-free-count").textContent = formatNumber(free.length);
+  $("crew-free-count").hidden = open;
+  if (!open) return;
+  const list = $("free-list");
+  const chips = (force ? free : heldOrder(list, free, ({ name }) => name)).map(freeChip);
+  if (chips.length) {
     const last = element("li");
-    last.dataset.key = "fold-free";
-    const button = element("button", "text-button", showFree ? t("cockpit.log.less") :
-      tn("crew.free_list", { count: free.length, members: free.map(({ member }) => member.name).join(", ") }));
+    last.dataset.key = "more free";
+    const button = element("button", "chip is-more numeric", freeExpanded ? t("cockpit.log.less") : "+0");
     button.type = "button";
-    button.setAttribute("aria-expanded", String(showFree));
+    button.dataset.focus = "free-more";
+    button.setAttribute("aria-expanded", String(freeExpanded));
     button.onclick = () => {
-      showFree = !showFree;
-      renderCockpit();
+      freeExpanded = !freeExpanded;
+      renderCockpit(true);
     };
     last.append(button);
-    items.push(last);
+    chips.push(last);
   }
-  patchChildren(list, items);
+  patchChildren(list, chips);
+  fitChips(list);
+}
+
+function renderCrew(input, force) {
+  const lanes = new Map(GoWorkerLogic.cockpitLanes(input).map((lane) => [lane.taskId, lane]));
+  const members = input.members ?? [];
+  const active = [];
+  for (const task of input.tasks) {
+    const activity = GoWorkerLogic.memberActivity({ ...input, tasks: [task] });
+    const member = members.find(({ name }) => activity.get(name)?.taskId === task.id);
+    if (!member) continue;
+    const work = activity.get(member.name);
+    if (work.elapsedMs == null) {
+      const events = input.eventsByTask?.get(task.id) ?? [];
+      const at = Date.parse(events.findLast(({ at }) => at)?.at ?? task.updated_at ?? task.created_at);
+      if (Number.isFinite(at)) work.elapsedMs = Math.max(0, input.nowMs - at);
+    }
+    active.push({ member, work });
+  }
+  const pending = input.tasks.filter(({ status }) => ["queued", "ready"].includes(status)).length;
+  const link = $("crew-pending");
+  link.hidden = !pending;
+  link.textContent = pending ? tn("crew.pending", { count: pending }) : "";
+  link.onclick = () => openBoardGroup("queued");
+  const all = $("crew-all");
+  all.hidden = active.length <= crewLimit;
+  all.textContent = all.hidden ? "" : tn("crew.more", { count: active.length });
+  all.onclick = () => openBoardGroup("working", active.map(({ work }) => work.taskId));
+  const list = $("crew-list");
+  const shown = force ? active : heldOrder(list, active, ({ work }) => work.taskId);
+  patchChildren(list, shown.slice(0, crewLimit).map(({ member, work }) => crewRow(member, work, lanes.get(work.taskId))));
+  renderFree(members.filter(({ name }) => !active.some(({ member }) => member.name === name)), force);
+  $("crew-empty").hidden = active.length > 0;
+  $("crew").hidden = false;
 }

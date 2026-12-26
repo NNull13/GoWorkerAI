@@ -2,7 +2,7 @@
 
 function initNotices() {
   const drawer = $("notices");
-  for (const id of ["bell", "attention-open", "attention-all"]) $(id).onclick = openNotices;
+  for (const id of ["bell", "attention-all"]) $(id).onclick = openNotices;
   $("notices-close").onclick = () => drawer.close();
   drawer.onclick = (event) => {
     if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
@@ -10,7 +10,6 @@ function initNotices() {
   drawer.oncancel = (event) => {
     event.preventDefault();
     drawer.close();
-    $("bell").focus({ preventScroll: true });
   };
   drawer.onclose = () => {
     const undo = $("undo-notice");
@@ -18,7 +17,7 @@ function initNotices() {
     for (const menu of drawer.querySelectorAll(".card-menu[open]")) menu.open = false;
     if (document.activeElement === document.body) $("bell").focus();
   };
-  for (const node of [$("attention-list"), $("notices-body")]) {
+  for (const node of [$("attention"), $("notices-body")]) {
     node.onpointerleave = cockpitSoon;
     node.addEventListener("focusout", (event) => {
       const menu = event.target.closest(".card-menu[open]");
@@ -30,7 +29,7 @@ function initNotices() {
 
 function openNotices() {
   if ($("notices").open) return;
-  $("bell").focus({ preventScroll: true });
+  if (document.activeElement === document.body) $("bell").focus({ preventScroll: true });
   $("notices").showModal();
   if (currentSnapshot) renderCockpit(true);
   else renderNotices(currentAttention(), true);
@@ -53,20 +52,21 @@ function noticeButton(key, run, style = "action-button") {
 function noticeAction(row, primary) {
   const { item, kind, taskId } = row;
   const resolve = kind === "delivery" && item.conflicts?.length;
+  const into = item.into || item.integration?.into;
   const label = resolve ? "resolve.send" : {
     decision_needed: "paths.choose", ready: "cockpit.alert.see_work", trigger: "cockpit.alert.trigger_open",
     login_required: "needs.do.login", failed: "cockpit.alert.see_failure", delivery: "needs.do.delivery",
     config_changed: "notices.continue", start_approval: "start.review",
   }[kind] ?? (row.decision ? "cockpit.alert.review" : "cockpit.alert.see_failure");
   const button = noticeButton(label, () => {
-    if (resolve) return resolveDelivery(taskId, item.integration?.into);
+    if (resolve) return resolveDelivery(taskId, into);
     $("notices").close();
     if (kind === "trigger") return showTrigger(item.workflow, item.trigger_id);
     if (kind === "decision_needed") return openQuestion(taskId);
     openTask(taskId);
   }, primary ? "action-button action-primary" : "action-button");
   button.setAttribute("aria-label", t(label) + " · " + row.title);
-  if (resolve) button.dataset.into = item.integration?.into ?? "";
+  if (resolve) button.dataset.into = into ?? "";
   if (resolve || kind === "trigger" || !currentSnapshot.tasks.some((task) => task.id === taskId)) {
     button.dataset.needsDaemon = "";
     button.disabled = !daemonLive();
@@ -79,6 +79,8 @@ function editNotices(button, rows, action, hours) {
   const next = button.closest("li")?.nextElementSibling;
   const heading = group.querySelector("h3, summary");
   const nextGroup = group.nextElementSibling;
+  const menu = button.closest(".card-menu");
+  if (menu) menu.open = false;
   changeAttention(rows, action, hours);
   const fallback = $("notices").open ? $("notices-title") : $("attention-heading");
   const target = next?.isConnected ? next.querySelector("button") : heading.isConnected ? heading
@@ -86,21 +88,21 @@ function editNotices(button, rows, action, hours) {
   (target || fallback).focus();
 }
 
-function matterMenu(row) {
+function matterMenu(row, group = [row]) {
   const menu = element("details", "card-menu");
   const summary = element("summary", "icon-button", "⋯");
   summary.setAttribute("aria-label", t("notices.actions", { title: row.title }));
   const items = element("div", "card-menu-items");
-  if (row.print) {
+  if (group.some(({ print }) => print)) {
     items.append(element("small", "", t("notices.action.later")));
     for (const [key, hours] of [["notices.later.1h", 1], ["notices.later.4h", 4], ["notices.later.tomorrow", 0]]) {
-      items.append(noticeButton(key, (event) => editNotices(event.currentTarget, [row], "later", hours), "card-menu-item"));
+      items.append(noticeButton(key, (event) => editNotices(event.currentTarget, group, "later", hours), "card-menu-item"));
     }
-    if (!row.decision) items.append(noticeButton("notices.action.dismiss", (event) => editNotices(event.currentTarget, [row], "dismiss"), "card-menu-item"));
+    if (!row.decision) items.append(noticeButton("notices.action.dismiss", (event) => editNotices(event.currentTarget, group, "dismiss"), "card-menu-item"));
   }
   const task = currentSnapshot.tasks.find(({ id }) => id === row.taskId);
   const canHandle = GoWorkerLogic.canHandle({ ...row.item, ...task, integration: task?.integration ?? row.item.integration });
-  if (row.kind === "ready" || (["failed", "interrupted", "delivery"].includes(row.kind) && canHandle)) {
+  if (group.length === 1 && (row.kind === "ready" || (["failed", "interrupted", "delivery"].includes(row.kind) && canHandle))) {
     const handle = noticeButton("task.handle", (event) => {
       const opener = event.currentTarget.closest("details").firstChild;
       openHandleDialog(row.taskId, opener);
@@ -112,23 +114,25 @@ function matterMenu(row) {
   }
   if (!items.children.length) return null;
   menu.append(summary, items);
-  menu.ontoggle = () => { if (menu.open) items.scrollIntoView({ block: "nearest" }); };
-  menu.onkeydown = (event) => {
+  menu.ontoggle = (event) => {
     const node = event.currentTarget;
-    if (event.key === "Escape" && node.open) {
-      event.preventDefault();
-      node.open = false;
-      node.firstChild.focus();
-    }
-    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-    event.preventDefault();
-    node.open = true;
-    const buttons = [...node.querySelectorAll("button:enabled")];
-    const index = buttons.indexOf(event.target);
-    const next = event.key === "ArrowDown" ? index + 1 : Math.max(index, 0) - 1;
-    buttons[(next + buttons.length) % buttons.length]?.focus();
+    if (node.open) node.lastChild.scrollIntoView({ block: "nearest" });
   };
+  menuKeys(menu);
   return menu;
+}
+
+// matterReason says why a matter waits.
+function matterReason({ kind, item }) {
+  const risk = GoWorkerLogic.riskEntries(item.risk)[0];
+  const reason = risk ? risk.params?.reasons || GoWorkerLogic.autonomyText(risk, t)
+    : kind === "trigger" ? triggerErrorWords(item.reason)
+    : kind === "decision_needed" ? t("task.reason_code.decision_needed")
+    : kind === "login_required" || kind === "config_changed" ? t(`task.banner.paused_${kind}`)
+    : ["failed", "interrupted", "delivery"].includes(kind) ? failureWords({ kind, item, taskId: item.task_id })
+    : (item.conflicts ?? []).join(", ") ||
+      (item.reason && item.kind !== "paused" && reasonText(item.reason)) || item.into || item.project || "";
+  return reason;
 }
 
 function matterRow(row, primary = false) {
@@ -143,14 +147,7 @@ function matterRow(row, primary = false) {
   if (row.changed) line.append(element("small", "changed", t("notices.changed")));
   line.append(element("strong", "", t(`notices.verb.${kind}`)), element("span", "", title));
   line.title = title;
-  const risk = GoWorkerLogic.riskEntries(item.risk)[0];
-  const reason = risk ? risk.params?.reasons || GoWorkerLogic.autonomyText(risk, t)
-    : kind === "trigger" ? triggerErrorWords(item.reason)
-    : kind === "decision_needed" ? t("task.reason_code.decision_needed")
-    : kind === "login_required" || kind === "config_changed" ? t(`task.banner.paused_${kind}`)
-    : (item.conflicts ?? []).join(", ") ||
-      (item.reason && item.kind !== "paused" && reasonText(item.reason)) || item.into || item.project || "";
-  const detail = element("small", "", until ? t("notices.returns", { time: formatDate(until) }) : GoWorkerLogic.firstLine(reason));
+  const detail = element("small", "", until ? t("notices.returns", { time: formatDate(until) }) : GoWorkerLogic.firstLine(matterReason(row)));
   detail.title = detail.textContent;
   copy.append(line, detail);
   li.append(glyph, copy, element("small", "numeric", since ? ageText(Math.max(0, cockpitTime() - since)) : ""), noticeAction(row, primary));

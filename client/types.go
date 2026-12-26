@@ -600,11 +600,32 @@ type UsageTotal struct {
 	DurationMS          int64  `json:"duration_ms"`
 }
 
+// UsageModel sums step runs by UTC start day, provider and model.
+// An empty Model is the provider default. Unknown counts accompany the sums of reported values.
+type UsageModel struct {
+	Day                   string   `json:"day"`
+	Provider              string   `json:"provider"`
+	Model                 string   `json:"model"`
+	Members               []string `json:"members"`
+	Attempts              int      `json:"attempts"`
+	UnknownAttempts       int      `json:"unknown_attempts"`
+	UnknownOutputAttempts int      `json:"unknown_output_attempts"`
+	UnknownCacheAttempts  int      `json:"unknown_cache_attempts"`
+	UnknownCostAttempts   int      `json:"unknown_cost_attempts"`
+	TokensIn              int64    `json:"tokens_in"`
+	TokensOut             int64    `json:"tokens_out"`
+	TokensCached          int64    `json:"tokens_cached"`
+	TokensReasoning       int64    `json:"tokens_reasoning"`
+	CostMicroUSD          int64    `json:"cost_micro_usd"`
+	DurationMS            int64    `json:"duration_ms"`
+}
+
 // UsageReport lists attempts and per-day totals for the last Days days.
 type UsageReport struct {
 	Days     int            `json:"days"`
 	Attempts []UsageAttempt `json:"attempts"`
 	Totals   []UsageTotal   `json:"totals"`
+	Models   []UsageModel   `json:"models"`
 }
 
 // WorkOutcome says whether the work of a member on a task was accepted.

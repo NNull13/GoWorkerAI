@@ -694,27 +694,6 @@
     return [...new Set((tasks ?? []).map((task) => task.project).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   }
 
-  function addNullable(current, value) {
-    if (value === null || value === undefined) return current;
-    return (current ?? 0) + Number(value);
-  }
-
-  function taskUsageMap(report) {
-    const byTask = {};
-    for (const attempt of report?.attempts ?? []) {
-      if (!attempt.task_id) continue;
-      let entry = byTask[attempt.task_id];
-      if (!entry) {
-        entry = { tokens_in: null, tokens_out: null, cost_micro_usd: null };
-        byTask[attempt.task_id] = entry;
-      }
-      entry.tokens_in = addNullable(entry.tokens_in, attempt.tokens_in);
-      entry.tokens_out = addNullable(entry.tokens_out, attempt.tokens_out);
-      entry.cost_micro_usd = addNullable(entry.cost_micro_usd, attempt.cost_micro_usd);
-    }
-    return byTask;
-  }
-
   function formatCost(costMicroUSD, formatNum = String) {
     if (costMicroUSD === null || costMicroUSD === undefined) return "—";
     const usd = Number(costMicroUSD) / 1_000_000;
@@ -867,42 +846,6 @@
       if (code >= 0xd800 && code <= 0xdbff) cut--;
     }
     return { preview: `${text.slice(0, cut)}…`, full: text };
-  }
-
-  function dailyTotals(totals, limit = 7) {
-    const byDay = new Map();
-    for (const row of totals ?? []) {
-      if (!row.day) continue;
-      let entry = byDay.get(row.day);
-      if (!entry) {
-        entry = {
-          day: row.day,
-          attempts: 0,
-          unknown_attempts: 0,
-          unknown_cost_attempts: 0,
-          tokens_in: 0,
-          tokens_out: 0,
-          cost_micro_usd: 0,
-        };
-        byDay.set(row.day, entry);
-      }
-      entry.attempts += Number(row.attempts ?? 0);
-      entry.unknown_attempts += Number(row.unknown_attempts ?? 0);
-      entry.unknown_cost_attempts += Number(row.unknown_cost_attempts ?? 0);
-      entry.tokens_in += Number(row.tokens_in ?? 0);
-      entry.tokens_out += Number(row.tokens_out ?? 0);
-      entry.cost_micro_usd += Number(row.cost_micro_usd ?? 0);
-    }
-    return Array.from(byDay.values())
-      .sort((a, b) => b.day.localeCompare(a.day))
-      .slice(0, limit)
-      .map((entry) => ({
-        day: entry.day,
-        attempts: entry.attempts,
-        tokens_in: entry.unknown_attempts < entry.attempts ? entry.tokens_in : null,
-        tokens_out: entry.unknown_attempts < entry.attempts ? entry.tokens_out : null,
-        cost_micro_usd: entry.unknown_cost_attempts < entry.attempts ? entry.cost_micro_usd : null,
-      }));
   }
 
   function permissionLabelKey(access, network) {
@@ -3217,12 +3160,6 @@
     });
   }
 
-  const BUDGET_SCOPES = {
-    tokens_per_day: "autonomy.scope.tokens_per_day",
-    tasks_per_day: "autonomy.scope.tasks_per_day",
-    children_per_objective: "autonomy.scope.children",
-    wakes_per_objective: "autonomy.scope.wakes",
-  };
   const SKIP_REASONS = {
     duplicate: "autonomy.skip.duplicate",
     max_per_hour: "autonomy.skip.max_per_hour",
@@ -3253,12 +3190,6 @@
     return entries;
   }
 
-  function budgetLevel(level) {
-    const [, kind, id] = /^(project|workflow)\/(.+)$/.exec(level) ?? [];
-    if (kind) return { key: kind === "project" ? "autonomy.level_of.project" : "autonomy.level_of.workflow", params: { id } };
-    return level === "all" ? { key: "autonomy.level_of.all" } : { text: level };
-  }
-
   const ACTORS = { token: "actor.token", agent: "actor.agent", auto: "actor.auto" };
 
   // who names an event's actor {kind, name}, or the plain name in an autonomy
@@ -3274,156 +3205,6 @@
     const words = { approve: "autonomy.verdict.approve", changes: "autonomy.verdict.changes" };
     const known = Object.hasOwn(words, verdict ?? "");
     return { key: "autonomy.verdict", params: { verdict: known ? { key: words[verdict] } : verdict || "—" } };
-  }
-
-  function judgeFacts(judge) {
-    if (!judge) return [];
-    const facts = [verdictFact(judge.verdict)];
-    if (judge.needs_human) facts.push({ key: "autonomy.why.judge_asks" });
-    if (judge.risk_reasons) facts.push({ key: "autonomy.judge_reasons", params: { reasons: judge.risk_reasons } });
-    return facts;
-  }
-
-  function gateFacts(data) {
-    const facts = (data.facts ?? []).map(factEntry);
-    return facts.length ? facts : [{ key: "autonomy.no_facts" }];
-  }
-
-  function textFacts(...values) {
-    return values.filter(Boolean).map((text) => ({ text: String(text) }));
-  }
-
-  // One formatter per kind of automatic decision the log lists. trigger_fired is left
-  // out: the admission, skip or error that follows it says what the trigger did.
-  const AUTONOMY_KINDS = {
-    approval_auto: (d) => ({
-      key: d.outcome === "request_changes" ? "autonomy.log.auto_changes" : "autonomy.log.auto_approve",
-      params: { policy: d.policy ?? "—" }, facts: [...judgeFacts(d.judge), ...gateFacts(d)],
-    }),
-    approval_forced: (d) => ({
-      key: "autonomy.log.forced", params: { who: who(d.actor) }, tone: "amber",
-      facts: [{ key: "autonomy.reason", params: { reason: d.reason || "—" } }, ...gateFacts(d)],
-    }),
-    review_revise: (d) => ({
-      key: "autonomy.log.revise", params: { step: d.step ?? "—", target: d.target ?? "—", round: d.round ?? "—", max: d.max_rounds ?? "—" },
-      facts: [...(d.verdict ? [verdictFact(d.verdict)] : []), ...textFacts(d.findings)],
-    }),
-    coordinator_woken: (d) => ({ key: "autonomy.log.woken", params: { n: d.n ?? "—" }, facts: [] }),
-    coordinator_budget_spent: (d) => ({ key: "autonomy.log.wakes_spent", params: { limit: d.max_wakes ?? "—" }, tone: "amber", facts: [] }),
-    trigger_admitted: (d) => ({ key: "autonomy.log.trigger_admitted", params: { name: d.trigger_id ?? "—" }, facts: textFacts(d.title) }),
-    trigger_skipped: (d) => ({
-      key: "autonomy.log.trigger_skipped", params: { name: d.trigger_id ?? "—" },
-      facts: [...textFacts(d.title), ...(Object.hasOwn(SKIP_REASONS, d.reason) ? [{ key: SKIP_REASONS[d.reason] }] : textFacts(d.reason))],
-    }),
-    trigger_error: (d) => ({ key: "autonomy.log.trigger_error", params: { name: d.trigger_id ?? "—" }, tone: "red", facts: textFacts(d.title, d.reason) }),
-    budget_exhausted: (d) => ({
-      key: "autonomy.log.budget", tone: "amber",
-      params: { scope: Object.hasOwn(BUDGET_SCOPES, d.scope) ? { key: BUDGET_SCOPES[d.scope] } : d.scope ?? "—" },
-      facts: [
-        { key: "autonomy.used", params: { used: d.used ?? "—", limit: d.limit ?? "—" } },
-        ...(d.level ? [budgetLevel(d.level)] : []),
-        ...(d.resume_at ? [{ key: "autonomy.resumes", params: { time: { date: d.resume_at } } }] : []),
-      ],
-    }),
-    rail_blocked_admission: (d) => {
-      const known = d.reason === "paths_deny";
-      const source = d.trigger_id ? { key: "autonomy.admission.trigger", params: { name: d.trigger_id, item: d.item ?? "—" } }
-        : d.workflow ? { key: "autonomy.admission.workflow", params: { workflow: d.workflow, project: d.project ?? "—" } } : null;
-      // The detail sentence repeats the facts, so it only stands in when there are none.
-      const facts = d.facts?.length ? d.facts.map(factEntry) : textFacts(d.detail);
-      return {
-        key: "autonomy.log.admission_blocked", tone: "red",
-        facts: [...(source ? [source] : []), ...(known ? [{ key: "autonomy.admission.paths_deny" }] : textFacts(d.reason)), ...facts],
-      };
-    },
-    autonomy_paused: (d) => ({ key: "autonomy.log.paused", params: { who: who(d.by) }, tone: "amber", facts: textFacts(d.why) }),
-    autonomy_resumed: (d) => ({ key: "autonomy.log.resumed", params: { who: who(d.by) }, facts: [] }),
-  };
-
-  function isAutonomyEvent(kind) {
-    return Object.hasOwn(AUTONOMY_KINDS, kind);
-  }
-
-  // autonomyEntry is one row of the autonomy log, or null for an event it does not list.
-  // Hub events name the task they concern in their data.
-  function autonomyEntry(event) {
-    if (!isAutonomyEvent(event.kind)) return null;
-    const data = event.data ?? {};
-    return { tone: "neutral", params: {}, ...AUTONOMY_KINDS[event.kind](data), seq: event.seq, at: event.at, taskId: event.task_id ?? data.task_id ?? null };
-  }
-
-  // ruleWords names the rules that a change broke, once each.
-  function ruleWords(facts) {
-    const rules = (facts ?? []).map(factEntry).filter(({ params }) => params?.rule?.key).map(({ params }) => params.rule.key);
-    return rules.length ? [...new Set(rules)].map((key) => ({ key: "decisions.why.rule", params: { rule: { key } } })) : [{ key: "decisions.why.rules" }];
-  }
-
-  const byTrigger = (d) => ({ key: "decisions.why.trigger", params: { name: d.trigger_id ?? "—" } });
-
-  // What the system decided without the person, by kind of event: the type of the decision and its short reasons.
-  // What the person did, and what is only a turn of a coordinator, is not listed: null.
-  const DECISIONS = {
-    approval_auto: (d) => d.outcome === "request_changes" ? ["back", ruleWords(d.facts)]
-      : ["approved", [{ key: d.judge?.verdict === "approve" ? "decisions.why.reviewer_approved" : "decisions.why.low_risk" }]],
-    review_revise: () => ["back", [{ key: "decisions.why.reviewer" }]],
-    trigger_admitted: (d) => ["started", [byTrigger(d)]],
-    trigger_skipped: (d) => ["not_started", [byTrigger(d), ...(Object.hasOwn(SKIP_REASONS, d.reason) ? [{ key: SKIP_REASONS[d.reason] }] : textFacts(d.reason))]],
-    trigger_error: (d) => ["trigger_failed", [byTrigger(d), ...textFacts(d.reason)]],
-    rail_blocked_admission: (d) => ["not_started", ruleWords(d.facts?.length ? d.facts : d.reason === "paths_deny" ? ["block paths.deny"] : [])],
-    budget_exhausted: (d) => ["held", AUTONOMY_KINDS.budget_exhausted(d).facts.filter(({ key }) => key !== "autonomy.level_of.all")],
-    coordinator_budget_spent: (d) => ["held", [{ key: "decisions.why.wakes", params: { limit: d.max_wakes ?? "—" } }]],
-    autonomy_paused: (d) => !d.by || d.by === "operator" ? null : ["held", [{ key: "autonomy.log.paused", params: { who: who(d.by) } }, ...textFacts(d.why)]],
-  };
-
-  // groupDecisions gives one row to equal decisions in a row about one task, newest first. A decision
-  // about another task does not end the row; another type on the same task does.
-  function groupDecisions(events, tasks) {
-    const titles = new Map((tasks ?? []).map((task) => [task.id, taskTitle(task)]));
-    const groups = [];
-    const latest = new Map();
-    for (const event of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
-      const [type, why] = (Object.hasOwn(DECISIONS, event.kind) ? DECISIONS[event.kind](event.data ?? {}) : null) ?? [];
-      if (!type) continue;
-      const entry = autonomyEntry(event);
-      const subject = entry.taskId ?? `${event.kind}:${event.data?.trigger_id ?? ""}`;
-      let group = latest.get(subject);
-      if (group?.type !== type) {
-        group = { key: String(event.seq), type, taskId: titles.has(entry.taskId) ? entry.taskId : null, title: titles.get(entry.taskId) ?? event.data?.title ?? "", why: [], entries: [] };
-        groups.push(group);
-        latest.set(subject, group);
-      }
-      group.entries.unshift(entry);
-      group.at = event.at;
-      group.seq = event.seq;
-      const known = new Set(group.why.map((item) => JSON.stringify(item)));
-      group.why.push(...why.filter((item) => !known.has(JSON.stringify(item))));
-    }
-    return groups.sort((a, b) => b.seq - a.seq);
-  }
-
-  // intake says what started work inside the window: you, each trigger, each coordinator
-  // or workflow step (by parent task), each external agent (by token) and other agents, with the latest few tasks of each.
-  function intake({ tasks, eventsByTask, nowMs, windowMs, latest = 3 }) {
-    const groups = new Map();
-    const started = [];
-    for (const task of tasks ?? []) {
-      const events = eventsByTask?.get ? eventsByTask.get(task.id) : eventsByTask?.[task.id];
-      const queued = (events ?? []).find((event) => event.kind === "queued");
-      const at = queued ? eventTime(queued) : null;
-      if (at !== null && at >= nowMs - windowMs) started.push({ task, at });
-    }
-    for (const { task, at } of started.sort((a, b) => b.at - a.at)) {
-      const origin = taskOrigin(task.source);
-      const kind = origin.kind === "workflow" ? "workflow" : task.parent_id && !isRetry(task) ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
-      const name = ["coordinator", "workflow"].includes(kind) ? task.parent_id : origin.trigger ?? origin.token ?? "";
-      const key = `${kind}:${name}`;
-      if (!groups.has(key)) groups.set(key, { kind, name, count: 0, latest: [], at });
-      const group = groups.get(key);
-      group.count += 1;
-      if (group.latest.length < latest) group.latest.push({ id: task.id, title: taskTitle(task) });
-    }
-    const order = ["you", "trigger", "coordinator", "workflow", "token", "agent"];
-    return { total: started.length, groups: [...groups.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.at - a.at) };
   }
 
   // ---- Pilot cockpit (Home) ----------------------------------------------------
@@ -3592,28 +3373,18 @@
     return Math.min(morning.getTime(), nowMs + dayMs);
   }
 
-  function cabinStatus({ tasks, workflows, members, eventsByTask, gauges, nowMs }) {
-    const activity = [...memberActivity({ tasks, workflows, members, eventsByTask, nowMs }).values()];
-    const count = (name) => activity.filter(({ state }) => state === name).length;
-    // A task runs for a moment before the daemon says who has it.
-    const unnamed = cockpitLanes({ tasks, workflows, members, eventsByTask, nowMs }).filter((lane) => !lane.member && !lane.finishing).length;
+  // cabinStatus says who is out of quota and what comes next.
+  function cabinStatus({ tasks, members, gauges, nowMs }) {
     const used = gauges.filter((gauge) => gauge.members.length);
     const out = used.filter((gauge) => gauge.exhausted);
     const upcoming = (rows) => rows.filter(({ at }) => at > nowMs).sort((a, b) => a.at - b.at);
     const renewals = upcoming(out.map(({ id, renewsAt }) => ({ provider: id, at: typeof renewsAt === "number" ? renewsAt : Date.parse(renewsAt) })));
-    const resets = used.flatMap((row) => row.refused || row.old ? [] :
-      (row.windows ?? []).map(({ at }) => ({ at, provider: row.id })));
-    const worst = used.slice().sort((a, b) => b.level - a.level)[0];
-    const available = used.filter((row) => !row.old && !row.exhausted && row.windows?.some((window) => !window.expired));
     const resumes = tasks.filter((task) => task.status === "paused").map((task) => ({ task, at: Date.parse(task.resume_at) }));
     const queued = tasks.filter((task) => ["queued", "ready"].includes(task.status)).sort((a, b) => a.seq - b.seq)[0];
     const owner = queued && members?.find((member) => member.queued?.includes(queued.id));
     return {
-      working: count("working") + unnamed, paused: count("paused"), free: Math.max(0, count("idle") - unnamed),
-      worst, available: available.length, known: used.length > 0 && used.length === available.length,
-      reading: !used.length || used.some((row) => row.state === "pending") ? "unknown" : used.some((row) => row.state === "unreadable") ? "unread" : "stale",
       out, allOut: out.length > 0 && out.length === used.length, first: renewals[0],
-      next: upcoming([...renewals, ...resumes, ...resets])[0] ?? (queued && { task: queued, member: owner?.name }),
+      next: upcoming([...renewals, ...resumes])[0] ?? (queued && { task: queued, member: owner?.name }),
     };
   }
 
@@ -3863,59 +3634,145 @@
     return ["paused", "awaiting_approval", "rejected", "failed", "cancelled"].includes(task.status) ? { awaiting_approval: "needs_you" }[task.status] ?? task.status : "done";
   }
 
-  // Finished work stays in the log for the selected interval, even without a member turn.
-  function whoWorked({ tasks, eventsByTask, workflows, members, ready, nowMs, windowMs }) {
-    const from = nowMs - windowMs;
-    const rows = [];
-    const agents = new Map();
-    // The work of a delivery that conflicted arrives with the task that resolved it.
-    const solved = new Set((tasks ?? []).filter((task) => taskOutcome(task, { ready }) === "delivered").map((task) => resolvedTask(task, eventsOf(eventsByTask, task.id))));
-    for (const task of tasks ?? []) {
-      if (!FINISHED.includes(task.status)) continue;
-      const events = eventsOf(eventsByTask, task.id);
-      const at = eventTime(events.findLast((event) => event.kind === task.status));
-      if (at === null || at < from) continue;
-      const runs = taskRuns({ task, events, workflows, members, nowMs });
-      const past = runs.filter((run) => run.start !== null);
-      const sent = events.findLast((event) => ["delivery_started", "delivered", "delivery_failed", "handled"].includes(event.kind));
-      const outcome = solved.has(task.id) ? "delivered" : sent?.kind === "delivery_failed" ? "delivery_failed" : taskOutcome(task, { ready });
-      const worked = new Set();
-      for (const run of past) {
-        if (run.kind !== "member" || (run.end ?? nowMs) < from) continue;
-        const agent = agents.get(run.who) ?? { name: run.who, tasks: 0, ms: 0 };
-        if (!worked.has(run.who)) agent.tasks += 1;
-        worked.add(run.who);
-        agent.ms += run.ms;
-        agents.set(run.who, agent);
-      }
-      rows.push({ task, title: taskTitle(task), runs, outcome, at });
+  const flightFailures = new Set(["failed", "interrupted", "delivery_failed"]);
+  const flightResults = new Set(["done", "to_deliver", "delivered"]);
+  const hourMs = 3600000;
+
+  function flightCounts(rows) {
+    const counts = { done: 0, failed: 0, paused: 0, needs_you: 0, delivery_failed: 0, approved: 0 };
+    for (const { outcome, approved } of rows) {
+      const kind = flightResults.has(outcome) ? "done" : outcome;
+      counts[kind] += 1;
+      if (approved) counts.approved += 1;
     }
-    rows.sort((a, b) => b.at - a.at);
-    return { rows, agents: [...agents.values()].sort((a, b) => b.tasks - a.tasks || a.name.localeCompare(b.name)) };
+    return counts;
   }
 
-  // usageWindows sums today (UTC day) and the whole report into fresh, cached and output tokens.
-  // Fresh input is input minus the cached part. Cost is null until an attempt reports one.
-  function usageWindows(report, nowMs = Date.now()) {
-    const empty = () => ({ fresh: 0, cached: 0, out: 0, cost: 0, costKnown: false, attempts: 0 });
-    const today = new Date(nowMs).toISOString().slice(0, 10);
-    const result = { today: empty(), week: empty(), available: Boolean(report) };
-    for (const row of report?.totals ?? []) {
-      const targets = [result.week];
-      if (row.day === today) targets.push(result.today);
-      for (const target of targets) {
-        const cached = Number(row.tokens_cached ?? 0);
-        target.fresh += Math.max(0, Number(row.tokens_in ?? 0) - cached);
-        target.cached += cached;
-        target.out += Number(row.tokens_out ?? 0);
-        target.attempts += Number(row.attempts ?? 0);
-        if (Number(row.attempts ?? 0) > Number(row.unknown_cost_attempts ?? 0)) {
-          target.cost += Number(row.cost_micro_usd ?? 0);
-          target.costKnown = true;
+  // whoWorked picks the latest significant state for each known task. Keep the event's
+  // time, even when the inbox arrives later or someone marks a failure as handled.
+  function whoWorked({ tasks = [], eventsByTask, ready, nowMs }) {
+    const rows = [];
+    for (const task of tasks) {
+      const events = eventsOf(eventsByTask, task.id);
+      let outcome, event;
+      if (task.status === "succeeded") {
+        const sent = events.findLast(({ kind }) => kind === "delivered" || kind === "delivery_failed");
+        const integration = task.integration;
+        const current = ["failed", "delivered"].includes(integration?.state) && eventTime(integration) !== null &&
+          (eventTime(sent) === null || eventTime(integration) >= eventTime(sent));
+        outcome = current ? integration.state === "failed" ? "delivery_failed" : "delivered"
+          : sent?.kind === "delivery_failed" ? "delivery_failed" : sent?.kind === "delivered" ? "delivered" : taskOutcome(task, { ready });
+        event = (current ? integration : sent) ??
+          events.findLast(({ kind }) => kind === "succeeded");
+      } else {
+        if (flightFailures.has(task.status)) outcome = "failed";
+        if (task.status === "paused" && task.reason === "provider_limit") outcome = "paused";
+        if (task.status === "awaiting_approval" || waitsForOperator(task) ||
+            (task.status === "waiting" && task.reason === "coordinator_budget_spent")) outcome = "needs_you";
+        if (!outcome) continue;
+        event = events.findLast(({ kind }) => kind === task.status);
+      }
+      const at = eventTime(event);
+      if (at === null || at > nowMs) continue;
+      const auto = events.findLast(({ kind, data }) => kind === "approval_auto" && data?.outcome === "approve");
+      const approval = events.findLast(({ kind }) => kind === "approval_approved");
+      const approved = flightResults.has(outcome) && (approval
+        ? approval.data?.actor?.kind === "auto" || String(approval.data?.reason ?? "").startsWith("auto:")
+        : !!auto);
+      rows.push({
+        task, title: taskTitle(task), outcome, at, seq: event.seq ?? task.seq ?? 0, approved,
+        failedBefore: flightResults.has(outcome) && events.some((prior) => flightFailures.has(prior.kind) &&
+          (event.seq != null ? prior.seq < event.seq : eventTime(prior) !== null && eventTime(prior) < at)),
+        reason: event.data?.reason || event.reason || task.reason || "",
+        into: event.data?.into || task.integration?.into || "",
+        conflicts: event.data?.conflicts ?? task.integration?.conflicts,
+      });
+    }
+    rows.sort((a, b) => b.at - a.at || b.seq - a.seq);
+    // A recovery or a delivered conflict resolution absorbs the earlier failure.
+    const solved = new Map();
+    const matching = new Map();
+    const signature = (task) => JSON.stringify([task.workflow, task.project, task.parent_id || "", task.base_task_id || "",
+      task.acceptance || "", Object.entries(task.inputs ?? {}).sort(([a], [b]) => a.localeCompare(b))]);
+    for (const row of rows) {
+      if (!flightResults.has(row.outcome)) continue;
+      const { task } = row;
+      const events = eventsOf(eventsByTask, task.id);
+      const previous = (isRetry(task) ? task.parent_id : null) ||
+        (row.outcome === "delivered" ? resolvedTask(task, events) : "");
+      if (previous && !solved.has(previous)) solved.set(previous, row);
+      const key = signature(task);
+      if (!matching.has(key)) matching.set(key, []);
+      matching.get(key).push(row);
+    }
+    return rows.filter((row) => {
+      if (!flightFailures.has(row.outcome)) return true;
+      const result = solved.get(row.task.id) ?? (row.task.superseded &&
+        matching.get(signature(row.task))?.find(({ task }) => task.seq > row.task.seq));
+      if (!result || result.at < row.at) return true;
+      result.failedBefore = true;
+      return false;
+    });
+  }
+
+  // Local calendar days label the stretches, including on a 23- or 25-hour day.
+  function flightDay(at, nowMs) {
+    const date = new Date(at);
+    const today = new Date(nowMs);
+    if (date.toDateString() === today.toDateString()) return "today";
+    today.setDate(today.getDate() - 1);
+    return date.toDateString() === today.toDateString() ? "yesterday" : "date";
+  }
+
+  function flightHour(at) {
+    const date = new Date(at);
+    return at - (date.getMinutes() * 60000 + date.getSeconds() * 1000 + date.getMilliseconds());
+  }
+
+  function flightLog(input, hours) {
+    const { nowMs, eventsByTask, workflows, members } = input;
+    const history = whoWorked(input);
+    const from = nowMs - hours * hourMs;
+    const rows = history.filter(({ at }) => at >= from);
+    const counts = flightCounts(rows);
+    const working = [...memberActivity(input)].filter(([, activity]) => activity.state === "working");
+    // One or two older rows are shorter in full than behind a stretch.
+    const detailed = rows.length > 8 ? 6 : rows.length;
+    const recent = rows.slice(0, detailed);
+    const last = rows.length ? null : history[0] ?? null;
+    const stretches = [];
+    const buckets = new Map();
+    for (const row of rows.slice(detailed)) {
+      const hour = flightHour(row.at);
+      if (!buckets.has(hour)) buckets.set(hour, []);
+      buckets.get(hour).push(row);
+    }
+    if (buckets.size) {
+      const first = Math.max(buckets.keys().next().value, flightHour(flightHour(recent.at(-1).at) - 1));
+      for (let hour = first; hour >= flightHour(from); hour = flightHour(hour - 1)) {
+        const bucket = buckets.get(hour) ?? [];
+        // A quiet stretch only says something over a whole day.
+        if (!bucket.length && hours < 24) continue;
+        const day = new Date(hour).toDateString();
+        const stretch = stretches.at(-1);
+        if (stretch?.day === day && !!stretch.rows.length === !!bucket.length) {
+          stretch.hours.push(hour);
+          stretch.rows.push(...bucket);
+        } else {
+          stretches.push({ day, hours: [hour], rows: [...bucket] });
         }
       }
     }
-    return result;
+    for (const stretch of stretches) stretch.counts = flightCounts(stretch.rows);
+    for (const row of rows.length ? rows : last ? [last] : []) {
+      const events = eventsOf(eventsByTask, row.task.id);
+      const worked = new Map();
+      for (const run of taskRuns({ task: row.task, events, workflows, members, nowMs })) {
+        if (run.kind === "member" && run.who && run.start !== null) worked.set(run.who, (worked.get(run.who) ?? 0) + run.ms);
+      }
+      row.worked = [...worked];
+    }
+    return { counts, working, recent, stretches, last };
   }
 
   // taskStepStart is when the current step began: the last boundary event of the task.
@@ -4029,124 +3886,16 @@
     return result;
   }
 
-  const flightOrder = ["decide", "working", "finishing", "coordinating", "paused", "queued", "failed"];
-
-  function flightRows(input) {
-    const { tasks, eventsByTask, members, workflows, nowMs, matters, hub } = input;
-    const families = taskFamilies(tasks);
-    const lanes = new Map(cockpitLanes(input).map((lane) => [lane.taskId, lane]));
-    const mattersById = new Map([...matters.decisions, ...matters.notices, ...matters.later].map((row) => [row.taskId, row]));
-    // Work to review belongs to the member who made the change, as in Team.
-    const reviewed = new Map([...waitingByMember({ ids: new Set(tasks.filter(({ status }) => status === "awaiting_approval").map(({ id }) => id)), tasks, eventsByTask, members })]
-      .flatMap(([name, list]) => list.map(({ id }) => [id, name])));
-    const rows = [];
-    for (const task of tasks) {
-      const matter = mattersById.get(task.id);
-      const lane = lanes.get(task.id);
-      const state = matter?.decision || task.status === "awaiting_approval" || (task.status === "paused" && !task.resume_at) ? "decide"
-        : lane ? lane.finishing ? "finishing" : "working"
-        : task.status === "waiting" ? "coordinating" : task.status === "paused" ? "paused"
-        : ["ready", "queued"].includes(task.status) ? "queued"
-        : matter && matter.kind !== "ready" ? "failed" : null;
-      if (!state) continue;
-      const events = eventsOf(eventsByTask, task.id);
-      const workflow = workflowSteps(workflows, task.workflow);
-      const steps = expandSteps(workflow);
-      const step = steps[task.step];
-      const position = stepPosition(workflow, task.step, takenPaths({ events }));
-      const runs = taskRuns({ task, events, workflows, members, nowMs });
-      const turn = runs.findLast((run) => run.kind === "member" && run.state !== "todo");
-      const queued = members?.find((member) => member.queued?.includes(task.id));
-      const owner = state === "queued" ? queued?.name : lane?.member ?? reviewed.get(task.id) ?? memberAt(task, task.step, events, workflows, members) ?? turn?.who;
-      const member = members?.find((entry) => entry.name === owner);
-      const children = families(task.id).children;
-      const waiting = children.filter((child) => !FINISHED.includes(child.status));
-      const actions = events.filter(({ kind }) => ["agent_tool_call", "agent_file_change", "agent_error"].includes(kind)).slice(-5);
-      const next = runs.find((run) => run.state === "todo" && run.step > task.step);
-      const after = steps[task.step + 1];
-      const busy = queued && queued.running?.length >= (queued.max_parallel ?? 1);
-      const limit = hub.max_slots > 0 && lanes.size >= hub.max_slots;
-      const since = matter?.since ?? eventTime(events.findLast((event) => event.kind === task.status));
-      rows.push({ task, state, matter, resolves: resolvedTask(task, events), lane, member, turn, runs, children, waiting, actions, step, next, after,
-        position, busy, limit, since, resume: Date.parse(task.resume_at), paused: hub.paused, nowMs,
-        age: since === null ? null : Math.max(0, nowMs - since) });
-    }
-    rows.sort((a, b) => flightOrder.indexOf(a.state) - flightOrder.indexOf(b.state)
-      || (a.state === "paused" ? a.resume - b.resume : a.state === "decide" ? (a.since ?? Infinity) - (b.since ?? Infinity) : 0)
-      || a.task.seq - b.task.seq);
-    let place = 0;
-    for (const row of rows) if (row.state === "queued") row.place = ++place;
-    return rows;
+  // quotaOrder puts the most limited provider first.
+  function quotaOrder(gauges) {
+    const used = (row) => Math.max(0, ...row.windows.map((window) => window.percent ?? 0));
+    return gauges.toSorted((a, b) => b.level - a.level || used(b) - used(a));
   }
 
-  function crewRows(input, rows) {
-    const activity = memberActivity(input);
-    return (input.members ?? []).map((member) => {
-      const active = activity.get(member.name);
-      const mine = rows.filter((row) => row.member?.name === member.name || row.task.id === active.taskId);
-      const running = mine.filter((row) => row.lane);
-      const queued = mine.filter((row) => row.state === "queued");
-      const wait = mine.find((row) => row.state === "decide" && ["waiting", "paused"].includes(row.task.status));
-      const review = mine.find((row) => row.task.status === "awaiting_approval");
-      const last = input.tasks.filter((task) => FINISHED.includes(task.status) && eventsOf(input.eventsByTask, task.id)
-        .some((event) => event.kind === "member_assigned" && event.data?.member === member.name))
-        .sort((a, b) => b.seq - a.seq)[0];
-      const failed = mine.find((row) => row.task.id === last?.id && row.state === "failed" && ["failed", "interrupted"].includes(row.task.status));
-      const row = running[0] ?? wait ?? mine.find((entry) => ["paused", "coordinating"].includes(entry.state))
-        ?? queued[0] ?? review ?? failed;
-      const state = !row ? "free" : row === review ? "review" : row === wait ? "waits" : row.state;
-      return { member, state, row, queued, others: running.slice(1) };
-    });
-  }
-
-  function flightWords(row, { t, tn, span, clock }) {
-    const { state, task, member, waiting, position, next, after, paused, matter } = row;
-    const name = member?.name;
-    const age = row.age === null ? "" : span(row.age);
-    const join = (...parts) => parts.filter(Boolean).join(" · ");
-    const lower = (text) => text.charAt(0).toLocaleLowerCase() + text.slice(1);
-    const follows = () => {
-      if (after?.type === "decision" || (position.total === null && after)) return t("flight.depends");
-      if (after?.type === "check") return t("flight.check");
-      if (next?.kind === "you") return t("flight.you");
-      if (next?.kind === "member") return /review/i.test(after?.role ?? after?.id)
-        ? t("flight.reviews", { member: next.who }) : t("flight.turn", { member: next.who });
-      if (!after && row.step && task.status === "awaiting_approval") return t("flight.ready");
-      return "";
-    };
-    switch (state) {
-      case "decide": return [join(t("notices.decide"), age), task.status === "awaiting_approval" ? follows()
-        : lower(t(({ login_required: "needs.do.login", decision_needed: "paths.choose", start_approval: "start.review" })[matter?.kind] ?? "cockpit.alert.review"))];
-      case "working": return [join(t("outcome.working"), position.n && position.total && t("flight.step", position)), paused ? t("cabin.paused_step") : follows()];
-      case "finishing": return [t("crew.finishing"), t("flight.ready")];
-      case "coordinating": return [waiting.length ? tn("flight.waits_tasks", { count: waiting.length }) : t("crew.coordinates"), waiting.length ? t("flight.children") : ""];
-      case "paused": return [Number.isFinite(row.resume) ? t("flight.paused_until", { time: clock(row.resume) }) : t("outcome.paused"),
-        name && !paused ? t("flight.resumes", { member: name }) : ""];
-      case "queued": return [t("flight.place", { n: row.place }),
-        paused ? t("cabin.paused_queue") : row.busy ? t("flight.starts_when", { member: name }) : row.limit ? t("crew.why.limit") : ""];
-      case "failed": return [join(t(matter.kind === "delivery" ? "outcome.delivery_failed" : "outcome.failed"), row.since && clock(row.since)), matter.kind !== "delivery" && !row.resolves ? t("flight.failed_next")
-        : lower(t(matter.item.conflicts?.length || row.resolves ? "resolve.send" : "needs.do.delivery"))];
-    }
-  }
-
-  function crewWords({ state, row, member }, helpers) {
-    const { t, span, provider, reason } = helpers;
-    if (state === "free") return [t("team.activity.idle")];
-    if (state === "review") return [t("crew.free_waits")];
-    const { lane, task, children, waiting, turn } = row;
-    const [status, next] = flightWords(row, helpers);
-    switch (state) {
-      case "working": return [[t("outcome.working"), lane.elapsedMs !== null && span(lane.elapsedMs)].filter(Boolean).join(" · "),
-        row.paused ? t("cabin.paused_step") : lane.overBudget ? t("crew.over", { budget: span(lane.budgetMs) }) : ""];
-      case "finishing": return [status, t("crew.saves")];
-      case "waits": return [row.age === null ? t("outcome.needs_you") : t("crew.waits", { age: span(row.age) }), next];
-      case "paused": return [status, task.reason === "budget" ? t("notices.verb.budget")
-        : t("crew.paused_quota", { provider: provider(turn?.providers?.at(-1) || member.adapter) })];
-      case "coordinating": return [children.length ? t("crew.coordinating", { done: children.length - waiting.length, total: children.length }) : status,
-        waiting.map(taskTitle).join(", ")];
-      case "queued": return [t("crew.next_up"), next];
-      case "failed": return [t("crew.free_failed"), firstLine(reason(task.reason || row.matter.item.reason || "", task), 160)];
-    }
+  function compactQuotaWindows(windows) {
+    const ranked = windows.filter(({ percent }) => percent != null)
+      .sort((a, b) => b.percent - a.percent || a.minutes - b.minutes);
+    return ranked.slice(0, ranked[1]?.percent >= 75 ? 2 : 1);
   }
 
   // A reset invalidates the percentage. Only the provider can supply a new one.
@@ -4155,60 +3904,133 @@
     const expired = at <= nowMs;
     const percent = expired ? null : window.used_percent;
     const level = old || expired ? 0 : percent >= 100 ? 3 : percent >= 90 ? 2 : percent >= 75 ? 1 : 0;
-    const tick = !expired && window.minutes > 0 && Number.isFinite(at)
-      ? Math.max(0, 100 - (at - nowMs) / (600 * window.minutes)) : null;
-    return { group: window.group, minutes: window.minutes, at, percent, expired, level, tick };
+    return { group: window.group, minutes: window.minutes, at, percent, expired, level };
   }
 
-  function providerGauges({ report, limits, members, nowMs, eventsByTask }) {
-    const latest = new Map();
-    for (const events of eventsByTask?.values() ?? []) {
-      for (const { kind, data, seq } of events) {
-        if (kind !== "model_selected" || !data?.member) continue;
-        if ((latest.get(data.member)?.seq ?? -1) < seq) latest.set(data.member, { ...data, seq });
-      }
-    }
+  function providerGauges({ report, limits, members, nowMs }) {
     const rows = [];
     for (const id of ["claude", "codex", "antigravity"]) {
       const provider = report?.providers?.find((entry) => entry.id === id);
       const reading = limits?.providers?.find((entry) => entry.id === id);
       const users = (members ?? []).filter((member) => memberProviders(member).some((entry) => entry.adapter === id));
-      if (!users.length && !(provider?.installed ?? (reading && reading.state !== "not_installed"))) continue;
+      if (provider?.installed === false || reading?.state === "not_installed") continue;
+      const installed = provider?.installed === true || Boolean(reading);
+      if (!users.length && !installed) continue;
       const state = reading?.state ?? (limits ? "unreadable" : "pending");
       const read = Date.parse(reading?.read_at);
       const old = state === "unreadable" || !Number.isFinite(read) || nowMs - read > 900000;
       const windows = ["ok", "unreadable"].includes(state)
         ? (reading?.windows ?? []).map((window) => quotaWindow(window, nowMs, old)) : [];
-      const refused = provider?.quota?.state === "exhausted";
+      const refusedUntil = Date.parse(provider?.quota?.renews_at);
+      const refused = provider?.quota?.state === "exhausted" && !(refusedUntil <= nowMs);
       const level = refused ? 3 : Math.max(0, ...windows.map((window) => window.level));
-      const renewsAt = refused ? provider.quota.renews_at : windows.filter((window) => window.level === 3 && window.at > nowMs)
+      const renewsAt = refused ? refusedUntil : windows.filter((window) => window.level === 3 && window.at > nowMs)
         .sort((a, b) => a.at - b.at)[0]?.at;
       const models = new Map();
       for (const member of users) {
-        const { model } = memberProviders(member).find((entry) => entry.adapter === id);
-        const last = latest.get(member.name);
-        const other = last?.provider === id && last.model && last.model !== model ? last.model : "";
-        if (!models.has(model)) models.set(model, []);
-        models.get(model).push({ name: member.name, other });
+        const configured = memberProviders(member).filter(({ adapter }) => adapter === id).map(({ model }) => model);
+        if (member.adapter === id) configured.push(...(member.models ?? []));
+        for (const model of new Set(configured)) {
+          if (!models.has(model)) models.set(model, []);
+          models.get(model).push(member.name);
+        }
       }
-      rows.push({ id, members: users.map((member) => member.name), users, models, state, windows, read, old, level,
-        plan: ["ok", "unreadable"].includes(state) ? reading?.plan : "", login: provider?.login_command,
-        exhausted: level === 3, refused, refusedAt: Date.parse(provider?.quota?.exhausted_at), renewsAt });
+      rows.push({ id, installed, signedIn: provider?.auth === "signed_in" || state === "ok", members: users.map((member) => member.name),
+        users, models, state: state === "pending" && provider?.auth === "signed_out" ? "signed_out" : state, windows, read, old, level,
+        plan: reading?.plan, exhausted: level === 3, renewsAt });
     }
     for (const row of rows) {
       row.stops = [];
-      row.continues = [];
       if (!row.exhausted) continue;
       for (const member of row.users) {
         if (member.adapter !== row.id) continue;
         const alternative = member.alternates?.find(({ adapter }) => rows.some((other) =>
           other.id === adapter && other.state === "ok" && !other.exhausted && !other.old));
-        if (alternative) row.continues.push({ name: member.name, adapter: alternative.adapter });
-        else if (!member.alternates?.length || member.alternates.every(({ adapter }) => rows.some((other) =>
-          other.id === adapter && (other.exhausted || ["not_installed", "signed_out"].includes(other.state))))) row.stops.push(member.name);
+        if (!alternative && (!member.alternates?.length || member.alternates.every(({ adapter }) => {
+          const other = rows.find((entry) => entry.id === adapter);
+          return report?.providers?.some((entry) => entry.id === adapter && entry.installed === false)
+            || other?.exhausted || other?.state === "signed_out";
+        }))) row.stops.push(member.name);
       }
     }
     return rows;
+  }
+
+  function providerState(row, nowMs) {
+    const at = typeof row.renewsAt === "number" ? row.renewsAt : Date.parse(row.renewsAt);
+    if (row.exhausted) return { key: at > nowMs ? "providers.out_until" : "providers.out", tone: "red", at };
+    if (row.level) return { key: "quota.low", tone: "amber" };
+    if (row.state === "signed_out") return { key: "providers.signed_out", tone: "neutral" };
+    const available = row.state === "ok" && !row.old && row.windows.some(({ percent }) => percent != null);
+    return { key: available ? "providers.available" : "providers.limits_unknown", tone: "neutral" };
+  }
+
+  const providerPeriods = [1, 7, 30];
+
+  function providerDays(period, nowMs) {
+    const count = providerPeriods.includes(period) ? period : 1;
+    const today = Date.parse(new Date(nowMs).toISOString().slice(0, 10));
+    return Array.from({ length: count }, (_, index) => new Date(today - (count - index - 1) * 86400000).toISOString().slice(0, 10));
+  }
+
+  function providerTokenCount(rows) {
+    let value = null;
+    let partial = false;
+    for (const row of rows) {
+      const inputMissing = row.unknown_attempts ?? 0;
+      const outputMissing = row.unknown_output_attempts ?? inputMissing;
+      if (row.attempts > inputMissing || row.attempts > outputMissing) value = (value ?? 0) + row.tokens_in + row.tokens_out;
+      partial ||= inputMissing > 0 || outputMissing > 0;
+    }
+    return { value, partial };
+  }
+
+  function providerUsage(report, period, nowMs) {
+    const days = providerDays(period, nowMs);
+    const supported = Array.isArray(report?.models);
+    const rows = (supported ? report.models : report?.totals ?? []).filter(({ day }) => days.includes(day));
+    const today = rows.filter(({ day }) => day === days.at(-1));
+    return { supported, rows, days, today: providerTokenCount(today), total: providerTokenCount(rows) };
+  }
+
+  function providerModels(rows, configured) {
+    const byModel = new Map();
+    for (const row of rows) {
+      if (!byModel.has(row.model)) byModel.set(row.model, []);
+      byModel.get(row.model).push(row);
+    }
+    const total = providerTokenCount(rows).value;
+    const models = [...byModel].map(([model, runs]) => {
+      const members = [...new Set([...(configured.get(model) ?? []), ...runs.flatMap((row) => row.members ?? [])])].sort();
+      const attempts = runs.reduce((sum, row) => sum + row.attempts, 0);
+      const metric = (field, missing, get = (row) => row[field]) => {
+        const known = runs.filter((row) => (row[missing] ?? 0) < row.attempts);
+        return {
+          value: known.length ? known.reduce((sum, row) => sum + get(row), 0) : null,
+          partial: runs.some((row) => row[missing] > 0),
+        };
+      };
+      const tokens = providerTokenCount(runs);
+      const fresh = metric("tokens_in", "unknown_cache_attempts", (row) => row.tokens_in - row.tokens_cached);
+      // The fresh split is only exact when both sides were reported for every run.
+      if (fresh.partial || runs.some((row) => row.unknown_attempts)) fresh.value = null;
+      return {
+        model, members, attempts, tokens, fresh,
+        cached: metric("tokens_cached", "unknown_cache_attempts"),
+        out: metric("tokens_out", "unknown_output_attempts"),
+        cost: metric("cost_micro_usd", "unknown_cost_attempts"),
+        share: total > 0 && tokens.value != null ? tokens.value / total * 100 : null,
+      };
+    }).sort((a, b) => (b.tokens.value ?? -1) - (a.tokens.value ?? -1) || a.model.localeCompare(b.model));
+    return { models, unused: [...configured].filter(([model]) => !byModel.has(model)) };
+  }
+
+  function cockpitSectionOpen(saved, defaultOpen) {
+    return saved === "open" || (saved !== "closed" && defaultOpen);
+  }
+
+  function hiddenProviderStatus(rows) {
+    return quotaOrder(rows).find(({ exhausted }) => exhausted) ?? null;
   }
 
   // readyIds is the set of the finished tasks whose work waits for a delivery.
@@ -4356,6 +4178,30 @@
     return null;
   }
 
+  // checkFailure gives the short reason of a failed check without showing its output.
+  function checkFailure(reason) {
+    const text = String(reason ?? "");
+    if (!/^(?:check_failed(?:_out_of_scope|_timeout)?(?=[:\s]|$)|(?:step \S+: )?checks? (?:failed|timed out)\b)/.test(text)) return null;
+    const tests = [...new Set(Array.from(text.matchAll(/(?:^|\n\s*|checks? failed:\s*)--- FAIL: (\S+)/g), (match) => match[1]))];
+    if (!tests.length) return { key: "cockpit.why.check" };
+    return { key: tests.length === 1 ? "cockpit.why.test" : "cockpit.why.tests", params: { tests } };
+  }
+
+  // approvalReviewer names the assigned judge from the round that reached this approval.
+  function approvalReviewer(task, approval, workflows, events) {
+    if (!task || !approval) return "";
+    const steps = expandSteps(workflowSteps(workflows, task.workflow));
+    const gate = approval.step ?? task.step;
+    const judge = steps[gate]?.judge;
+    const waiting = events.findLastIndex(({ kind, step }) => kind === "awaiting_approval" && step === gate);
+    const prior = waiting < 0 ? events : events.slice(0, waiting);
+    const completed = prior.findLast(({ kind, step }) => kind === "step_completed" && step < gate &&
+      (judge ? steps[step]?.id === judge : /review/i.test(`${steps[step]?.id ?? ""} ${steps[step]?.role ?? ""}`)));
+    if (!completed) return "";
+    return prior.findLast(({ kind, step, data, seq }) => kind === "member_assigned" && step === completed.step &&
+      data?.member && (seq == null || completed.seq == null || seq < completed.seq))?.data.member ?? "";
+  }
+
   // failedLines is the text between the headings "Lines that report a failure:" and "End of the output:"
   // of a check_failed reason, or "" when the reason has no such lines. The daemon words the headings, so
   // they are never shown.
@@ -4428,23 +4274,26 @@
     return null;
   }
 
-  // usageBreakdown groups the loaded usage report per day, per member (profile) and per workflow.
+  // usageBreakdown groups the loaded usage report per member (profile) and per workflow.
   function usageBreakdown(report, tasks, members) {
     const memberOf = new Map((members ?? []).map((member) => [member.profile, member.name]));
     const workflowOf = new Map((tasks ?? []).map((task) => [task.id, task.workflow]));
     const add = (map, key, tokensIn, tokensOut, attempts) => {
-      const row = map.get(key) ?? { key, attempts: 0, tokens_in: 0, tokens_out: 0 };
+      const row = map.get(key) ?? { key, attempts: 0, tokens_in: null, tokens_out: null };
       row.attempts += attempts;
-      row.tokens_in += Number(tokensIn ?? 0);
-      row.tokens_out += Number(tokensOut ?? 0);
+      if (tokensIn != null) row.tokens_in = (row.tokens_in ?? 0) + tokensIn;
+      if (tokensOut != null) row.tokens_out = (row.tokens_out ?? 0) + tokensOut;
       map.set(key, row);
     };
     const profiles = new Map();
-    for (const row of report?.totals ?? []) add(profiles, memberOf.get(row.profile) ?? row.profile ?? "—", row.tokens_in, row.tokens_out, Number(row.attempts ?? 0));
+    for (const row of report?.totals ?? []) {
+      const known = row.attempts > row.unknown_attempts;
+      add(profiles, memberOf.get(row.profile) ?? row.profile ?? "—", known ? row.tokens_in : null, known ? row.tokens_out : null, row.attempts);
+    }
     const flows = new Map();
     for (const attempt of report?.attempts ?? []) add(flows, workflowOf.get(attempt.task_id) ?? "—", attempt.tokens_in, attempt.tokens_out, 1);
     const sorted = (map) => [...map.values()].sort((a, b) => (b.tokens_in + b.tokens_out) - (a.tokens_in + a.tokens_out) || a.key.localeCompare(b.key));
-    return { days: dailyTotals(report?.totals, 7), members: sorted(profiles), workflows: sorted(flows) };
+    return { members: sorted(profiles), workflows: sorted(flows) };
   }
 
   // notifySwitches lists the notification kinds the settings drawer can turn off.
@@ -4863,6 +4712,8 @@
     pendingApprovals,
     tailLines,
     failureReason,
+    checkFailure,
+    approvalReviewer,
     failedLines,
     firstLine,
     inputLabel,
@@ -4876,14 +4727,19 @@
     profileAt,
     memberAt,
     stepBudgetMs,
-    usageWindows,
     cockpitLanes,
     memberActivity,
     providerGauges,
-    flightRows,
-    crewRows,
-    flightWords,
-    crewWords,
+    quotaOrder,
+    compactQuotaWindows,
+    providerState,
+    providerPeriods,
+    providerDays,
+    providerUsage,
+    providerTokenCount,
+    providerModels,
+    cockpitSectionOpen,
+    hiddenProviderStatus,
     canHandle,
     readyIds,
     canRetry,
@@ -4896,10 +4752,6 @@
     who,
     factEntry,
     riskEntries,
-    isAutonomyEvent,
-    autonomyEntry,
-    groupDecisions,
-    intake,
     authorityChangeItems,
     taskTitle,
     stepProgress,
@@ -4942,7 +4794,8 @@
     withSkill,
     foldRuns,
     taskOutcome,
-    whoWorked,
+    flightDay,
+    flightLog,
     firstInputLine,
     taskFamilies,
     taskFamily,
@@ -4973,7 +4826,6 @@
     canRequestChanges,
     filterTasks,
     taskProjects,
-    taskUsageMap,
     formatCost,
     formatTokenPair,
     quotaCountdown,
@@ -4982,7 +4834,6 @@
     formatStepDuration,
     stepCostTable,
     formatInputPreview,
-    dailyTotals,
     permissionLabelKey,
     providerLabelKey,
     splitProfileGrants,

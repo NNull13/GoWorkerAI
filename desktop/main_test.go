@@ -20,7 +20,7 @@ func TestFrontendLogicHelpers(t *testing.T) {
 	}
 	scriptBody := `
 const assert = require("node:assert/strict");
-const logic = require(process.argv[1]);
+const logic = require(process.argv[2]);
 
 const allOn = {approval: true, failure: true, pause: true, mission: true};
 for (const [name, stored, expected] of [
@@ -199,18 +199,8 @@ assert.equal(logic.canRequestChanges({ state: "pending", max_revisions: 2, revis
 assert.equal(logic.canRequestChanges({ state: "pending", max_revisions: 2, revisions: 1 }), true);
 assert.equal(logic.canRequestChanges({ state: "pending", max_revisions: 1 }), true);
 
-// taskUsageMap + formatters
-const usage = logic.taskUsageMap({
-  attempts: [
-    { task_id: "t1", tokens_in: 100, tokens_out: 40, cost_micro_usd: 2500 },
-    { task_id: "t1", tokens_in: 50, tokens_out: 10, cost_micro_usd: null },
-    { task_id: "t2", tokens_in: null, tokens_out: null, cost_micro_usd: null },
-  ],
-});
-assert.deepEqual(usage.t1, { tokens_in: 150, tokens_out: 50, cost_micro_usd: 2500 });
-assert.deepEqual(usage.t2, { tokens_in: null, tokens_out: null, cost_micro_usd: null });
-assert.equal(logic.formatTokenPair(usage.t1), "150 / 50");
-assert.equal(logic.formatTokenPair(usage.t2), "—");
+assert.equal(logic.formatTokenPair({tokens_in: 150, tokens_out: 50}), "150 / 50");
+assert.equal(logic.formatTokenPair({tokens_in: null, tokens_out: null}), "—");
 assert.equal(logic.formatTokenPair(undefined), "—");
 assert.equal(logic.taskStopBanner({ status: "running" }), null);
 assert.equal(logic.taskStopBanner({ status: "failed", reason: "boom" }).reason, "boom");
@@ -231,16 +221,6 @@ assert.equal(logic.formatInputPreview("short", 200).full, null);
 assert.equal(logic.formatCost(null), "—");
 assert.equal(logic.formatCost(2500, (n, d) => n.toFixed(d)), "$0.0025");
 assert.equal(logic.formatCost(1_250_000, (n, d) => n.toFixed(d)), "$1.25");
-
-// dailyTotals
-const totals = logic.dailyTotals([
-  { day: "2026-12-19", attempts: 1, unknown_attempts: 1, unknown_cost_attempts: 1, tokens_in: 0, tokens_out: 0, cost_micro_usd: 0 },
-  { day: "2026-12-20", attempts: 1, unknown_attempts: 0, unknown_cost_attempts: 0, tokens_in: 100, tokens_out: 50, cost_micro_usd: 1000 },
-  { day: "2026-12-20", attempts: 2, unknown_attempts: 1, unknown_cost_attempts: 1, tokens_in: 200, tokens_out: 30, cost_micro_usd: 3000 },
-], 7);
-assert.equal(totals.length, 2);
-assert.deepEqual(totals[0], { day: "2026-12-20", attempts: 3, tokens_in: 300, tokens_out: 80, cost_micro_usd: 4000 });
-assert.deepEqual(totals[1], { day: "2026-12-19", attempts: 1, tokens_in: null, tokens_out: null, cost_micro_usd: null });
 
 // permissionLabelKey & providerLabelKey
 assert.equal(logic.permissionLabelKey("", false), "team.permission.read_only");
@@ -926,7 +906,8 @@ assert.deepEqual(logic.usedReferences(undefined), []);
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath)
+	cmd := exec.CommandContext(t.Context(), node, "-", logicPath)
+	cmd.Stdin = strings.NewReader(scriptBody)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("logic.js test failed: %v\n%s", err, out)
 	}
@@ -983,17 +964,6 @@ assert.equal(logic.memberAt(t9, 2, [], workflows, roster), "dev-a"); // the appr
 assert.equal(logic.memberAt(t10, 3, [], workflows, roster), "rev"); // the only member on the profile
 assert.equal(logic.memberAt(t10, 0, [], workflows, roster), null); // two members share dev: nothing names one
 assert.equal(logic.memberAt({...t10, status: "running", step: 0}, 0, [], workflows, [{...roster[1], running: ["t_10"]}]), "dev-b");
-// Usage windows: today is the UTC day, fresh excludes cached, unknown cost stays unknown.
-const report = {totals: [
-  {day: "2026-12-21", attempts: 2, unknown_cost_attempts: 0, tokens_in: 1000, tokens_cached: 400, tokens_out: 100, cost_micro_usd: 2500000},
-  {day: "2026-12-20", attempts: 1, unknown_cost_attempts: 1, tokens_in: 500, tokens_cached: 0, tokens_out: 50, cost_micro_usd: 0},
-]};
-const usage = logic.usageWindows(report, now);
-assert.deepEqual([usage.today.fresh, usage.today.cached, usage.today.out, usage.today.cost, usage.today.costKnown], [600, 400, 100, 2500000, true]);
-assert.deepEqual([usage.week.fresh, usage.week.out, usage.week.attempts], [1100, 150, 3]);
-assert.equal(logic.usageWindows({totals: [{day: "2026-12-21", attempts: 1, unknown_cost_attempts: 1, tokens_in: 5, tokens_out: 1}]}, now).today.costKnown, false);
-assert.equal(logic.usageWindows(null, now).available, false);
-
 // Lanes and KPIs.
 const eventsByTask = new Map([["t_1", events], ["t_5", [ev(1, 40, "awaiting_approval", 2)]]]);
 const t5 = {id: "t_5", workflow: "fix", status: "awaiting_approval", step: 2, inputs: {}};
@@ -1069,7 +1039,7 @@ func TestLoadOlderButtonIsWiredAndBilingual(t *testing.T) {
 
 func TestCockpitIsWiredAndBilingual(t *testing.T) {
 	html := readFrontend(t, "index.html")
-	for _, id := range []string{"cockpit", "attention-list", "cabin-cells", "bell", "notices", "cockpit-providers", "cockpit-window", "cockpit-agents", "cockpit-relays"} {
+	for _, id := range []string{"cockpit", "attention-list", "cockpit-columns", "crew-list", "free-list", "crew-pending", "attention-all", "bell", "notices", "cockpit-providers", "cockpit-window", "log-list", "log-summary"} {
 		if !strings.Contains(html, `id="`+id+`"`) {
 			t.Errorf("index.html has no #%s", id)
 		}
@@ -1080,13 +1050,15 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 	c := catalogs(t)
 	// Every cockpit string the view builds from a variable key must exist in both languages.
 	for _, key := range []string{
-		"cockpit.providers.signed_out", "cockpit.providers.missing",
-		"cabin.decisions", "notices.title", "cockpit.alert.copied", "team.card.tokens_value",
+		"providers.signed_out", "providers.limits_unknown",
+		"notices.decide", "notices.title", "cockpit.alert.copied",
 		"outcome.working", "outcome.needs_you", "outcome.to_deliver", "outcome.delivered", "outcome.done", "outcome.queued",
 		"outcome.paused", "outcome.rejected", "outcome.failed", "outcome.cancelled",
 		"relay.state.done", "relay.state.back", "relay.state.failed", "relay.state.ok", "relay.state.rejected", "relay.state.stopped",
 		"relay.state.live", "relay.state.held", "relay.state.need", "relay.state.todo",
-		"cockpit.alert.review", "cockpit.kpi.tokens_open",
+		"cockpit.alert.review", "providers.see_all",
+		"cockpit.calm.clear", "cockpit.why.test", "cockpit.why.tests", "cockpit.why.check", "cockpit.why.other",
+		"cockpit.decision.reviewed", "cockpit.decision.deliver", "crew.free_title",
 	} {
 		for _, lang := range []string{"en", "es"} {
 			if c[lang][key] == "" {
@@ -1236,6 +1208,18 @@ func TestEveryStatusChangeReloadsTheSnapshot(t *testing.T) {
 	}
 }
 
+func TestCatalogsHaveNoBrokenQuestionMarks(t *testing.T) {
+	t.Parallel()
+	broken := regexp.MustCompile(`[A-Za-záéíóúñÁÉÍÓÚÑ]\?[A-Za-záéíóúñÁÉÍÓÚÑ]|[A-Za-záéíóúñÁÉÍÓÚÑ]\?\s+(\{|[a-záéíóúñ])| \? `)
+	for lang, entries := range catalogs(t) {
+		for key, value := range entries {
+			if broken.MatchString(value) {
+				t.Errorf("%s %s has a broken question mark: %s", lang, key, value)
+			}
+		}
+	}
+}
+
 func TestCatalogsDefineSameKeys(t *testing.T) {
 	c := catalogs(t)
 	if len(c["en"]) < 100 || len(c["es"]) < 100 {
@@ -1299,8 +1283,8 @@ func readFrontendApp(t *testing.T) string {
 func TestLiveViewsKeepTheirElements(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{
-		"app/views/attention.js", "app/views/notices.js", "app/views/status.js", "app/views/crew.js", "app/views/quota.js",
-		"app/views/flight.js", "app/views/flight_log.js", "app/views/decisions_log.js", "app/views/relay.js", "app/views/board.js",
+		"app/views/attention.js", "app/views/notices.js", "app/views/crew.js", "app/views/providers.js",
+		"app/views/flight_log.js", "app/views/board.js",
 	} {
 		view := readFrontend(t, name)
 		if !strings.Contains(view, "patchChildren(") {
@@ -1518,7 +1502,7 @@ for (const [text, want] of [
 ]) assert.equal(logic.decimalText(text), want, String(text));
 assert.equal(logic.inputKindFromSchema({type: "decimal"}), "decimal");
 
-// Usage panel rows per day, member and workflow.
+// Usage panel rows per member and workflow.
 const report = {
   totals: [
     {day: "2026-12-21", profile: "dev-codex", provider: "codex", attempts: 2, unknown_attempts: 0, unknown_cost_attempts: 2, tokens_in: 100, tokens_out: 50},
@@ -1527,7 +1511,6 @@ const report = {
   attempts: [{task_id: "t_1", tokens_in: 70, tokens_out: 20}, {task_id: "t_1", tokens_in: 30, tokens_out: 30}, {task_id: "gone", tokens_in: 5, tokens_out: 5}],
 };
 const usage = logic.usageBreakdown(report, [{id: "t_1", workflow: "flow"}], members);
-assert.deepEqual(usage.days.map((row) => row.day), ["2026-12-21", "2026-12-20"]);
 assert.deepEqual(usage.members.map((row) => [row.key, row.tokens_in, row.tokens_out, row.attempts]), [["dev", 100, 50, 2], ["lead", 30, 10, 1]]);
 assert.deepEqual(usage.workflows.map((row) => [row.key, row.tokens_in + row.tokens_out, row.attempts]), [["flow", 150, 2], ["—", 10, 1]]);
 `
@@ -1545,7 +1528,8 @@ assert.deepEqual(usage.workflows.map((row) => [row.key, row.tokens_in + row.toke
 func TestNavigationAndDrawers(t *testing.T) {
 	html := readFrontend(t, "index.html")
 	for _, id := range []string{
-		"tab-cockpit", "tab-work", "tab-team", "tab-workflows", "panel-cockpit", "panel-work", "panel-team", "panel-workflows",
+		"tab-cockpit", "tab-work", "tab-team", "tab-providers", "tab-workflows", "tab-tools",
+		"panel-cockpit", "panel-work", "panel-team", "panel-providers", "panel-workflows", "panel-tools",
 		"settings-button", "settings-drawer", "settings-revision", "settings-copy-revision", "resume-button", "usage-dialog", "usage-body",
 		"decision-panel", "ask-form", "submit-form", "submit-modes", "work-board", "task-page", "task-back",
 	} {
@@ -1565,11 +1549,11 @@ func TestNavigationAndDrawers(t *testing.T) {
 		t.Error("the decision panel must come before the task body")
 	}
 	main := readFrontend(t, "app/main.js")
-	if !strings.Contains(main, `["cockpit", "work", "team", "workflows", "tools"]`) {
-		t.Error("main.js does not define the five tabs")
+	if !strings.Contains(main, `["cockpit", "work", "team", "providers", "workflows", "tools"]`) {
+		t.Error("main.js does not define the six tabs in order")
 	}
 	c := catalogs(t)
-	for _, key := range []string{"tabs.cockpit", "tabs.work", "tabs.team", "tabs.workflows", "tabs.tools"} {
+	for _, key := range []string{"tabs.cockpit", "tabs.work", "tabs.team", "tabs.providers", "tabs.workflows", "tabs.tools"} {
 		if c["en"][key] == "" || c["es"][key] == "" {
 			t.Errorf("catalog lacks %q", key)
 		}
@@ -2129,7 +2113,7 @@ func TestCockpitPolishIsWired(t *testing.T) {
 		// The roster loads with the first snapshot and follows the feed on every tab.
 		{"app/views/hub.js", []string{"void loadRoster();", "$(\"cockpit-hub\").hidden = !paused"}},
 		{"app/api.js", []string{"function loadRoster()", "currentMembers = data?.members", "void loadRoster();"}},
-		{"app/views/cockpit.js", []string{"function formatUsageTokens("}},
+		{"app/views/cockpit.js", []string{"renderCockpitProviders(gauges)", "renderCockpitSection("}},
 		{"app/views/team.js", []string{"memberPerformance(member.name)"}},
 	}
 	for _, tt := range tests {
@@ -2162,50 +2146,6 @@ const words = (lang, entry) => {
   vm.runInContext("language = " + JSON.stringify(lang), catalog);
   return logic.autonomyText(entry, vm.runInContext("t", catalog), (iso) => "on " + iso.slice(0, 10));
 };
-const row = (lang, kind, data, task_id = "t_1") => {
-  const entry = logic.autonomyEntry({seq: 1, at: "2026-12-22T10:00:00Z", kind, task_id, data});
-  return [words(lang, entry), ...entry.facts.map((fact) => words(lang, fact))];
-};
-
-const gate = {policy: "by_risk", facts: ["block secrets: private key in a.go"], judge: {verdict: "approve"}};
-const cases = [
-  ["approval_auto", {policy: "by_risk", outcome: "approve", facts: [], judge: {verdict: "approve"}},
-    ["Approved automatically", "Reviewer's verdict: approve", "No rule was triggered."],
-    ["Aprobado automáticamente", "Veredicto del revisor: aprobar", "No se activó ninguna regla."]],
-  ["approval_auto", {...gate, outcome: "request_changes"},
-    ["Changes requested automatically", "Reviewer's verdict: approve", "Blocked · secret in the change: private key in a.go"],
-    ["Cambios pedidos automáticamente", "Veredicto del revisor: aprobar", "Bloquea · secreto en el cambio: private key en a.go"]],
-  ["approval_forced", {actor: {kind: "operator"}, reason: "test key", facts: ["block diff.max_lines: 900 changed lines, more than 500"]},
-    ["Approved over a rails block by you", "Reason given: test key", "Blocked · change too large: 900 changed lines, limit 500"],
-    ["Aprobado pese al bloqueo de las reglas por ti", "Motivo dado: test key", "Bloquea · cambio demasiado grande: 900 líneas cambiadas, límite 500"]],
-  ["review_revise", {step: "review", target: "implement", round: 1, max_rounds: 2, verdict: "changes", findings: "add tests"},
-    ["review sent work back to implement (round 1 of 2)", "Reviewer's verdict: ask for changes", "add tests"],
-    ["review devolvió el trabajo a implement (ronda 1 de 2)", "Veredicto del revisor: pedir cambios", "add tests"]],
-  ["coordinator_woken", {n: 2}, ["Coordinator woken (wake 2)"], ["Coordinador activado (activación 2)"]],
-  ["coordinator_budget_spent", {wakes: 3, max_wakes: 3}, ["Coordinator used all 3 wakes and waits for you"], ["El coordinador usó sus 3 activaciones y te espera"]],
-  ["trigger_admitted", {trigger_id: "nightly", task_id: "t_1"}, ["Trigger nightly started a task"], ["El disparador nightly inició una tarea"]],
-  ["trigger_skipped", {trigger_id: "nightly", reason: "max_open"},
-    ["Trigger nightly did not start a task", "Too many of its tasks are open; it waits."],
-    ["El disparador nightly no inició una tarea", "Tiene demasiadas tareas abiertas; queda en espera."]],
-  ["trigger_error", {trigger_id: "nightly", reason: "source polling failed"},
-    ["Trigger nightly failed", "source polling failed"], ["El disparador nightly falló", "source polling failed"]],
-  ["budget_exhausted", {scope: "tasks_per_day", level: "project/repo", limit: 40, used: 40, resume_at: "2026-12-23T00:00:00Z"},
-    ["Budget spent: daily tasks", "40 of 40 used", "Limit of project repo", "Resumes on 2026-12-23"],
-    ["Presupuesto agotado: tareas diarias", "40 de 40 usados", "Límite del proyecto repo", "Se reanuda el on 2026-12-23"]],
-  ["rail_blocked_admission", {reason: "paths_deny", detail: "rails block it", facts: ["block paths.deny: .env matches .env"], trigger_id: "issues", item: "42"},
-    ["The rails blocked new work", "Trigger issues, item 42", "It declares a forbidden path.", "Blocked · forbidden path: .env matches .env"],
-    ["Las reglas bloquearon un trabajo nuevo", "Disparador issues, elemento 42", "Declara una ruta prohibida.", "Bloquea · ruta prohibida: .env coincide con .env"]],
-  ["rail_blocked_admission", {reason: "frozen", detail: "project is frozen", workflow: "fix", project: "repo"},
-    ["The rails blocked new work", "fix on repo", "frozen", "project is frozen"],
-    ["Las reglas bloquearon un trabajo nuevo", "fix en repo", "frozen", "project is frozen"]],
-  ["autonomy_paused", {by: "operator", why: "release"}, ["Automatic actions paused by you", "release"], ["Acciones automáticas pausadas por ti", "release"]],
-  ["autonomy_resumed", {}, ["Automatic actions resumed by you"], ["Acciones automáticas reanudadas por ti"]],
-];
-for (const [kind, data, en, es] of cases) {
-  assert.deepEqual(row("en", kind, data), en, kind);
-  assert.deepEqual(row("es", kind, data), es, kind);
-}
-
 const by = (lang, actor) => words(lang, {key: "events.by", params: {who: logic.who(actor)}});
 for (const [actor, en, es] of [
   [{kind: "operator"}, "by you", "por ti"],
@@ -2214,11 +2154,6 @@ for (const [actor, en, es] of [
   [{kind: "auto"}, "by the automatic rules", "por las reglas automáticas"],
   ["recovery", "by recovery", "por recovery"],
 ]) assert.deepEqual([by("en", actor), by("es", actor)], [en, es]);
-
-// A hub event names its task in its data; other events are not listed.
-assert.equal(logic.autonomyEntry({kind: "trigger_admitted", task_id: null, data: {task_id: "t_4"}}).taskId, "t_4");
-assert.equal(logic.autonomyEntry({kind: "budget_exhausted", task_id: null}).taskId, null);
-assert.equal(logic.autonomyEntry({kind: "trigger_fired", data: {}}), null);
 
 const fact = (text) => words("es", logic.factEntry(text));
 assert.equal(fact("require paths.require_approval: ci/a.yml matches ci/**"), "Requiere una persona · ruta protegida: ci/a.yml coincide con ci/**");
@@ -2250,22 +2185,6 @@ assert.equal(logic.taskStopBanner(paused, 0).kind, "paused_budget");
 assert.equal(logic.taskStopBanner(paused, 0).resumeAt, "2026-12-23T00:00:00Z");
 assert.equal(logic.boardColumns([paused]).needs.length, 0);
 
-const now = Date.parse("2026-12-22T12:00:00Z");
-const task = (id, extra) => ({id, inputs: {summary: "Work " + id}, ...extra});
-const tasks = [
-  task("t_1", {source: "operator"}), task("t_2", {source: "trigger/nightly"}), task("t_3", {source: "agent", parent_id: "t_1"}),
-  task("t_4", {source: "agent"}), task("t_5", {source: "trigger/nightly"}), task("t_6", {source: "operator"}), task("t_7", {}),
-  task("t_8", {source: "token/bot"}), task("t_9", {source: "recovery", parent_id: "t_1"}),
-];
-const queued = (hoursAgo) => [{kind: "queued", at: new Date(now - hoursAgo * 3600000).toISOString()}];
-const eventsByTask = new Map([["t_1", queued(1)], ["t_2", queued(2)], ["t_3", queued(1)], ["t_4", queued(3)], ["t_5", queued(1)], ["t_6", queued(9)], ["t_8", queued(1)], ["t_9", queued(4)]]);
-const taken = logic.intake({tasks, eventsByTask, nowMs: now, windowMs: 6 * 3600000, latest: 1});
-assert.equal(taken.total, 7);
-assert.deepEqual(taken.groups.map((g) => [g.kind, g.name, g.count, g.latest.map((l) => l.id)]), [
-  ["you", "", 2, ["t_1"]], ["trigger", "nightly", 2, ["t_5"]], ["coordinator", "t_1", 1, ["t_3"]], ["token", "bot", 1, ["t_8"]], ["agent", "", 1, ["t_4"]],
-]);
-assert.equal(taken.groups[0].latest[0].title, "Work t_1");
-
 const approval = (reason, code, text) => ({kind: "approval", task_id: "t_1", reason, risk: {reasons: [text], codes: [code]}, next_actions: []});
 const inbox = {items: [
   approval("rail_blocked", "rail_blocked", "block paths.deny: .env matches .env"),
@@ -2288,12 +2207,10 @@ assert.deepEqual(logic.attention({inbox}).decisions.map((row) => row.kind), ["ra
 
 func TestAutonomyVisibilityIsWired(t *testing.T) {
 	html := readFrontend(t, "index.html")
-	for _, id := range []string{"automatic-pause", "cockpit-intake", "cockpit-log"} {
-		if !strings.Contains(html, `id="`+id+`"`) {
-			t.Errorf("index.html has no %q", id)
-		}
+	if !strings.Contains(html, `id="automatic-pause"`) {
+		t.Error("index.html lacks the automatic pause indicator")
 	}
-	if !strings.Contains(readFrontend(t, "app/api.js"), "isAutonomyEvent") {
+	if !strings.Contains(readFrontend(t, "app/api.js"), `"autonomy_paused"`) {
 		t.Error("the feed does not keep the autonomy events")
 	}
 }

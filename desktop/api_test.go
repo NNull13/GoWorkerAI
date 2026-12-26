@@ -80,8 +80,8 @@ func TestLongHistoryRefreshesTheWindowOnce(t *testing.T) {
   };
   const does = (name) => () => { calls.push(name); };
   Object.assign(context, {
-    setImmediate, setTimeout: (run) => setImmediate(run), activeTab: "workflows", shownTaskId: null, autonomyEvents: [], maxAutonomyEvents: 100, maxTaskEvents: 1500, transcriptKinds: new Set(),
-    stateKinds: new Set(["queued", "ready"]), GoWorkerLogic: { isAutonomyEvent: () => false },
+    setImmediate, setTimeout: (run) => setImmediate(run), activeTab: "workflows", shownTaskId: null, lastAutonomyEvent: null, maxTaskEvents: 1500, transcriptKinds: new Set(),
+    stateKinds: new Set(["queued", "ready"]),
     connectionStatus() {}, renderSnapshot() {}, cockpitSoon() {}, refreshTeamActivity() {},
   });
   const request = context.request;

@@ -1,6 +1,8 @@
 package sqlite
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -353,6 +355,83 @@ func TestUsageKeepsUnknownDistinctFromZero(t *testing.T) {
 	}
 	if later, err := s.WorkSince(ctx, work[0].EndedAt.Add(time.Millisecond)); err != nil || len(later) != 0 {
 		t.Fatalf("later work = %+v, %v", later, err)
+	}
+}
+
+func TestModelUsageFollowsEachRunAcrossModelsAndUTCDays(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db, readDB: db, now: time.Now}
+	if err := s.createSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	task := claimTestTask(t, s)
+	midnight := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	in, out, cached, reasoning, cost := int64(12), int64(8), int64(2), int64(1), int64(500)
+	known := storage.StepUsage{
+		Member: "ada", Profile: "team", Provider: "codex", Model: "first",
+		StartedAt: midnight.Add(-time.Millisecond), Duration: 2 * time.Second,
+		TokensIn: &in, TokensOut: &out, Cached: &cached, Reasoning: &reasoning, CostMicroUSD: &cost,
+	}
+	switched := known
+	switched.Model, switched.StartedAt = "second", midnight
+	other := switched
+	other.Member, other.Cached = "bea", nil
+	unknown := storage.StepUsage{Profile: "team", Provider: "codex", StartedAt: midnight, Duration: time.Second}
+	defaultRun := known
+	defaultRun.Model, defaultRun.StartedAt = "", midnight
+	for _, run := range []storage.StepUsage{known, switched, other, unknown, defaultRun} {
+		if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.ModelUsageSince(ctx, midnight.Add(-time.Second))
+	if err != nil || len(all) != 3 || all[0].Day != "2026-12-19" || all[0].Model != "first" {
+		t.Fatalf("all model usage = %+v, %v", all, err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.ModelUsageSince(cancelled, midnight); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled usage read = %v", err)
+	}
+	day, err := s.ModelUsageSince(ctx, midnight)
+	if err != nil || len(day) != 2 {
+		t.Fatalf("model usage on the second day = %+v, %v", day, err)
+	}
+	first, second := day[0], day[1]
+	if first.Day != "2026-12-20" || first.Provider != "codex" || first.Model != "" || first.Attempts != 2 ||
+		first.UnknownAttempts != 1 || first.UnknownCostAttempts != 1 || first.UnknownOutputAttempts != 1 ||
+		!slices.Equal(first.Members, []string{"ada"}) || first.DurationMS != 3000 {
+		t.Errorf("default model = %+v", first)
+	}
+	if second.Model != "second" || !slices.Equal(second.Members, []string{"ada", "bea"}) || second.UnknownCacheAttempts != 1 {
+		t.Errorf("second model = %+v", second)
+	}
+	// The legacy report groups by member and attempt. For the same step rows its
+	// reported values add up to the same daily token, cost and duration totals.
+	attempts, err := s.UsageSince(ctx, midnight)
+	if err != nil || len(attempts) != 3 {
+		t.Fatalf("attempt usage on the second day = %+v, %v", attempts, err)
+	}
+	var sums [6]int64
+	for _, attempt := range attempts {
+		for index, value := range []*int64{attempt.TokensIn, attempt.TokensOut, attempt.Cached, attempt.Reasoning, attempt.CostMicroUSD} {
+			if value != nil {
+				sums[index] += *value
+			}
+		}
+		sums[5] += attempt.Duration.Milliseconds()
+	}
+	if got := [6]int64{first.TokensIn + second.TokensIn, first.TokensOut + second.TokensOut,
+		first.Cached + second.Cached, first.Reasoning + second.Reasoning, first.CostMicroUSD + second.CostMicroUSD,
+		first.DurationMS + second.DurationMS}; got != sums {
+		t.Errorf("model sums = %v, attempt sums = %v", got, sums)
 	}
 }
 

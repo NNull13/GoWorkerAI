@@ -47,21 +47,21 @@ If you started without a project, use **Connect a project** in Team, Workflows, 
 
 ## The five tabs
 
-- **Cockpit** answers four questions in its first line: how many decisions wait for you, how many agents are working, whether a provider ran out of quota, and what happens next. Each answer takes you to its panel, described in [The Cockpit](#the-cockpit).
+- **Cockpit** shows what needs your decision, who is working, whether providers can keep going, and what happened. See [The Cockpit](#the-cockpit).
 - **Tasks** is a board with four columns: pending, working, needs you and finished. A card opens its task, which reads from top to bottom: your decision, what changed file by file, how it went round by round, and the words of the agent. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
 - **Team** shows what each member does now and how well it works, and edits its provider, access, model, tools, skills and instructions. **Compare** puts two models or two members side by side.
+- **Providers** shows quota windows and recorded tokens for today, 7 days or 30 days. Open a provider's model table for runs, new and cached input, output, share of reported tokens, and any cost the provider reported. The daily chart starts closed. **Read now** refreshes the limits through the provider CLIs without starting an agent or using tokens. Quota percentages include use outside GoWorkerAI.
 - **Workflows** edits the workflows as a graph and publishes them. Drag a step from the bar to the line where it goes, and choose a step to see its settings. Add triggers with **+ Trigger** in the graph of the workflow. A workflow can have several triggers, including a schedule, commits on a branch, a pull request, a labelled GitHub issue, an email, or a request from another program. The **Triggers** overview shows status and history, lets you pause or resume a trigger, and opens its workflow for editing. **+ Decision** splits a workflow into paths, each with its rules and steps. **+ Send to a workflow** starts tasks of another workflow, and **+ At the same time** works on several parts at once. **View YAML** shows the result.
 - **Tools** gives your team something new to use: a tool with code in Go or Python, or a connection such as mail, a webhook, GitHub or an MCP server.
 
 ### The Cockpit
 
-- **Your decisions** lists up to three, the oldest first, each with the reason and one button. A line below counts failures and work ready to deliver. The rest is behind the bell: see [Notifications](#notifications).
-- **Agents** has a row for each member: what it does now, on which step, for how long, and what it waits for. Open a row for its last actions, its queue, its configured models and its tokens of the last seven days. With more than six members, the free ones share one line.
-- **Quota** shows each provider that the team uses: the models it is configured with, how much of each window is used, when it renews and which members stop or go on with another provider. Bars warn at 75% and 90%. **Read now** asks again. Reading comes from the CLI of each provider and uses no tokens. After 15 minutes a reading is old, and its bar turns grey and striped. After the renewal time the percentage goes away until the next reading. The percentage includes what you use outside GoWorkerAI; the tokens below it do not.
-- **Tasks under way** lists every unfinished task and every failure, with its turns, its state and what comes next. The buttons above filter by state.
-- **Flight log** starts closed. It has the finished tasks, the decisions made without you with their reasons, and who started each task, for the last 1, 6 or 24 hours.
+- **To decide** shows up to five rows for approvals, failures and work ready to deliver. An approval shows why it needs you, its wait time and the reviewer when known, plus file and line counts when the window already has them. Failed checks name the tests when the failure output does. Work ready to deliver shares one row that opens Tasks. The bell also holds postponed and dismissed notices. See [Notifications](#notifications).
+- **Crew** shows up to six tasks at work or paused, one row each. Select the task to open it or the member to find them in Team. The pending count opens the pending group in Tasks, which also offers usage by member and workflow. Free members share a row of chips.
+- **Providers** shows the team's providers, the most limited first, with their tightest quota window and today's recorded tokens. Select a provider for its full reading. When a provider runs out, the card names the members known to stop.
+- **Flight log**, at the bottom, starts open with the last 6 hours selected. It shows who is working now, followed by the latest outcome for each task in the window's history. Choose 1, 6 or 24 hours. Expand an older time range to see its tasks. When the selected period is quiet, the log shows the last known outcome if available.
 
-When the disk is running out of room, a line at the top says how much is left and whether new tasks still start.
+Select the **Free**, **Providers**, or **Flight log** heading to hide that section. The window remembers the choice on this computer. The collapsed flight log keeps its period summary visible, and a collapsed provider section still shows an exhausted provider. When the disk is running out of room, a line at the top says how much is left and whether new tasks still start.
 
 If the daemon stops answering, the Cockpit goes grey and says since when it shows the last known state.
 

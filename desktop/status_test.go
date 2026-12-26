@@ -2,37 +2,34 @@ package main
 
 import "testing"
 
-func TestCabinStatus(t *testing.T) {
+func TestCalmStrip(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`
-const {context,$} = makeWindow();
+const {context} = makeWindow();
 const now = Date.parse("2026-12-26T15:00Z");
-const tasks = [{id:"a",status:"awaiting_approval",step:0}];
 Object.assign(context, {
-  GoWorkerLogic:require(process.argv[1]), currentSnapshot:{hub:{},tasks},currentInbox:{items:[]},
-  currentUsage:null,currentMembers:[{name:"reviewer",profile:"dev"}],activeTab:"cockpit",
-  openUsageDialog(){}, providerName:String, clockTime:String, spanText:String
+  GoWorkerLogic: require(process.argv[1]), currentSnapshot: {hub: {}, tasks: []}, currentInbox: {items: []},
+  currentMembers: [], activeTab: "cockpit", providerName: String, clockTime: () => "16:00",
+  taskTitle: ({ id }) => id,
 });
-load(context,...process.argv.slice(2));
-context.patchChildren=(node,rows)=>node.replaceChildren(...rows);
-const out = {id:"codex",members:["reviewer"],exhausted:true,renewsAt:new Date(now+3600000).toISOString()};
-for (const [gauges,quota,next] of [
-  [[], "cabin.quota.unknown", "cabin.next.none"],
-  [[{id:"codex",members:["reviewer"],level:0,state:"unreadable",old:true}], "cabin.quota.unread", "cabin.next.none"],
-  [[{id:"codex",members:["reviewer"],level:0,state:"ok",old:true,windows:[{}]}], "cabin.quota.stale", "cabin.next.none"],
-  [[out], "cabin.quota.none", "cabin.next.renews"],
-  [[{...out,members:[]}], "cabin.quota.unknown", "cabin.next.none"],
+load(context, ...process.argv.slice(2));
+const healthy = {id: "codex", members: ["reviewer"], windows: [{at: now + 1000}]};
+const exhausted = {...healthy, exhausted: true, renewsAt: new Date(now + 3600000).toISOString()};
+const queued = {id: "queued", status: "queued", seq: 1};
+for (const [name, tasks, gauges, detail] of [
+  ["nothing", [], [], ""],
+  ["normal renewal", [], [healthy], ""],
+  ["provider renewal already shown in its card", [], [exhausted], ""],
+  ["unknown renewal", [], [{...exhausted, renewsAt: null}], ""],
+  ["next queued task", [queued], [healthy], 'cockpit.calm.next{"title":"queued"}'],
+  ["renewal already shown in the crew", [{status: "paused", resume_at: exhausted.renewsAt}], [exhausted], ""],
+  ["paused task shown in crew", [{status: "paused", resume_at: exhausted.renewsAt}], [], ""],
 ]) {
-  context.renderStatus({decisions:[]},gauges,now);
-  const cells = $("cabin-cells").children;
-  assert.equal(cells.length,4);
-  assert.equal(cells[2].children[1].textContent,quota);
-  assert.ok(cells[3].children[1].textContent.startsWith(next));
-  assert.ok(!cells[1].className.includes("tone-blue"));
+  context.currentSnapshot.tasks = tasks;
+  const status = context.renderStatus({}, gauges, now);
+  assert.equal(context.calmWords(status).join("|"), "cockpit.calm.clear|" + detail, name);
 }
-// A task that runs before anyone has it counts as work too.
-context.currentSnapshot.tasks = [{id:"b",status:"running",step:0}];
-context.renderStatus({decisions:[]},[],now);
-assert.ok($("cabin-cells").children[1].className.includes("tone-blue"));
-`, "logic.js", "app/ui.js", "app/views/status.js")
+context.currentInbox = null;
+assert.equal(context.calmWords({}).join("|"), "load.connecting|");
+`, "logic.js", "app/views/status.js", "app/views/attention.js")
 }

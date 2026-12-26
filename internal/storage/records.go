@@ -181,6 +181,15 @@ type StepUsage struct {
 	CostMicroUSD *int64
 }
 
+// ModelUsage sums runs that started on one UTC day for one provider and model.
+type ModelUsage struct {
+	Day, Provider, Model                                             string
+	Members                                                          []string
+	Attempts, UnknownAttempts                                        int
+	UnknownOutputAttempts, UnknownCacheAttempts, UnknownCostAttempts int
+	TokensIn, TokensOut, Cached, Reasoning, CostMicroUSD, DurationMS int64
+}
+
 // TaskWork is a task that ended, with what happened in it and what its steps consumed.
 type TaskWork struct {
 	tasks.Task

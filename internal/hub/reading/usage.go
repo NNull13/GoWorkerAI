@@ -38,6 +38,7 @@ type UsageReport struct {
 	Days     int
 	Attempts []storage.AttemptUsage
 	Totals   []UsageDay
+	Models   []storage.ModelUsage
 }
 
 // Usage reports attempts that started within the last days (default 7, at most 90).
@@ -46,11 +47,16 @@ func (h *Reader) Usage(ctx context.Context, days int) (UsageReport, error) {
 		days = defaultUsageDays
 	}
 	days = min(days, maxUsageDays)
-	rows, err := h.Store.UsageSince(ctx, h.Now().AddDate(0, 0, -days))
+	since := h.Now().AddDate(0, 0, -days)
+	rows, err := h.Store.UsageSince(ctx, since)
 	if err != nil {
 		return UsageReport{}, err
 	}
-	report := UsageReport{Days: days, Attempts: rows, Totals: []UsageDay{}}
+	models, err := h.Store.ModelUsageSince(ctx, since)
+	if err != nil {
+		return UsageReport{}, err
+	}
+	report := UsageReport{Days: days, Attempts: rows, Totals: []UsageDay{}, Models: models}
 	index := map[[3]string]int{}
 	for _, row := range rows {
 		key := [3]string{row.StartedAt.UTC().Format(time.DateOnly), row.Profile, row.Provider}

@@ -4,6 +4,189 @@ import (
 	"testing"
 )
 
+func TestFlightLogOutcomesAndRecovery(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const nowMs = new Date(2026, 11, 26, 1, 15).getTime();
+const minute = 60000;
+let seq = 0;
+const event = (kind, ago, data = {}) => ({seq: ++seq, kind, at: new Date(nowMs - ago * minute).toISOString(), step: 0, data});
+const tasks = [];
+const eventsByTask = new Map();
+const add = (id, status, events, data = {}) => {
+  tasks.push({id, status, seq: tasks.length + 1, inputs: {summary: id}, step: 0, ...data});
+  eventsByTask.set(id, events);
+};
+const ada = ago => event("member_assigned", ago, {member: "ada"});
+add("old", "succeeded", [event("succeeded", 500)]);
+add("ready", "succeeded", [ada(70), event("approval_auto", 61, {outcome: "approve"}), event("succeeded", 60)]);
+add("delivery", "succeeded", [event("succeeded", 90), event("delivery_failed", 32, {reason: "Conflict"}), event("handled", 1)]);
+add("failure", "failed", [event("failed", 21, {reason: "Check failed"})]);
+add("quota", "paused", [ada(51), event("paused", 20, {reason: "provider_limit"})], {reason: "provider_limit"});
+add("wait", "awaiting_approval", [event("awaiting_approval", 13)]);
+add("cancelled", "cancelled", [event("awaiting_approval", 10), event("cancelled", 8)]);
+add("login", "paused", [event("paused", 9)], {reason: "login_required"});
+add("rerun", "succeeded", [event("failed", 60), event("succeeded", 45), event("delivery_failed", 35), event("delivered", 4, {into: "develop"})]);
+add("parent", "interrupted", [event("interrupted", 40)]);
+add("child", "succeeded", [event("succeeded", 6)], {source: "recovery", parent_id: "parent"});
+add("conflict", "succeeded", [event("succeeded", 70), event("delivery_failed", 42)]);
+add("resolved", "succeeded", [event("succeeded", 8), event("delivered", 5)], {resolves: "conflict"});
+add("retry-old", "failed", [event("failed", 48)], {superseded: true, inputs: {summary: "Same"}});
+add("retry-new", "succeeded", [event("succeeded", 7)], {inputs: {summary: "Same"}});
+add("live", "running", [event("running", 3), ada(3)]);
+add("future", "failed", [event("failed", -1)]);
+const input = {tasks, eventsByTask, nowMs, ready: new Set(["ready"]), members: [{name: "ada", running: ["live"]}]};
+const log = logic.flightLog(input, 1);
+const all = [...log.recent, ...log.stretches.flatMap(({rows}) => rows)];
+assert.deepEqual(all.map(({task, outcome}) => [task.id, outcome]), [
+  ["rerun", "delivered"], ["resolved", "delivered"], ["child", "done"], ["retry-new", "done"], ["login", "needs_you"],
+  ["wait", "needs_you"], ["quota", "paused"], ["failure", "failed"], ["delivery", "delivery_failed"], ["ready", "to_deliver"],
+]);
+assert.deepEqual(log.counts, {done: 5, failed: 1, paused: 1, needs_you: 2, delivery_failed: 1, approved: 1});
+assert.deepEqual(all.filter(({failedBefore}) => failedBefore).map(({task}) => task.id), ["rerun", "resolved", "child", "retry-new"]);
+assert.deepEqual(log.working.map(([name, work]) => [name, work.elapsedMs]), [["ada", 3 * minute]]);
+assert.equal(log.recent[0].into, "develop");
+assert.equal(all[8].reason, "Conflict");
+assert.equal(all[9].approved, true);
+assert.deepEqual(all[6].worked, [["ada", 31 * minute]]);
+for (const hours of [1, 6, 24]) assert.equal(logic.flightLog(input, hours).recent.length, 6);
+assert.equal(logic.flightLog(input, 6).last, null);
+assert.ok(logic.flightLog(input, 6).stretches.every(({rows}) => rows.length), "a short period leaves out its quiet hours");
+const eight = logic.flightLog({...input, tasks: all.slice(0, 8).map(({task}) => task)}, 1);
+assert.deepEqual([eight.recent.length, eight.stretches.length], [8, 0], "two more rows are not worth a stretch");
+const empty = logic.flightLog({tasks: [], nowMs}, 6);
+assert.deepEqual(empty.counts, {done: 0, failed: 0, paused: 0, needs_you: 0, delivery_failed: 0, approved: 0});
+assert.equal(empty.last, null);
+const quiet = logic.flightLog({...input, tasks: tasks.filter(({id}) => id !== "future"), nowMs: nowMs + 3 * 86400000}, 6);
+assert.equal(quiet.recent.length, 0);
+assert.equal(quiet.last.task.id, "rerun");
+assert.equal(logic.flightDay(quiet.last.at, nowMs + 3 * 86400000), "date");
+const recovered = {id: "recovered", status: "succeeded", integration: {state: "delivered", at: new Date(nowMs).toISOString()}};
+const previous = new Map([["recovered", [event("delivery_failed", 10, {conflicts: ["a.go"]})]]]);
+assert.equal(logic.flightLog({tasks: [recovered], eventsByTask: previous, nowMs}, 1).recent[0].outcome, "delivered");
+const manual = {id: "manual", status: "succeeded"};
+const manualEvents = new Map([["manual", [event("approval_approved", 2, {actor: {kind: "human"}}), event("succeeded", 1)]]]);
+assert.equal(logic.flightLog({tasks: [manual], eventsByTask: manualEvents, nowMs}, 1).counts.approved, 0);
+`, "logic.js")
+}
+
+func TestFlightLogGroupsTwoHundredEventsAcrossLocalMidnight(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const nowMs = new Date(2026, 11, 26, 2, 15).getTime();
+const time = (day, hour, minute) => new Date(2026, 11, day, hour, minute).toISOString();
+const tasks = Array.from({length: 200}, (_, index) => ({id: String(index), status: index % 2 ? "failed" : "succeeded"}));
+const eventsByTask = new Map(tasks.map(({id, status}, index) => [id, [{kind: status, seq: index,
+  at: index >= 194 ? time(26, 2, 0) : index >= 100 ? time(26, 0, 10) : time(25, 21, 20)}]]));
+const {recent, stretches, counts} = logic.flightLog({tasks, eventsByTask, nowMs}, 24);
+assert.deepEqual(recent.map(({task}) => task.id), ["199", "198", "197", "196", "195", "194"]);
+assert.deepEqual(counts, {done: 100, failed: 100, paused: 0, needs_you: 0, delivery_failed: 0, approved: 0});
+assert.deepEqual(stretches.slice(0, 4).map(({hours, rows}) =>
+  [logic.flightDay(hours[0], nowMs), hours.map(at => new Date(at).getHours()), rows.length]), [
+  ["today", [1], 0], ["today", [0], 94], ["yesterday", [23, 22], 0], ["yesterday", [21], 100],
+]);
+assert.deepEqual(stretches[3].counts, {done: 50, failed: 50, paused: 0, needs_you: 0, delivery_failed: 0, approved: 0});
+assert.equal(new Set([...recent, ...stretches.flatMap(s => s.rows)].map(({task}) => task.id)).size, 200);
+`, "logic.js")
+}
+
+func TestProviderUsagePeriodsAndShares(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const {providerUsage, providerModels, providerTokenCount} = require(process.argv[1]);
+const now = Date.parse("2026-12-20T22:00:00-03:00");
+const day = "2026-12-21";
+const run = (model, extra = {}) => ({day, provider: "codex", model, members: ["ada"], attempts: 1,
+  tokens_in: 60, tokens_out: 20, tokens_cached: 10, cost_micro_usd: 0,
+  unknown_attempts: 0, unknown_output_attempts: 0, unknown_cache_attempts: 0, unknown_cost_attempts: 1, ...extra});
+const rows = [
+  run("", {tokens_in: 15, tokens_out: 5}),
+  run("large", {unknown_cost_attempts: 0, members: ["bea"]}),
+  run("silent", {tokens_in: 0, tokens_out: 0, tokens_cached: 0, unknown_attempts: 1, unknown_output_attempts: 1, unknown_cache_attempts: 1}),
+  run("large", {day: "2026-12-15"}),
+  run("large", {day: "2026-11-22"}),
+  run("large", {day: "2026-11-21"}),
+];
+for (const [period, length, first, total] of [
+  [1, 1, day, 100], [7, 7, "2026-12-15", 180], [30, 30, "2026-11-22", 260], [90, 1, day, 100],
+]) {
+  const usage = providerUsage({models: rows}, period, now);
+  assert.equal(usage.days.length, length);
+  assert.equal(usage.days[0], first);
+  assert.equal(usage.days.at(-1), day);
+  assert.deepEqual(usage.today, {value: 100, partial: true});
+  assert.deepEqual(usage.total, {value: total, partial: true});
+}
+const config = new Map([["", ["ada"]], ["large", ["ada"]], ["unused", ["ada"]]]);
+const {models, unused} = providerModels(rows.slice(0, 3), config);
+assert.deepEqual(models.map(({model, share}) => [model, share]), [["large", 80], ["", 20], ["silent", null]]);
+assert.deepEqual(models[0].members, ["ada", "bea"]);
+assert.equal(models[0].fresh.value, 50);
+assert.equal(models[0].cached.value, 10);
+assert.equal(models[0].out.value, 20);
+assert.equal(models[0].cost.value, 0, "reported zero cost");
+assert.equal(models[1].cost.value, null, "cost unavailable");
+assert.equal(models[2].fresh.value, null);
+assert.equal(models[2].out.value, null);
+assert.deepEqual(unused, [["unused", ["ada"]]]);
+assert.deepEqual(providerTokenCount([run("zero", {tokens_in: 0, tokens_out: 0})]), {value: 0, partial: false});
+assert.deepEqual(providerTokenCount([]), {value: null, partial: false});
+for (const report of [{totals: rows}, {totals: rows, models: null}]) {
+  const usage = providerUsage(report, 1, now);
+  assert.equal(usage.supported, false);
+  assert.equal(usage.total.value, 100);
+}
+assert.equal(providerUsage({models: []}, 1, now).supported, true);
+`, "logic.js")
+}
+
+func TestProviderQuotaOrderAndState(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const {providerGauges, quotaOrder, compactQuotaWindows, providerState, hiddenProviderStatus} = require(process.argv[1]);
+const now = Date.parse("2026-12-20T12:00Z");
+const at = (minutes) => new Date(now + minutes * 60000).toISOString();
+const roster = [{name: "ada", adapter: "codex", models: ["large", "small"]}, {name: "bea", adapter: "claude"}];
+const window = (minutes, used_percent, resets_at = at(60)) => ({minutes, used_percent, resets_at});
+const reading = (id, windows) => ({id, state: "ok", windows, read_at: at(-1)});
+const codex = reading("codex", [window(300, 77), window(10080, 88), window(90, 100, at(-1))]);
+const claude = reading("claude", [window(300, 100)]);
+const uninstalled = {id: "antigravity", state: "not_installed"};
+const gauges = (providers, members = roster) => quotaOrder(providerGauges({limits: {providers}, members, nowMs: now}));
+const rows = gauges([codex, claude, uninstalled], [...roster, {name: "other", adapter: "antigravity"}]);
+assert.deepEqual(rows.map(({id}) => id), ["claude", "codex"]);
+assert.deepEqual([...rows[1].models.keys()], ["large", "small"]);
+assert.deepEqual(compactQuotaWindows(rows[1].windows).map(({percent}) => percent), [88, 77]);
+assert.deepEqual(compactQuotaWindows(gauges([reading("codex", [window(300, 40), window(10080, 73)])])[0].windows).map(({percent}) => percent), [73]);
+assert.equal(rows[1].windows[2].percent, null);
+assert.equal(hiddenProviderStatus(rows).id, "claude");
+assert.deepEqual(providerState(rows[0], now), {key: "providers.out_until", tone: "red", at: Date.parse(at(60))});
+assert.deepEqual(rows[0].stops, ["bea"]);
+assert.equal(providerState(rows[1], now).key, "quota.low");
+for (const [reset, want] of [[at(10), "providers.out_until"], [at(-1), "quota.low"]]) {
+  const report = {providers: [{id: "codex", installed: true, quota: {state: "exhausted", renews_at: reset}}]};
+  const [row] = providerGauges({report, limits: {providers: [codex]}, members: [roster[0]], nowMs: now});
+  assert.equal(providerState(row, now).key, want);
+}
+for (const [provider, state, percent] of [
+  [reading("claude", [window(300, 40)]), "providers.available", 40],
+  [{...claude, state: "unreadable"}, "providers.limits_unknown", 100],
+  [{...claude, read_at: at(-16)}, "providers.limits_unknown", 100],
+  [{...claude, state: "signed_out"}, "providers.signed_out", undefined],
+]) {
+  const result = gauges([provider]).find(({id}) => id === "claude");
+  assert.equal(providerState(result, now).key, state);
+  assert.equal(result.windows[0]?.percent, percent);
+}
+`, "logic.js")
+}
+
 // The last block of JSON of an agent becomes a list of values, with the digits that it wrote.
 func TestSplitAnswer(t *testing.T) {
 	t.Parallel()
@@ -236,11 +419,6 @@ for (const [reason, code, params] of [
   for (const [name, value] of Object.entries(params)) assert.equal(found.params[name], value);
 }
 
-// Work that a task sent is under that task, and nobody works on a task that only waits for it.
-const nowMs = Date.parse("2026-12-26T02:00:00Z");
-const queued = (at) => [{seq: 1, kind: "queued", at}];
-const started = logic.intake({tasks: tasks.slice(1, 3), eventsByTask: new Map([["a", queued("2026-12-26T01:59:00Z")], ["b", queued("2026-12-26T01:58:00Z")]]), nowMs, windowMs: 3600000});
-assert.deepEqual(started.groups.map(({kind, name, count}) => [kind, name, count]), [["workflow", "p", 2]]);
 `, "logic.js")
 }
 

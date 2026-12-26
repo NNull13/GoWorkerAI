@@ -824,7 +824,7 @@ function refreshToolsLanguage() {
 
 function initToolEditor() {
   const menu = $("tool-menu");
-  closeMenuOnEscape(menu);
+  menuKeys(menu);
   $("tool-close").addEventListener("click", () => $("tool-dialog").close());
   $("tool-dialog").addEventListener("close", () => void closeTool());
   $("tool-on").addEventListener("click", () => void turnToolOn());

@@ -343,6 +343,7 @@ async function loadApprovalReview(id, review) {
     const detail = await request(`./approvals/${encodeURIComponent(id)}`);
     if (!review.isConnected || activeApproval?.id !== id) return;
     review.replaceChildren();
+    rememberApprovalChanges(detail);
     setDecisionChecks(detail.checks ?? []);
     renderWork(review, detail, currentSnapshot.tasks.find(({ id: known }) => known === detail.approval.task_id));
     // What the agent handed over is what the person decides on, so it stands with the decision.

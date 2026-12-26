@@ -557,6 +557,15 @@ function isMemberChanged() {
   return Boolean(teamDrawerState) && memberDraft() !== teamDrawerState.saved;
 }
 
+async function openTeamMember(name) {
+  const loading = setTab("team");
+  const tab = $("tab-team");
+  tab.focus();
+  await loading;
+  if (activeTab !== "team" || document.activeElement !== tab) return;
+  openTeamView(name ? "member" : "members", name);
+}
+
 function openTeamDrawer(memberName, triggerEl) {
   if (!currentConfig) return;
   setTeamFeedback("");

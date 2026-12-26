@@ -15,7 +15,9 @@ const placeKey = "goworker.place";
 
 function restorePlace() {
   const { tab, task } = storedDrafts(placeKey);
-  if (task && currentSnapshot.tasks.some(({ id }) => id === task)) openTask(task);
+  const provider = providerTarget(window.location?.hash);
+  if (provider !== undefined) openProviders(provider);
+  else if (task && currentSnapshot.tasks.some(({ id }) => id === task)) openTask(task);
   else if (tab && tab !== activeTab) setTab(tab);
 }
 
@@ -97,8 +99,17 @@ function renderProjectFilter(tasks) {
 }
 
 // boardHeading names a column and counts its tasks. The one of the finished tasks folds them away.
+function openBoardGroup(name, taskIds = []) {
+  filterProject = "";
+  setTab("work");
+  const column = $("work-board").querySelector(".board-" + name);
+  const target = taskIds.map((id) => column?.querySelector('[data-task="' + CSS.escape(id) + '"]')).find(Boolean);
+  (target ?? $("board-heading-" + name) ?? $("tab-work")).focus();
+}
+
 function boardHeading(name, count) {
   const heading = element("h3", "board-heading");
+  heading.tabIndex = -1;
   heading.id = `board-heading-${name}`;
   const parts = [element("span", "", t(`work.board.${name}`)), element("span", "board-count numeric", count)];
   if (name !== "done") {

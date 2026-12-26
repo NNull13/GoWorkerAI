@@ -1,19 +1,24 @@
 "use strict";
 
-const tabNames = ["cockpit", "work", "team", "workflows", "tools"];
+const tabNames = ["cockpit", "work", "team", "providers", "workflows", "tools"];
 
 // setTab opens a tab at its start: Work opens the board, and openTask a task over it.
 function setTab(next) {
   activeTab = tabNames.includes(next) ? next : "cockpit";
   for (const name of tabNames) {
+    $("tab-" + name).tabIndex = activeTab === name ? 0 : -1;
     $("tab-" + name).setAttribute("aria-selected", String(activeTab === name));
     $("panel-" + name).hidden = activeTab !== name;
   }
   $("tab-" + activeTab).scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  if (activeTab === "team") void loadTeam();
+  const teamLoad = activeTab === "team" ? loadTeam() : null;
   if (activeTab === "workflows") void loadWorkflows();
   if (activeTab === "tools") void loadTools();
   if (activeTab === "cockpit") renderCockpit();
+  if (activeTab === "providers") {
+    if (daemonLive()) void loadUsage(providerPeriod);
+    renderProvidersTab();
+  }
   selectedTaskId = null;
   taskTrail = [];
   if (activeTab === "work") {
@@ -21,6 +26,7 @@ function setTab(next) {
     renderBoard();
   }
   storeDrafts(placeKey, { tab: activeTab });
+  return teamLoad;
 }
 
 // a / c / r start a decision on the open approval; each one still asks for confirmation. Escape goes back.
@@ -57,7 +63,7 @@ for (const type of ["pointerdown", "click"]) {
     }
   });
 }
-closeMenuOnEscape($("task-menu"));
+menuKeys($("task-menu"));
 
 initNotices();
 initFieldHints();
@@ -102,6 +108,11 @@ $("new-task-dialog").addEventListener("close", () => {
 });
 
 $("board-new-task").onclick = () => $("new-task-button").click();
+$("usage-open").onclick = openUsageDialog;
+window.addEventListener("hashchange", () => {
+  const id = providerTarget(window.location.hash);
+  if (id !== undefined) openProviders(id);
+});
 $("shortcuts-close").onclick = () => $("shortcuts-dialog").close();
 $("settings-button").onclick = openSettings;
 $("settings-close").onclick = () => $("settings-drawer").close();

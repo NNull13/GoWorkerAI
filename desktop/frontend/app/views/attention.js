@@ -133,22 +133,111 @@ function changeAttention(rows, action, hours) {
   renderCockpit(true);
 }
 
-function renderAttention({ decisions, notices, later }, force) {
-  const list = $("attention-list");
-  const visible = decisions.filter((row) => !row.until);
-  const clear = currentInbox && !decisions.length && !notices.length && !later.length;
-  const heading = $("attention-heading");
-  heading.classList.toggle("cockpit-clear", !!clear);
-  heading.textContent = t(clear ? "notices.empty" : "cabin.decisions");
-  $("attention-later").textContent = later.length ? tn("cabin.for_later", { count: later.length }) : "";
-  $("attention-all").textContent = decisions.length > 3 ? tn("cabin.see_all", { count: decisions.length }) : t("notices.all");
-  // The rows are patched by key, which would close an open menu.
-  if (force || !list.querySelector(".card-menu[open]")) patchChildren(list, visible.slice(0, 3).map((row, i) => matterRow(row, i === 0)));
-  const ready = notices.filter((row) => row.kind === "ready").length;
-  const failed = notices.length - ready;
-  $("attention-summary").hidden = !notices.length;
-  $("attention-totals").textContent = [
-    ready && tn("cabin.notices.ready", { count: ready }),
-    failed && tn("cabin.notices.failed", { count: failed }),
+const decisionLimit = 5;
+const approvalChanges = new Map();
+
+function rememberApprovalChanges({ approval, files }) {
+  if (!files?.length) return;
+  const { added, removed } = GoWorkerLogic.parseDiff(files.map(({ patch }) => patch).join("\n"));
+  approvalChanges.set(approval.id, { hash: approval.hash, count: files.length, added, removed });
+  if (approvalChanges.size > 20) approvalChanges.delete(approvalChanges.keys().next().value);
+}
+
+function approvalFacts(row) {
+  const approval = currentSnapshot.approvals?.find(({ id, hash }) => id === row.item.approval_id && hash === row.item.hash);
+  const task = currentSnapshot.tasks.find(({ id }) => id === row.taskId);
+  const reviewer = GoWorkerLogic.approvalReviewer(task, approval ?? row.item, currentSnapshot.workflows, taskEvents.get(row.taskId) ?? []);
+  const changes = approvalChanges.get(row.item.approval_id);
+  return [
+    reviewer && t("cockpit.decision.reviewed", { reviewer }),
+    changes && changes.hash === row.item.hash && tn("review.files", changes),
   ].filter(Boolean).join(" · ");
+}
+
+function cockpitDecisions({ decisions, notices }) {
+  const ready = notices.filter(({ kind }) => kind === "ready");
+  const rows = [
+    ...decisions.filter(({ until }) => !until),
+    ...notices.filter(({ kind }) => kind !== "ready"),
+  ];
+  rows.sort((a, b) => Number(Boolean(b.item.holds)) - Number(Boolean(a.item.holds)));
+  return { rows, ready, count: rows.length + Number(ready.length > 0) };
+}
+
+function visibleDecisions(rows, ready) {
+  const shown = rows.slice(0, decisionLimit - Number(ready.length > 0));
+  if (ready.length) shown.push(ready.length === 1 ? ready[0] : {
+    ...ready[0], key: "ready", print: JSON.stringify(ready.map(({ key, print }) => [key, print])), since: null,
+    title: tn("cabin.notices.ready", { count: ready.length }),
+  });
+  return shown;
+}
+
+function cockpitDecisionRow(row, first, ready) {
+  const isReady = row.kind === "ready";
+  const failure = !row.decision && !isReady;
+  const tone = failure ? "red" : isReady ? "green" : "amber";
+  const li = element("li", "cockpit-decision-row tone-" + tone);
+  if (row.item.kind === "approval") li.classList.add("is-approval");
+  li.dataset.key = row.key + "/" + row.print;
+  const copy = element("div", "decision-copy");
+  const title = element("h4", "cockpit-decision-title", row.title);
+  title.title = row.title;
+  copy.append(title);
+  const reason = failure ? failureWords(row) : isReady ? "" : matterReason(row) || t(row.kind === "approval" ? "cockpit.decision.approval" : "notices.verb." + row.kind);
+  if (row.kind === "delivery" && row.item.conflicts?.length) copy.title = row.item.conflicts.join("\n");
+  if (reason) copy.append(element("p", "decision-reason", GoWorkerLogic.firstLine(reason, 240)));
+  const facts = row.item.kind === "approval" ? approvalFacts(row) : "";
+  if (facts) copy.append(element("p", "decision-facts numeric", facts));
+  if (row.changed) copy.append(element("span", "changed", t("notices.changed")));
+  const action = isReady ? noticeButton("cockpit.decision.deliver", () => openBoardGroup("needs", ready.map(({ taskId }) => taskId))) : noticeAction(row, first);
+  if (isReady) {
+    action.setAttribute("aria-label", action.textContent + " · " + row.title);
+    action.dataset.key = JSON.stringify(ready.map(({ taskId }) => taskId));
+  }
+  if (failure) action.classList.add("action-danger");
+  action.dataset.focus = li.dataset.key + "/action";
+  const actions = element("div", "cockpit-decision-actions");
+  actions.append(action);
+  const menu = matterMenu(row, isReady ? ready : [row]);
+  if (menu) {
+    menu.firstChild.dataset.focus = li.dataset.key + "/menu";
+    actions.append(menu);
+  }
+  const state = element("div", "decision-state");
+  const stateKey = isReady ? "cockpit.state.ready" : failure
+    ? row.kind === "delivery" ? "cockpit.state.delivery_failed" : "cockpit.state.failure" : "cockpit.state.approval";
+  state.append(element("strong", "", t(stateKey)));
+  if (row.since != null) state.append(element("small", "numeric", t(failure ? "cockpit.decision.ago" : "cockpit.decision.waits", { age: ageText(Math.max(0, cockpitTime() - row.since)) })));
+  li.append(icon(failure ? "failed" : isReady ? "done" : "approval"), state, copy, actions);
+  return li;
+}
+
+function calmWords(status) {
+  if (!currentInbox) return [t("load.connecting"), ""];
+  const next = status?.next;
+  const detail = next?.task && !next.at ? t("cockpit.calm.next", { title: taskTitle(next.task) }) : "";
+  return [t("cockpit.calm.clear"), detail];
+}
+
+function renderAttention(matters, status, force) {
+  const { rows, ready, count } = cockpitDecisions(matters);
+  const section = $("attention");
+  const list = $("attention-list");
+  const calm = !count;
+  section.classList.toggle("is-calm", calm);
+  const [heading, detail] = calm ? calmWords(status) : [t("notices.decide"), ""];
+  $("attention-heading").textContent = heading;
+  $("attention-next").textContent = detail;
+  const newTask = $("calm-new-task");
+  newTask.hidden = !calm || !currentInbox;
+  newTask.disabled = !daemonLive();
+  newTask.onclick = () => $("new-task-button").click();
+  const all = $("attention-all");
+  all.hidden = count <= decisionLimit;
+  all.textContent = all.hidden ? "" : tn("cabin.see_all", { count });
+  const shown = visibleDecisions(rows, ready);
+  const open = list.querySelector(".card-menu[open]");
+  if (!force && open && shown.some((row) => row.key + "/" + row.print === open.closest("li").dataset.key)) return;
+  patchChildren(list, shown.map((row, i) => cockpitDecisionRow(row, i === 0, ready)));
 }

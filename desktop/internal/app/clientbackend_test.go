@@ -809,6 +809,10 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /usage", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("days") == "1" {
+			reply(w, http.StatusOK, json.RawMessage(`{"days":1,"attempts":[],"totals":[]}`))
+			return
+		}
 		days := 7
 		if r.URL.Query().Get("days") == "14" {
 			days = 14
@@ -849,6 +853,7 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 					CostMicroUSD:        5000,
 				},
 			},
+			Models: []client.UsageModel{{Day: "2026-12-20", Provider: "fake", Members: []string{"ada"}, Attempts: 2, UnknownAttempts: 1, TokensIn: 1200, TokensOut: 300}},
 		})
 	})
 
@@ -878,13 +883,23 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 		t.Fatalf("GET /usage = %d %s", w.Code, w.Body)
 	}
 	var raw struct {
-		Attempts []map[string]any `json:"attempts"`
+		Attempts []map[string]any    `json:"attempts"`
+		Models   []client.UsageModel `json:"models"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
 	if raw.Attempts[1]["tokens_in"] != nil || raw.Attempts[1]["tokens_out"] != nil || raw.Attempts[1]["cost_micro_usd"] != nil {
 		t.Fatalf("expected null unknown fields in JSON: %+v", raw.Attempts[1])
+	}
+	if len(raw.Models) != 1 || raw.Models[0].Model != "" || raw.Models[0].TokensIn != 1200 || raw.Models[0].UnknownAttempts != 1 {
+		t.Fatalf("model usage = %+v", raw.Models)
+	}
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/usage?days=1", http.NoBody))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"models":null`) {
+		t.Fatalf("older daemon GET /usage = %d %s", w.Code, w.Body)
 	}
 
 	w = httptest.NewRecorder()

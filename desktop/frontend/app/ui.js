@@ -43,6 +43,7 @@ function patchNode(old, fresh) {
   }
   old.onclick = fresh.onclick;
   old.onkeydown = fresh.onkeydown;
+  old.ontoggle = fresh.ontoggle;
   patchChildren(old, [...fresh.childNodes]);
 }
 
@@ -202,13 +203,23 @@ function itemsNode(items) {
   return list;
 }
 
-// closeMenuOnEscape closes an open menu, and only then lets Escape mean something else.
-function closeMenuOnEscape(menu) {
+// menuKeys gives a details menu arrow navigation while keeping its native Tab order.
+function menuKeys(menu) {
   menu.onkeydown = (event) => {
-    if (event.key !== "Escape" || !menu.open) return;
+    const node = menu;
+    if (event.key === "Escape" && node.open) {
+      event.preventDefault();
+      event.stopPropagation();
+      node.open = false;
+      node.firstChild.focus();
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
-    menu.open = false;
-    menu.children[0].focus();
+    node.open = true;
+    const buttons = [...node.querySelectorAll("button:enabled:not([hidden])")];
+    const index = buttons.indexOf(event.target);
+    const next = event.key === "ArrowDown" ? index + 1 : Math.max(index, 0) - 1;
+    if (buttons.length) buttons[(next + buttons.length) % buttons.length].focus();
   };
 }
 
@@ -285,12 +296,6 @@ function calmMotion() {
 
 function taskTitle(task) {
   return GoWorkerLogic.taskTitle(task);
-}
-
-// projectNote names the project of a task, while there is work in more than one.
-function projectNote(task) {
-  const several = task && GoWorkerLogic.taskProjects(currentSnapshot.tasks).length > 1;
-  return several ? [" ", element("small", "project-note", task.project)] : [];
 }
 
 function retryButton(retry) {

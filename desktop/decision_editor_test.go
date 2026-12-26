@@ -644,9 +644,10 @@ assert.deepEqual(words, ["A", "Otherwise"], "the card draws both paths");
 
 // Escape closes a menu and not the editor.
 const [menu] = byClass("card-menu", card(path.uid));
+menu.firstChild = menu.children[0];
 const key = (name) => {
   let prevented = false;
-  menu.onkeydown({ key: name, preventDefault: () => { prevented = true; } });
+  menu.onkeydown({ key: name, preventDefault: () => { prevented = true; }, stopPropagation: () => {} });
   return prevented;
 };
 assert.equal(key("Escape"), false, "a closed menu leaves Escape to the editor");

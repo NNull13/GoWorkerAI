@@ -108,3 +108,73 @@ const [back] = notices([delivery, failure("t_2")], dismissed);
 assert.deepEqual([back.taskId, back.changed], ["t_1", true], "a dismissed one comes back when the team could not resolve it");
 `, "logic.js")
 }
+
+func TestCockpitDecisionQueue(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context} = makeWindow();
+load(context, process.argv[1]);
+const rows = (keys, item = {}) => Array.from(keys, (key) => ({key, item}));
+const held = {key: "held", item: {holds: "shop"}};
+const ready = rows("xy").map((row) => ({...row, kind: "ready"}));
+const result = context.cockpitDecisions({
+  decisions: [...rows("ab"), {...rows("z")[0], until: 10}, held],
+  notices: [...rows("cd"), ...ready],
+});
+assert.equal(result.rows.map(({key}) => key).join(","), "held,a,b,c,d");
+assert.equal(result.ready.map(({key}) => key).join(","), "x,y");
+assert.equal(result.count, 6, "ready tasks take one row");
+assert.equal(context.visibleDecisions(result.rows, result.ready).map(({key}) => key).join(","), "held,a,b,c,ready");
+assert.equal(context.visibleDecisions(result.rows, []).length, 5);
+`, "app/views/attention.js")
+}
+
+func TestCalmOffersNewTask(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context, $} = makeWindow();
+let opened = false;
+Object.assign(context, {currentInbox: {items: []}, daemonLive: () => true, patchChildren: () => {}});
+$("new-task-button").click = () => { opened = true; };
+$("attention").classList = {toggle() {}};
+$("attention-list").querySelector = () => null;
+load(context, process.argv[1]);
+context.renderAttention({decisions: [], notices: []}, {}, true);
+assert.equal($("calm-new-task").hidden, false);
+$("calm-new-task").onclick();
+assert.equal(opened, true);
+context.currentInbox = null;
+context.renderAttention({decisions: [], notices: []}, {}, true);
+assert.equal($("calm-new-task").hidden, true);
+`, "app/views/attention.js")
+}
+
+func TestCockpitApprovalFacts(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context} = makeWindow();
+const approval = {id: "a", hash: "old", step: 1};
+const task = {id: "t", workflow: "w"};
+Object.assign(context, {
+  GoWorkerLogic: require(process.argv[1]), cockpitTime: () => 5000, ageText: String,
+  currentSnapshot: {tasks: [task], approvals: [approval], workflows: {w: {steps: [{id: "review", type: "agent"}, {id: "accept", type: "approval", judge: "review"}]}}},
+  tn: (key, value) => key + JSON.stringify(value),
+});
+context.taskEvents.set("t", [
+  {kind: "member_assigned", step: 0, data: {member: "Reviewer"}},
+  {kind: "step_completed", step: 0, data: {output: '{"verdict":"approve"}'}},
+  {kind: "awaiting_approval", step: 1},
+]);
+load(context, process.argv[2]);
+const row = {taskId: "t", since: 1000, item: {approval_id: "a", hash: "old"}};
+const known = 'cockpit.decision.reviewed{"reviewer":"Reviewer"}';
+assert.equal(context.approvalFacts(row), known);
+context.taskEvents.set("t", [{kind: "member_assigned", step: 0, data: {member: "Reviewer"}}]);
+assert.equal(context.approvalFacts(row), "", "an unfinished review is not attributed");
+context.taskEvents.get("t").push({kind: "step_completed", step: 0}, {kind: "awaiting_approval", step: 1});
+context.rememberApprovalChanges({approval, files: [{patch: "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new"}]});
+assert.equal(context.approvalFacts(row), known + ' · review.files{"hash":"old","count":1,"added":1,"removed":1}');
+approval.hash = row.item.hash = "new";
+assert.equal(context.approvalFacts(row), known, "stale changes are not reused");
+`, "logic.js", "app/views/attention.js")
+}

@@ -48,7 +48,6 @@ const stateKinds = new Set([
 let currentSnapshot = null;
 // True once a person loaded older finished tasks; later snapshots then keep them.
 let olderLoaded = false;
-let currentUsage = null;
 let currentTeam = null;
 let currentConfigRevision = "";
 let currentConfig = null;
@@ -61,7 +60,6 @@ let workflowTemplateTrigger = null;
 let pendingAuthorityPublish = null;
 let pendingWorkflowAuthority = null;
 let activeTab = "cockpit";
-let usageByTask = {};
 let filterProject = "";
 let activeApproval = null;
 let changesFormOpen = false;
@@ -78,7 +76,6 @@ let shownStepsKey = "";
 let quotaCountdownTimer = null;
 let catalogKey = "";
 let recoveryKey = "";
-let usageLoadedAt = 0;
 let connectionError = null;
 const taskEvents = new Map();
 const maxTaskEvents = 1500;
@@ -95,10 +92,8 @@ let currentMembers = null;
 let currentInbox = null;
 let hubPausedAt = null;
 // The automatic decisions the feed has shown, oldest first.
-const autonomyEvents = [];
-const maxAutonomyEvents = 100;
+let lastAutonomyEvent = null;
 let cockpitLoadedAt = 0;
-let cockpitWindowHours = 6;
 let cockpitTimer = null;
 
 // newTaskOpener gets the focus back when the new task form closes.

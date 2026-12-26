@@ -144,23 +144,16 @@ function openSettings() {
   dialog.showModal();
 }
 
-// The usage panel opens from the Tokens cards: per day, per member and per workflow over the loaded 7 days.
+// The usage panel shows member and workflow totals for the last seven days.
 function renderUsageDialog() {
+  const report = usageReports.get(7)?.report;
   const body = $("usage-body");
   body.replaceChildren();
-  if (!currentUsage) {
-    body.append(element("p", "empty", t("cockpit.kpi.tokens_unavailable")));
+  if (!report) {
+    body.append(element("p", "empty", t(usageRequests.has(7) ? "providers.loading" : "providers.usage_unavailable")));
     return;
   }
-  const totals = GoWorkerLogic.usageWindows(currentUsage);
-  const split = element("dl", "usage-totals");
-  for (const [key, window] of [["cockpit.kpi.tokens_today", totals.today], ["cockpit.kpi.tokens_week", totals.week]]) {
-    const parts = [t("cockpit.kpi.tokens_split", { fresh: compactNumber(window.fresh), cached: compactNumber(window.cached), out: compactNumber(window.out) })];
-    if (window.costKnown) parts.push(t("cockpit.kpi.cost", { cost: GoWorkerLogic.formatCost(window.cost, formatDecimal) }));
-    appendField(split, t(key), parts.join(" · "));
-  }
-  body.append(split);
-  const breakdown = GoWorkerLogic.usageBreakdown(currentUsage, currentSnapshot?.tasks, currentMembers);
+  const breakdown = GoWorkerLogic.usageBreakdown(report, currentSnapshot?.tasks, currentMembers);
   const table = (headingKey, rows, name) => {
     const section = element("section", "usage-section");
     section.append(element("h3", "cockpit-label", t(headingKey)));
@@ -176,7 +169,7 @@ function renderUsageDialog() {
     for (const row of rows) {
       const tr = element("tr");
       tr.append(
-        element("td", "mono", row.key ?? row.day),
+        element("td", "mono", row.key),
         element("td", "num numeric", formatNumber(row.attempts)),
         element("td", "num numeric", GoWorkerLogic.formatTokenPair(row, formatNumber)),
       );
@@ -185,13 +178,12 @@ function renderUsageDialog() {
     section.append(list);
     body.append(section);
   };
-  table("usage.by_day", breakdown.days, t("usage.col_day"));
   table("usage.by_member", breakdown.members, t("usage.col_member"));
   table("usage.by_workflow", breakdown.workflows, t("usage.col_workflow"));
 }
 
 function openUsageDialog() {
-  void loadUsage(true);
+  if (daemonLive()) void loadUsage(7, true);
   renderUsageDialog();
   const dialog = $("usage-dialog");
   if (!dialog.open) dialog.showModal();
@@ -213,7 +205,7 @@ function renderSnapshot(snapshot) {
   refreshTeamActivity();
   void loadRoster();
   void loadCockpitSources(false);
-  void loadUsage(false);
+  void loadUsage(1);
   if (submittedTaskId && tasks.some((task) => task.id === submittedTaskId)) {
     const id = submittedTaskId;
     submittedTaskId = null;

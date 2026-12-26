@@ -55,3 +55,29 @@ for (const [text, want] of [
 ]) assert.equal(context.proseNode(text).children.map(flat).join(""), want, text);
 `, "app/ui.js")
 }
+
+func TestMenuKeyboard(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context, $, focused} = makeWindow();
+load(context, process.argv[1]);
+const menu = $("menu"), summary = $("summary"), first = $("first"), last = $("last");
+menu.firstChild = summary;
+menu.querySelectorAll = (selector) => {
+  assert.equal(selector, "button:enabled:not([hidden])");
+  return [first, last];
+};
+context.menuKeys(menu);
+for (const [key, from, target] of [
+  ["ArrowUp", summary, last], ["ArrowDown", last, first], ["ArrowUp", first, last], ["Escape", last, summary],
+]) {
+  let prevented = false, stopped = false;
+  menu.onkeydown({key, target: from, currentTarget: menu, preventDefault: () => {prevented = true;}, stopPropagation: () => {stopped = true;}});
+  assert.equal(focused.at(-1), target, key);
+  assert.equal(prevented, true, key);
+  assert.equal(stopped, key === "Escape", key);
+  assert.equal(menu.open, key !== "Escape", key);
+}
+menu.onkeydown({key: "Escape", currentTarget: menu, preventDefault() {assert.fail("closed menu ate Escape");}});
+`, "app/ui.js")
+}
