@@ -661,6 +661,7 @@ Step types:
 | `agent` | `id`, exactly one of `profile` or `role`, optional `prompt` (at most 16 KiB), `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, `rework`, `fresh_session`, and `allow_empty` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `tool` | `id`, `tool`, optional `with` and `on_failure` | Uses one tool of the team once, without an agent. See [Tool steps](#tool-steps). |
+| `workflow` | `id`, `workflow`, optional `project`, `for_each`, `with`, `wait`, and `on_failure` | Starts tasks in another workflow and can wait for their results. See [Sending work to another workflow](#sending-work-to-another-workflow). |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
 | `decision` | `id`, `paths`, optional `else` and `unknown` | Chooses one of several paths with rules, without an agent. See [Decisions](#decisions). |
 
@@ -941,7 +942,7 @@ steps:
 | Value | Meaning |
 | --- | --- |
 | `from: input.NAME` | An input of the task. |
-| `from: STEP.FIELD` | A field that an earlier agent or tool step hands over. |
+| `from: STEP.FIELD` | A scalar field that an earlier agent, tool, or workflow step hands over. |
 | `from: STEP` | The whole answer of an earlier agent step. |
 | `from: task.id` or `from: task.project` | The number or the project of the task. |
 | `value: …` | Always the same value. |
@@ -954,11 +955,52 @@ What the tool returns is the [handoff](#typed-handoffs) of the step: later agent
 
 A tool that acts outside is never repeated by itself. If the daemon stops while one runs, or it takes too long, nobody knows whether it did its work: the task ends as `interrupted`, and you decide. The step does not ask you first, so put an approval before it when you want to see what goes out. A workflow whose rails say `effects: deny` cannot have one.
 
+### Sending work to another workflow
+
+A `workflow` step starts tasks in another workflow. The daemon sends the work directly, without an agent or tokens for the send step.
+
+```yaml
+- id: split
+  type: agent
+  profile: reader
+  output:
+    fields:
+      - name: tasks
+        type: list
+        required: true
+        max_items: 20
+        fields:
+          - {name: title, type: string, required: true, max_bytes: 200}
+          - {name: task, type: string, required: true, max_bytes: 8000}
+- id: send
+  type: workflow
+  workflow: implement
+  for_each: split.tasks
+  with:
+    task: {from: item.task}
+    summary: {from: item.title}
+  wait: true
+  on_failure: stop
+```
+
+- `workflow` names a published workflow. Set `project` to send to a specific project. Otherwise the target must run on every project of the sending workflow, and the task uses its own project.
+- Omit `for_each` to send one task. To send a batch, name a list field of an earlier agent step that always runs before this step. An empty list sends zero tasks.
+- `with` uses the same sources as a [tool step](#tool-steps). In a batch, `item.FIELD` reads the current item. An input omitted from `with` inherits a declared input with the same name and type. Supply any remaining required inputs explicitly.
+- The daemon validates the entire batch before its first admission. Identical requests from the same parent share a child task, including when a review sends the parent back through this step. Each child is subject to admission rails and start approval. The parent stays within its `children_per_objective` budget.
+- The default `wait: true` frees the parent's execution place until the selected children finish. Any approval stays with its child. Cancelling the parent also requests cancellation of its unfinished waited-for children.
+- The default `on_failure: stop` fails the parent if any child fails, is cancelled, is interrupted, or is rejected. The remaining children finish first. Use `continue` to inspect the results in later steps. With `wait: false`, the parent moves on immediately and leaves the children to finish independently. Omit `on_failure` in that case.
+
+The waiting step hands over `total`, `succeeded`, `failed`, `ok` and a `tasks` list. Each entry includes `id`, `title`, `status`, `branch`, `result` and `reason`. The result is the child's last agent answer, with typed answers represented as JSON text. Long results are clipped to keep the whole handoff within 64 KiB. Without `for_each`, the handoff also includes top-level `task` (the child ID), `status`, `branch` and `result`. A decision can read scalar fields such as `send.ok`. A step with `wait: false` hands over `total` and `tasks`, with only the ID and title of each child.
+
+A workflow step may run inside a decision path. Launch routes can have at most three sends in succession and cannot cycle through workflow steps or `task.submit` grants. A workflow named in a `task.submit` grant cannot contain a workflow step. Only agent steps can be named by `revise`, `rework` or `judge`.
+
 ### Typed handoffs
 
 An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on other steps; a [tool step](#tool-steps) hands over what its tool returns. Its fields and limit are part of the workflow authority.
 
-The step prompt ends with a generated line naming the fields. When the step succeeds, the daemon takes the last fenced block tagged `json` in the agent's final report, or the whole report if it is a JSON object. It must hold only declared fields that pass validation. The canonical JSON is stored as the step's `output` evidence. If the handoff is over the limit, the step fails with `handoff exceeds N bytes`. If it is invalid, such as one with a missing quote, the agent is asked once more for the object alone, from its own report and without tools. If that one is not valid either, the step fails with `handoff invalid: <first problem>`. The daemon never truncates or changes a handoff.
+An output field of type `list` holds an array of objects. It requires `max_items` from 1 to 50 and `fields` declaring scalar fields for each item. An item field follows the same rules as a scalar output field. Lists are available to later agents and to `for_each` on workflow steps. Workflow inputs, tool bindings, other `with` bindings and decision rules take scalar fields.
+
+The step prompt ends with a generated line naming the fields. When the step succeeds, the daemon takes the last fenced block tagged `json` in the agent's final report, or the whole report if it is a JSON object. It must hold only declared fields that pass validation. The canonical JSON is stored as the step's `output` evidence. If the handoff is over the limit, the step fails with `handoff exceeds N bytes`. If it is invalid, such as one with a missing quote, the agent is asked once more for the object alone, from its own report and without tools. If that one is not valid either, the step fails with `handoff invalid: <first problem>`. The daemon stores the validated agent handoff in full.
 
 A later agent step that lists the step in `from` (or follows it, when `from` is omitted) receives the handoff as a `handoff` JSON object in that step's evidence entry, in place of the report text.
 
@@ -1142,7 +1184,7 @@ A person may deliver into a protected branch by repeating its name. `goworker de
 
 #### Admission rails
 
-A submission is refused with `RAIL_BLOCKED` when an agent step that can edit declares, in `touches` or `touches_input`, a path that the effective `paths.deny` matches. It applies to operator, trigger, and coordinator submissions. Steps that only read are not checked, and a declared directory is refused only when the directory itself matches, as with `.github/workflows/`; the approval gate still checks every changed path. A refused trigger or coordinator submission records `rail_blocked_admission` with `reason` `paths_deny`, a `detail` sentence, and `facts`; the trigger drops that item and a coordinator's event is on its task. Which workflows run on which project is set by `workflows.ID.projects`, and profile ceilings are checked at publication.
+A submission is refused with `RAIL_BLOCKED` when an agent step that can edit declares, in `touches` or `touches_input`, a path that the effective `paths.deny` matches. It applies to operator, trigger, coordinator, and workflow step submissions. Steps that only read are not checked, and a declared directory is refused only when the directory itself matches, as with `.github/workflows/`; the approval gate still checks every changed path. A refused trigger, coordinator, or workflow step submission records `rail_blocked_admission` with `reason` `paths_deny`, a `detail` sentence, and `facts`; the trigger drops that item, and a coordinator or workflow step records the event on its task. Which workflows run on which project is set by `workflows.ID.projects`, and profile ceilings are checked at publication.
 
 #### Autonomy pause
 
@@ -1280,12 +1322,13 @@ The default, `--template basic`, uses a `fake` profile for all three workflows. 
 
 ### Starter template
 
-`--template starter` writes the core of the team that the window proposes on its first run: a coordinator, an implementer and a reviewer. The window adds a designer with a `design` flow, and lets you add and remove members. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
+`--template starter` writes a coordinator, a split coordinator, an implementer and a reviewer. The split coordinator uses the reviewer's read-only profile. The coordinator for `big-goal` has the `task.submit` grant. The window adds a designer with a `design` flow, and lets you add and remove members. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
 
 | Workflow | Input | Steps |
 | --- | --- | --- |
 | `implement` | `task`, and an optional `summary` as its title | Implementer with the project check, reviewer, approval. The reviewer can send the work back twice, and [judges](#risk-based-approval) the approval. |
 | `review-pr` | `pull_request`, and an optional `summary` | The reviewer reads the changes of a [pull request or a branch](#starting-from-a-branch-or-a-pull-request), and you get what it found. |
+| `split-task` | `task` | The coordinator writes independent tasks, then a workflow step sends each one to `implement` and waits for its result. |
 | `big-goal` | `goal` | The coordinator launches up to three `implement` tasks and [wakes](#coordinator-wakes) as they finish, until it returns `next: done`. |
 
 ### Coordinator template

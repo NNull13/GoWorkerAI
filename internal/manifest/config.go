@@ -33,6 +33,7 @@ const (
 	StepApproval = "approval"
 	StepDecision = "decision"
 	StepTool     = "tool"
+	StepWorkflow = "workflow"
 )
 
 // Input types.
@@ -302,6 +303,10 @@ type Step struct {
 	Tool      string               `json:"tool,omitempty" yaml:"tool,omitempty"`
 	With      map[string]StepValue `json:"with,omitempty" yaml:"with,omitempty"`
 	OnFailure string               `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
+	Workflow  string               `json:"workflow,omitempty" yaml:"workflow,omitempty"`
+	Project   string               `json:"project,omitempty" yaml:"project,omitempty"`
+	ForEach   string               `json:"for_each,omitempty" yaml:"for_each,omitempty"`
+	Wait      *bool                `json:"wait,omitempty" yaml:"wait,omitempty"`
 	// Paths are the ways out of a decision step, and Else the last one.
 	Paths []StepPath `json:"paths,omitempty" yaml:"paths,omitempty"`
 	Else  *StepElse  `json:"else,omitempty" yaml:"else,omitempty"`
@@ -336,11 +341,13 @@ type Output struct {
 // OutputField is a field of a handoff. It follows the rules of a workflow
 // input.
 type OutputField struct {
-	Name     string   `json:"name" yaml:"name"`
-	Type     string   `json:"type" yaml:"type"`
-	Required bool     `json:"required,omitempty" yaml:"required,omitempty"`
-	MaxBytes int      `json:"max_bytes,omitempty" yaml:"max_bytes,omitempty"`
-	Enum     []string `json:"enum,omitempty" yaml:"enum,omitempty"`
+	MaxItems int           `json:"max_items,omitempty" yaml:"max_items,omitempty"`
+	Fields   []OutputField `json:"fields,omitempty" yaml:"fields,omitempty"`
+	Name     string        `json:"name" yaml:"name"`
+	Type     string        `json:"type" yaml:"type"`
+	Required bool          `json:"required,omitempty" yaml:"required,omitempty"`
+	MaxBytes int           `json:"max_bytes,omitempty" yaml:"max_bytes,omitempty"`
+	Enum     []string      `json:"enum,omitempty" yaml:"enum,omitempty"`
 }
 
 func (f OutputField) input() Input {
@@ -614,10 +621,7 @@ func normalizedSteps(steps []Step) []Step {
 		}
 		if s.Output != nil {
 			out := *s.Output
-			out.Fields = slices.Clone(out.Fields)
-			for j := range out.Fields {
-				out.Fields[j].Enum = cloneStrings(out.Fields[j].Enum)
-			}
+			out.Fields = cloneOutputFields(out.Fields)
 			s.Output = &out
 		}
 		if s.FreshSession != nil {
@@ -646,10 +650,22 @@ func normalizedSteps(steps []Step) []Step {
 			rework := s.Rework.normalized()
 			s.Rework = &rework
 		}
+		if s.Wait != nil {
+			s.Wait = new(*s.Wait)
+		}
 		s.normalizePaths()
 		n[i] = s
 	}
 	return n
+}
+
+func cloneOutputFields(fields []OutputField) []OutputField {
+	out := slices.Clone(fields)
+	for i := range out {
+		out[i].Enum = cloneStrings(out[i].Enum)
+		out[i].Fields = cloneOutputFields(out[i].Fields)
+	}
+	return out
 }
 
 func normalizeDuration(s string, def time.Duration) string {

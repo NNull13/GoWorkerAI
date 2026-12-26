@@ -54,6 +54,11 @@ type formStep struct {
 	// Tool and OnFailure let the story of a task show the turn of a tool step.
 	Tool      string `json:"tool,omitempty"`
 	OnFailure string `json:"on_failure,omitempty"`
+	// Workflow is the target of a send step.
+	Workflow string `json:"workflow,omitempty"`
+	Project  string `json:"project,omitempty"`
+	ForEach  string `json:"for_each,omitempty"`
+	Wait     *bool  `json:"wait,omitempty"`
 	// In is the paths that hold the step, from the outermost one.
 	In []formBranch `json:"in,omitempty"`
 	// Paths are the ways out of a decision step.

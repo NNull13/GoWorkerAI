@@ -597,7 +597,7 @@ func sourceKind(w Workflow, pos int, step, from string, first map[string]int, or
 		return "", fmt.Sprintf("step %q is not declared before this step", source)
 	case !order.sure(source, step):
 		return "", fmt.Sprintf("step %q does not always run before this step, so its answer may not exist", source)
-	case name == "" && w.Steps[at].Type != StepAgent && w.Steps[at].Type != StepTool:
+	case name == "" && w.Steps[at].Type != StepAgent && w.Steps[at].Type != StepTool && w.Steps[at].Type != StepWorkflow:
 		return "", fmt.Sprintf("step %q gives no answer", source)
 	case name == "":
 		return functions.Text, ""
@@ -606,6 +606,9 @@ func sourceKind(w Workflow, pos int, step, from string, first map[string]int, or
 	}
 	for _, field := range w.Steps[at].Output.Fields {
 		if field.Name == name {
+			if field.Type == string(workflows.InputList) {
+				return "", fmt.Sprintf("%q is a list, which cannot be passed as an input", from)
+			}
 			return field.Type, ""
 		}
 	}

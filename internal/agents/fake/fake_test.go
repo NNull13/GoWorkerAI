@@ -145,3 +145,14 @@ func TestScriptedInvocations(t *testing.T) {
 		t.Fatalf("captured = %+v", captured)
 	}
 }
+
+func TestFakeProducesListHandoffs(t *testing.T) {
+	t.Parallel()
+	output := &workflows.Output{Fields: []workflows.Input{{Name: "tasks", Type: workflows.InputList, MaxItems: 3, Fields: []workflows.Input{
+		{Name: "title", Type: workflows.InputString, MaxBytes: 8}, {Name: "weight", Type: workflows.InputInteger},
+	}}}}
+	got, err := New(Config{}).Run(t.Context(), agents.Step{Output: output}, nil)
+	if err != nil || !strings.Contains(got.Output, `{"tasks":[{"title":"fake","weight":0}]}`) {
+		t.Fatalf("fake output = %q, %v", got.Output, err)
+	}
+}

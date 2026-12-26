@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Workflow steps can send one task or a list of tasks to another workflow, wait for the results, and pass them to later steps. The starter template includes a `split-task` workflow.
+
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.
 - A task goes on when an agent does its work but writes its answer badly, such as without a quote: it is asked for the answer once more.
 - Work goes on by itself also when the daemon is killed in the instant when it starts an agent. Before, every task that was running stayed `interrupted` until a person recovered it.

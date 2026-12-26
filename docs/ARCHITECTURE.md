@@ -17,7 +17,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Joins the modules below it: publishes the configuration, dispatches tasks, and starts and stops everything. Each module holds one responsibility and reaches the others only through what it is given. |
 | `internal/hub/{intake,catalogs,budget}` | Admission of tasks with their target and pre-approval, the parsed configuration of each revision, and the budgets of the day. |
-| `internal/hub/execution` | Runs the steps of a task: workspace, agents, checks, decisions, pauses and restores. `members` and `models` choose who runs a step, `prompts` writes what an agent reads, `output` stores what it reports, and `handoff` reads its answer. |
+| `internal/hub/execution` | Runs the steps of a task: workspace, agents, checks, decisions, workflow sends, pauses and restores. `members` and `models` choose who runs a step, `prompts` writes what an agent reads, `output` stores what it reports, and `handoff` reads its answer. |
 | `internal/hub/{checks,patch,slots}` | What a check printed, what a Git patch changes, and how many tasks and commands run at once. |
 | `internal/hub/{approval,guard,evidence}` | Approvals with their automatic part in `approval/risk`, whether a task keeps the authority it started with, and what the steps of a task gave so far. |
 | `internal/hub/{delivery,retention}` | Delivery of finished work and the end of a task, and the removal of old files and events. |

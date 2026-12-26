@@ -24,7 +24,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
-// Intake admits the tasks of people, agents and triggers.
+// Intake admits tasks from people, agents, workflow steps and triggers.
 type Intake struct {
 	Store      storage.Store
 	Workspaces workspaces.Workspace
@@ -33,6 +33,7 @@ type Intake struct {
 	Switch     *autonomy.Switch
 	// AdmissionLock is the one that the budgets hold while they claim a task.
 	AdmissionLock *sync.Mutex
+	PolicyLock    *sync.Mutex
 }
 
 // ReasonPathsDeny is the stable code of a submission refused for declaring a
@@ -53,6 +54,10 @@ func (e *RailError) Error() string { return e.Detail }
 
 // Submit validates a request against the active catalog or returns its prior admission.
 func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
+	return h.submit(ctx, req, false)
+}
+
+func (h *Intake) submit(ctx context.Context, req storage.Request, admissionHeld bool) (tasks.Task, bool, error) {
 	if req.Workflow == "" || req.Project == "" || len(req.Key) > 128 {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New("workflow and project are required and key must be at most 128 bytes")}
 	}
@@ -63,21 +68,9 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 	if err != nil {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: err}
 	}
-	identity := []any{req.Workflow, req.Project, inputs}
-	if req.BaseTaskID != "" {
-		identity = append(identity, req.BaseTaskID)
-	}
-	req.Acceptance = strings.TrimSpace(req.Acceptance)
-	if len(req.Acceptance) > MaxAcceptance {
-		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: fmt.Errorf("acceptance must be at most %d bytes", MaxAcceptance)}
-	}
-	if req.Acceptance != "" {
-		identity = append(identity, map[string]string{"acceptance": req.Acceptance})
-	}
-	req.Signature = evidence.Digest(identity)
-	if req.ParentTaskID != "" && req.Key == "" {
-		// A retried identical launch from the same parent returns the first child.
-		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
+	req.Inputs = inputs
+	if err := identify(&req); err != nil {
+		return tasks.Task{}, false, err
 	}
 	if req.Key != "" {
 		value, err := h.Store.Existing(ctx, req.Key, req.Signature)
@@ -124,7 +117,9 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 	// What a person asks for starts at once; an empty source is the operator.
 	req.HoldStart = req.Source != "" && (req.Trigger == nil || req.Trigger.Reason != StartedByHand)
 	var value tasks.Task
-	if req.ParentTaskID != "" {
+	if admissionHeld {
+		value, err = h.Store.Submit(ctx, active.ID, req)
+	} else if req.ParentTaskID != "" {
 		value, err = h.admitAgent(ctx, active.ID, req)
 	} else {
 		h.AdmissionLock.Lock()
@@ -135,6 +130,27 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 		h.Notify.Signal()
 	}
 	return value, value.Deduplicated, err
+}
+
+// identify gives an admission the same signature in preflight and on submit.
+func identify(req *storage.Request) error {
+	identity := []any{req.Workflow, req.Project, req.Inputs}
+	if req.BaseTaskID != "" {
+		identity = append(identity, req.BaseTaskID)
+	}
+	req.Acceptance = strings.TrimSpace(req.Acceptance)
+	if len(req.Acceptance) > MaxAcceptance {
+		return &fault.Error{Kind: fault.InputInvalid, Err: fmt.Errorf("acceptance must be at most %d bytes", MaxAcceptance)}
+	}
+	if req.Acceptance != "" {
+		identity = append(identity, map[string]string{"acceptance": req.Acceptance})
+	}
+	req.Signature = evidence.Digest(identity)
+	if req.ParentTaskID != "" && req.Key == "" {
+		// A retried identical launch from the same parent returns the first child.
+		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
+	}
+	return nil
 }
 
 // admitRails refuses a submission whose editing steps declare a path the

@@ -132,7 +132,7 @@ func New(deps Deps) *Hub {
 	h.Toolbox = &toolbox.Toolbox{Files: h.files, Catalogs: h.Catalogs, Workshop: deps.Workshop}
 	h.Budgets = &budget.Budgets{Store: db, Now: now, Catalogs: h.Catalogs}
 	h.Monitor = &providers.Monitor{Store: db, Now: now, Probes: deps.ProviderProbes, ProbeContext: deps.ProbeContext, Catalogs: h.Catalogs}
-	h.Intake = &intake.Intake{Store: db, Workspaces: ws, Notify: h.notify, Catalogs: h.Catalogs, Switch: h.Switch, AdmissionLock: &h.Admission}
+	h.Intake = &intake.Intake{Store: db, Workspaces: ws, Notify: h.notify, Catalogs: h.Catalogs, Switch: h.Switch, AdmissionLock: &h.Admission, PolicyLock: h.policy}
 	h.Sessions = sessions.New(db, deps.BrokerFactory, h.Catalogs, h.Intake)
 	h.Reader = &reading.Reader{
 		Store: db, Workspaces: ws, Files: h.files, Now: now, Feed: feed, Catalogs: h.Catalogs, History: h.History, Stopping: h.stopping,
@@ -146,7 +146,7 @@ func New(deps Deps) *Hub {
 		CheckSlots: checkSlots, GitLock: git, Stopping: h.stopping, RetryEvery: h.MaintenanceEvery,
 	}
 	h.Control = &control.Control{
-		Store: db, Workspaces: ws, Files: h.files, Notify: h.notify, Catalogs: h.Catalogs, Deliverer: h.Deliverer, History: h.History, GitLock: git, PolicyLock: h.policy,
+		Store: db, Workspaces: ws, Files: h.files, Notify: h.notify, Catalogs: h.Catalogs, Deliverer: h.Deliverer, History: h.History, GitLock: git, PolicyLock: h.policy, AdmissionLock: &h.Admission,
 	}
 	h.Coordinator = &coordination.Coordinator{Store: db, Now: now, Notify: h.notify, Catalogs: h.Catalogs, Switch: h.Switch, Deliverer: h.Deliverer}
 	h.Poller = &triggering.Poller{
@@ -159,7 +159,7 @@ func New(deps Deps) *Hub {
 		Store: db, Workspaces: ws, Files: h.files, Now: now, NewAgent: deps.NewAgent, SocketPath: deps.SocketPath, Probes: deps.ProviderProbes, Notify: h.notify,
 		Access: h.Access, Approvals: h.Approvals, Assigner: h.Assigner, Budgets: h.Budgets, Catalogs: h.Catalogs,
 		Chooser:     &models.Chooser{Store: db, Now: now, Recorder: recorder, Monitor: h.Monitor},
-		Coordinator: h.Coordinator, Deliverer: h.Deliverer, Guard: guarded, History: h.History, Monitor: h.Monitor, Recorder: recorder,
+		Coordinator: h.Coordinator, Intake: h.Intake, Deliverer: h.Deliverer, Guard: guarded, History: h.History, Monitor: h.Monitor, Recorder: recorder,
 		Sessions: h.Sessions, Switch: h.Switch, CheckSlots: checkSlots, GitLock: git,
 	}
 	h.pruner = &retention.Pruner{Files: h.files, Store: db, Now: now, Limits: h.retentionLimits}

@@ -98,7 +98,11 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		if err != nil {
 			return false, err
 		}
-		if err := record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Queued), nil, now); err != nil {
+		var queued json.RawMessage
+		if request.WaitForChild {
+			queued = json.RawMessage(`{"wait_for_child":true}`)
+		}
+		if err := record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Queued), queued, now); err != nil {
 			return false, err
 		}
 		if request.HoldStart {
@@ -142,8 +146,30 @@ func admitParent(ctx context.Context, tx *sql.Tx, request storage.Request) (any,
 		return nil, nil
 	}
 	parentID, err := parseID(taskPrefix, request.ParentTaskID)
-	if err != nil || request.FollowUpLimit <= 0 {
-		return parentID, err
+	if err != nil {
+		return nil, err
+	}
+	if request.ParentAttempt != "" {
+		attempt, err := parseID(attemptPrefix, request.ParentAttempt)
+		if err != nil {
+			return nil, err
+		}
+		parent, err := ownedTask(ctx, tx, parentID, attempt)
+		if err != nil {
+			return nil, err
+		}
+		if parent.Status == tasks.Cancelling {
+			return nil, storage.ErrCancelRequested
+		}
+		if parent.Status != tasks.Running {
+			return nil, fmt.Errorf("%w: parent task is %s", storage.ErrConflict, parent.Status)
+		}
+		if err := checkAutonomy(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	if request.FollowUpLimit <= 0 {
+		return parentID, nil
 	}
 	var count int
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?", parentID).Scan(&count); err != nil {

@@ -91,3 +91,12 @@ func TestScratchConfigReachesTheStepsOfADecision(t *testing.T) {
 		})
 	}
 }
+
+func TestScratchConfigKeepsNestedWorkflowSendsInScratch(t *testing.T) {
+	t.Parallel()
+	raw := json.RawMessage(`{"workflows":{"a":{"projects":["real"],"steps":[{"id":"route","type":"decision","else":{"steps":[{"id":"send","type":"workflow","workflow":"b","project":"real"}]}}]},"b":{"projects":["real"],"steps":[{"id":"read","type":"agent","profile":"reader"}]}}}`)
+	got, err := scratchConfig(raw, "scratch", manifest.Project{}, "a", "")
+	if err != nil || strings.Contains(string(got), `"project":"real"`) || !strings.Contains(string(got), `"type":"workflow","workflow":"b"`) {
+		t.Fatalf("scratch config = %s, %v", got, err)
+	}
+}

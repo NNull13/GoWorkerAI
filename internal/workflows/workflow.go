@@ -43,6 +43,7 @@ const (
 	StepApproval StepKind = "approval"
 	StepDecision StepKind = "decision"
 	StepTool     StepKind = "tool"
+	StepWorkflow StepKind = "workflow"
 )
 
 // InputType is the primitive type of a task input field.
@@ -51,6 +52,7 @@ type InputType string
 // Input types.
 const (
 	InputString  InputType = "string"
+	InputList    InputType = "list"
 	InputInteger InputType = "integer"
 	InputBoolean InputType = "boolean"
 	// InputDecimal is an exact number with an optional fraction, such as an
@@ -173,6 +175,9 @@ type Input struct {
 	// Enum optionally restricts string and integer inputs; integers use
 	// canonical decimal form.
 	Enum []string
+	// Lists are allowed in handoffs only and contain objects with scalar fields.
+	MaxItems int
+	Fields   []Input
 }
 
 // DefaultHandoffBytes applies to outputs that set no size limit.
@@ -209,6 +214,7 @@ type Step struct {
 	Tool string
 	With map[string]Value
 	GoOn bool
+	Send *Send
 	// CompletionStatus enables the completion protocol for an agent step
 	// whose profile permits continuation.
 	CompletionStatus bool

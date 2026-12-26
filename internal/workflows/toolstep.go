@@ -107,6 +107,10 @@ func lookUp(from, task, project string, inputs map[string]json.RawMessage, prior
 	if whole, ok := prior[from]; ok {
 		return text(whole.Output)
 	}
+	return handoffField(from, prior)
+}
+
+func handoffField(from string, prior map[string]StepEvidence) json.RawMessage {
 	step, name, _ := CutStepField(from)
 	var fields map[string]json.RawMessage
 	if data, ok := prior[step]; ok && data.Handoff && json.Unmarshal([]byte(data.Output), &fields) == nil {

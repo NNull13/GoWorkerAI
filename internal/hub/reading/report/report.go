@@ -51,9 +51,8 @@ func Build(tree []storage.TaskAudit) client.TaskReport {
 	for i := len(tree) - 1; i >= 0; i-- {
 		node := nodes[i]
 		for _, c := range children[i] {
-			// Choices are what the coordinator launched; a recovery retry is
-			// the operator's replacement of an interrupted task.
-			if strings.HasPrefix(tree[c].Task.Source, "agent") {
+			// Choices cover launches by an agent or workflow step.
+			if source := tree[c].Task.Source; source == tasks.SourceWorkflow || strings.HasPrefix(source, "agent") {
 				childInputs := stringInputs(tree[c].Task.Inputs)
 				node.Choices = append(node.Choices, client.ReportChoice{
 					ID: tree[c].Task.ID, Workflow: tree[c].Task.Workflow,

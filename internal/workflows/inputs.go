@@ -121,7 +121,23 @@ func ValidateObject(root string, fields []Input, payload json.RawMessage, limit 
 			errs = append(errs, InputError{root + "." + name, "input is not declared by the workflow"})
 			continue
 		}
-		v, problem := in.check(values[name])
+		if in.Type == InputList {
+			items, problem := in.checkList(root+"."+name, values[name], limit)
+			if problem != nil {
+				errs = append(errs, problem...)
+			} else {
+				out[name] = items
+			}
+			continue
+		}
+		decoder := json.NewDecoder(bytes.NewReader(values[name]))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			errs = append(errs, InputError{root + "." + name, err.Error()})
+			continue
+		}
+		v, problem := in.check(value)
 		if problem != "" {
 			errs = append(errs, InputError{root + "." + name, problem})
 			continue
@@ -175,7 +191,7 @@ func (e InputErrors) Error() string {
 	return b.String()
 }
 
-func decodeObject(root string, inputs json.RawMessage, limit int) (map[string]any, error) {
+func decodeObject(root string, inputs json.RawMessage, limit int) (map[string]json.RawMessage, error) {
 	if len(inputs) > limit {
 		return nil, InputErrors{{root, fmt.Sprintf("payload exceeds %d bytes", limit)}}
 	}
@@ -192,7 +208,7 @@ func decodeObject(root string, inputs json.RawMessage, limit int) (map[string]an
 	if err != nil || start != json.Delim('{') {
 		return nil, InputErrors{{root, "payload must be a JSON object"}}
 	}
-	values := make(map[string]any)
+	values := make(map[string]json.RawMessage)
 	for d.More() {
 		key, err := d.Token()
 		if err != nil {
@@ -205,7 +221,7 @@ func decodeObject(root string, inputs json.RawMessage, limit int) (map[string]an
 		if _, exists := values[name]; exists {
 			return nil, InputErrors{{root + "." + name, "key is defined more than once"}}
 		}
-		var value any
+		var value json.RawMessage
 		if err := d.Decode(&value); err != nil {
 			return nil, InputErrors{{root + "." + name, err.Error()}}
 		}
@@ -218,6 +234,32 @@ func decodeObject(root string, inputs json.RawMessage, limit int) (map[string]an
 		return nil, InputErrors{{root, "unexpected data after the top-level value"}}
 	}
 	return values, nil
+}
+
+func (in Input) checkList(path string, raw json.RawMessage, limit int) ([]json.RawMessage, InputErrors) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
+		return nil, InputErrors{{path, "must be an array of objects"}}
+	}
+	if len(items) > in.MaxItems {
+		return nil, InputErrors{{path, fmt.Sprintf("has %d items, more than max_items %d", len(items), in.MaxItems)}}
+	}
+	var problems InputErrors
+	for i, item := range items {
+		itemPath := fmt.Sprintf("%s[%d]", path, i)
+		normalized, err := ValidateObject(itemPath, in.Fields, item, limit)
+		if err != nil {
+			var invalid InputErrors
+			if errors.As(err, &invalid) {
+				problems = append(problems, invalid...)
+			} else {
+				problems = append(problems, InputError{itemPath, err.Error()})
+			}
+		} else {
+			items[i] = normalized
+		}
+	}
+	return items, problems
 }
 
 // check validates one decoded value and returns its normalized form, or a

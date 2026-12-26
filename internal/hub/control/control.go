@@ -27,20 +27,34 @@ import (
 
 // Control applies the orders of an operator.
 type Control struct {
-	Store      storage.Store
-	Workspaces workspaces.Workspace
-	Files      statedir.Dir
-	Notify     *signals.Notifier
-	Catalogs   *catalogs.Catalogs
-	Deliverer  *delivery.Deliverer
-	History    *evidence.History
-	GitLock    *sync.Mutex
-	PolicyLock *sync.Mutex
-	recovery   sync.Mutex
+	Store         storage.Store
+	Workspaces    workspaces.Workspace
+	Files         statedir.Dir
+	Notify        *signals.Notifier
+	Catalogs      *catalogs.Catalogs
+	Deliverer     *delivery.Deliverer
+	History       *evidence.History
+	GitLock       *sync.Mutex
+	PolicyLock    *sync.Mutex
+	AdmissionLock *sync.Mutex
+	recovery      sync.Mutex
 }
 
 // Cancel durably requests cancellation and signals the owning attempt, if any.
 func (h *Control) Cancel(ctx context.Context, taskID string) error {
+	h.AdmissionLock.Lock()
+	defer h.AdmissionLock.Unlock()
+	task, err := h.Store.Get(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if task.Status.Terminal() || task.Status == tasks.Cancelling {
+		return h.cancelOne(ctx, taskID)
+	}
+	return h.cancelSendTree(ctx, taskID)
+}
+
+func (h *Control) cancelOne(ctx context.Context, taskID string) error {
 	if err := h.Store.Cancel(ctx, taskID); err != nil {
 		return err
 	}
@@ -49,10 +63,83 @@ func (h *Control) Cancel(ctx context.Context, taskID string) error {
 	return nil
 }
 
+func (h *Control) cancelSendTree(ctx context.Context, taskID string) error {
+	children, lookupErr := h.waitedChildren(ctx, taskID)
+	var failures []error
+	if lookupErr != nil {
+		failures = append(failures, lookupErr)
+	}
+	for _, id := range children {
+		child, err := h.Store.Get(ctx, id)
+		if err == nil && (child.Status.Terminal() || child.Status == tasks.Cancelling) {
+			continue
+		}
+		if err == nil {
+			err = h.cancelSendTree(ctx, id)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("cancel sent task %s: %w", id, err))
+		}
+	}
+	return errors.Join(append(failures, h.cancelOne(ctx, taskID))...)
+}
+
+// waitedChildren includes interrupted batches whose admissions committed
+// before the parent could record the complete batch.
+func (h *Control) waitedChildren(ctx context.Context, taskID string) ([]string, error) {
+	children, err := h.Store.Children(ctx, taskID)
+	if err != nil || len(children) == 0 {
+		return nil, err
+	}
+	events, err := h.Store.Events(ctx, taskID, tasks.TasksSent)
+	if err != nil {
+		return nil, err
+	}
+	waited := make(map[string]bool)
+	for _, event := range events {
+		var sent tasks.SentTasks
+		if err := json.Unmarshal(event.Data, &sent); err != nil {
+			return nil, err
+		}
+		if sent.Wait {
+			for _, id := range sent.Tasks {
+				waited[id] = true
+			}
+		}
+	}
+	var ids []string
+	var problems []error
+	for _, id := range children {
+		if !waited[id] {
+			events, err := h.Store.Events(ctx, id, tasks.EventKind(tasks.Queued))
+			if err != nil {
+				problems = append(problems, fmt.Errorf("read admission of %s: %w", id, err))
+				continue
+			}
+			if len(events) > 0 {
+				var admission struct {
+					Wait bool `json:"wait_for_child"`
+				}
+				if err := json.Unmarshal(events[0].Data, &admission); err != nil {
+					problems = append(problems, fmt.Errorf("read admission of %s: %w", id, err))
+					continue
+				}
+				waited[id] = admission.Wait
+			}
+		}
+		if waited[id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids, errors.Join(problems...)
+}
+
 // CancelTree cancels a task and every non-terminal task below it, parents
 // first so a launching coordinator stops before its tasks do. It returns the
 // IDs it asked to cancel; tasks already finishing or cancelling are skipped.
 func (h *Control) CancelTree(ctx context.Context, taskID string) ([]string, error) {
+	h.AdmissionLock.Lock()
+	defer h.AdmissionLock.Unlock()
 	cancelled := []string{}
 	queue := []string{taskID}
 	for seen := map[string]bool{taskID: true}; len(queue) > 0; queue = queue[1:] {
@@ -62,7 +149,7 @@ func (h *Control) CancelTree(ctx context.Context, taskID string) ([]string, erro
 			return cancelled, err
 		}
 		if !task.Status.Terminal() && task.Status != tasks.Cancelling {
-			switch err := h.Cancel(ctx, id); {
+			switch err := h.cancelOne(ctx, id); {
 			case err == nil:
 				cancelled = append(cancelled, id)
 			case !errors.Is(err, storage.ErrConflict): // a conflict means the task finished meanwhile

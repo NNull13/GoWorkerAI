@@ -117,22 +117,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	summary := fmt.Sprintf("fake: ok (prompt %d bytes, sha256 %x)", len(step.Prompt), sum[:6])
 	message := cmp.Or(a.cfg.Message, summary)
 	if a.cfg.Message == "" && index >= len(a.cfg.Replies) && step.Output != nil {
-		fields := make(map[string]any, len(step.Output.Fields))
-		for _, field := range step.Output.Fields {
-			switch field.Type {
-			case workflows.InputString:
-				value := "fake"
-				if len(field.Enum) > 0 {
-					value = field.Enum[0]
-				}
-				fields[field.Name] = value
-			case workflows.InputInteger, workflows.InputDecimal:
-				fields[field.Name] = 0
-			case workflows.InputBoolean:
-				fields[field.Name] = false
-			}
-		}
-		data, _ := json.Marshal(fields)
+		data, _ := json.Marshal(sampleFields(step.Output.Fields))
 		message += "\n```json\n" + string(data) + "\n```"
 	}
 	usage := agents.Usage{Known: true, TokensIn: int64(len(step.Prompt)), TokensOut: int64(len(message))}
@@ -176,4 +161,25 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		return res, &quota
 	}
 	return res, nil
+}
+
+func sampleFields(schema []workflows.Input) map[string]any {
+	fields := make(map[string]any, len(schema))
+	for _, field := range schema {
+		switch field.Type {
+		case workflows.InputString:
+			value := "fake"
+			if len(field.Enum) > 0 {
+				value = field.Enum[0]
+			}
+			fields[field.Name] = value
+		case workflows.InputInteger, workflows.InputDecimal:
+			fields[field.Name] = 0
+		case workflows.InputList:
+			fields[field.Name] = []map[string]any{sampleFields(field.Fields)}
+		case workflows.InputBoolean:
+			fields[field.Name] = false
+		}
+	}
+	return fields
 }

@@ -275,3 +275,28 @@ func TestValidateInputsChecksDynamicTouches(t *testing.T) {
 		}
 	}
 }
+
+func TestListHandoffValidation(t *testing.T) {
+	t.Parallel()
+	fields := []Input{{Name: "tasks", Type: InputList, Required: true, MaxItems: 1, Fields: []Input{{Name: "task", Type: InputString, Required: true, MaxBytes: 4}}}}
+	for _, tt := range []struct {
+		name, raw string
+		valid     bool
+	}{
+		{"one", `{"tasks":[{"task":"ok"}]}`, true},
+		{"empty", `{"tasks":[]}`, true},
+		{"over limit", `{"tasks":[{"task":"one"},{"task":"two"}]}`, false},
+		{"duplicate key", `{"tasks":[{"task":"one","task":"two"}]}`, false},
+		{"missing field", `{"tasks":[{}]}`, false},
+		{"wrong type", `{"tasks":[{"task":7}]}`, false},
+		{"null", `{"tasks":null}`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ValidateObject("handoff", fields, []byte(tt.raw), 1024)
+			if (err == nil) != tt.valid || tt.valid && string(got) != tt.raw {
+				t.Fatalf("handoff = %s, %v", got, err)
+			}
+		})
+	}
+}

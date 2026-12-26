@@ -38,7 +38,7 @@ type StepRun struct {
 	digest     string // what woke a coordinator, if anything
 }
 
-// Run runs the step once and returns its evidence.
+// Run runs an agent, check, or tool step once and returns its evidence.
 func (s *StepRun) Run(ctx context.Context) (workflows.StepEvidence, error) {
 	switch s.Step.Kind {
 	case workflows.StepAgent:

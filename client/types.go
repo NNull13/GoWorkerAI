@@ -108,7 +108,7 @@ type Task struct {
 	Integration  *Integration `json:"integration,omitempty"`
 	Steps        []TaskStep   `json:"steps,omitempty"`
 	Deduplicated bool         `json:"deduplicated"`
-	// Source is who admitted the task: operator, agent, or recovery.
+	// Source is who admitted the task, for example operator, agent, workflow, or recovery.
 	Source string `json:"source,omitempty"`
 	// ParentID is the task that launched this one, if any.
 	ParentID string `json:"parent_id,omitempty"`

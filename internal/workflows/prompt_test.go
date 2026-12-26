@@ -230,3 +230,11 @@ func TestPromptAsksNotToGuessWhatADecisionReads(t *testing.T) {
 		})
 	}
 }
+
+func TestListHandoffPrompt(t *testing.T) {
+	t.Parallel()
+	prompt := handoffInstruction(Output{Fields: []Input{{Name: "tasks", Type: InputList, Required: true, MaxItems: 5, Fields: []Input{{Name: "title", Type: InputString, Required: true, MaxBytes: 80}}}}}, false)
+	if !strings.Contains(prompt, "tasks (list, required, at most 5 objects") || !strings.Contains(prompt, "title (string, required, at most 80 bytes)") {
+		t.Fatalf("prompt = %s", prompt)
+	}
+}
