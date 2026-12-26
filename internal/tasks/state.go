@@ -66,12 +66,19 @@ type SendBatch struct {
 	Workflow string `json:"workflow"`
 	Project  string `json:"project"`
 	// Revision is the configuration that the tasks run with.
-	Revision string `json:"revision"`
-	Wait     bool   `json:"wait"`
-	// Items is the state-relative file with the key and the inputs of each task,
-	// which can be larger than an event, and Digest is its SHA-256.
-	Items  string `json:"items"`
-	Digest string `json:"digest"`
+	Revision string     `json:"revision"`
+	Wait     bool       `json:"wait"`
+	Items    []SendItem `json:"items,omitempty"`
+	// File is the state-relative file with the items that do not fit in an
+	// event, and Digest is its SHA-256.
+	File   string `json:"file,omitempty"`
+	Digest string `json:"digest,omitempty"`
+}
+
+// SendItem is one task of a batch.
+type SendItem struct {
+	Key    string          `json:"key"`
+	Inputs json.RawMessage `json:"inputs"`
 }
 
 // SentTasks is the durable outcome of one round of a workflow step.

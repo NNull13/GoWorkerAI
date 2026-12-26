@@ -56,11 +56,10 @@ type cancelRequest struct {
 // finishes what a failure left open below it.
 func (h *Control) Cancel(ctx context.Context, taskID string) error {
 	return h.cancel(ctx, taskID, cancelRequest{}, func(ctx context.Context, task tasks.Task) error {
-		stopped, err := h.cancelSends(ctx, task)
-		if err == nil && stopped == 0 {
+		if task.Status.Terminal() && task.Status != tasks.Cancelled {
 			return h.cancelOne(ctx, taskID) // says why there is nothing to cancel
 		}
-		return err
+		return h.cancelSends(ctx, task)
 	})
 }
 
@@ -152,33 +151,26 @@ func (h *Control) cancelOne(ctx context.Context, taskID string) error {
 
 // cancelSends cancels the tasks that a task waits for and then the task. It goes
 // through all of them after a failure, and also below the ones that are already
-// cancelled. It returns how many it stopped.
-func (h *Control) cancelSends(ctx context.Context, task tasks.Task) (int, error) {
+// cancelled.
+func (h *Control) cancelSends(ctx context.Context, task tasks.Task) error {
 	if task.Status.Terminal() && task.Status != tasks.Cancelled {
-		return 0, nil
+		return nil
 	}
 	children, err := h.waitedChildren(ctx, task.ID)
 	failures := []error{err}
-	stopped := 0
 	for _, id := range children {
 		child, err := h.Store.Get(ctx, id)
 		if err == nil {
-			var below int
-			below, err = h.cancelSends(ctx, child)
-			stopped += below
+			err = h.cancelSends(ctx, child)
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("cancel sent task %s: %w", id, err))
 		}
 	}
 	if !task.Status.Terminal() && task.Status != tasks.Cancelling {
-		if err := h.cancelOne(ctx, task.ID); err != nil {
-			failures = append(failures, err)
-		} else {
-			stopped++
-		}
+		failures = append(failures, h.cancelOne(ctx, task.ID))
 	}
-	return stopped, errors.Join(failures...)
+	return errors.Join(failures...)
 }
 
 // waitedChildren includes interrupted batches whose admissions committed
@@ -329,9 +321,6 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	if tasks.IsParallelWorkflow(task.Workflow) {
-		return tasks.Task{}, storage.Describe(storage.ErrConflict, "a parallel branch keeps the configuration of its parent; cancel task %s and submit it again", task.ParentID)
-	}
 	if task.Status != tasks.Paused || task.Reason != tasks.PauseConfigChanged {
 		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, task.Status)
 	}
@@ -351,7 +340,8 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	taken, err := h.History.Taken(ctx, id, pinned.Workflows[task.Workflow])
+	flow, _ := pinned.FindWorkflow(task.Workflow)
+	taken, err := h.History.Taken(ctx, id, flow)
 	if err != nil {
 		return tasks.Task{}, err
 	}

@@ -296,3 +296,17 @@ func TestInboxListsTriggersThatStoppedWorking(t *testing.T) {
 		}
 	}
 }
+
+// A branch goes on or ends with its parent, so nothing offers to run it again.
+func TestBranchActionsNeverRunItAlone(t *testing.T) {
+	t.Parallel()
+	branch := tasks.Task{ID: "t_0002", ParentID: "t_0001", Workflow: tasks.ParallelWorkflow("demo", "both", "left", "Left"), Status: tasks.Paused}
+	branch.Reason = tasks.PauseProviderLimit
+	if got := pauseActions(branch, nil); !slices.Equal(got, []string{"goworker cancel t_0002"}) {
+		t.Errorf("actions of a paused branch = %q", got)
+	}
+	branch.Status = tasks.Failed
+	if got := failureActions(branch); !slices.Equal(got, []string{`goworker handle t_0002 --note "..."`}) {
+		t.Errorf("actions of a failed branch = %q", got)
+	}
+}

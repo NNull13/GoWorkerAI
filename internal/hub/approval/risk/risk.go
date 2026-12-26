@@ -220,14 +220,8 @@ func Confined(cfg workflows.Catalog, steps []workflows.Step, inputs json.RawMess
 // declares for the inputs and that a deny pattern of the effective rails matches.
 func DeniedTouch(cat workflows.Catalog, workflow, project string, inputs json.RawMessage) (touch, pattern string, denied bool) {
 	rails := workflows.EffectiveRails(cat, project, workflow)
-	var steps []workflows.Step
-	for _, step := range cat.Workflows[workflow].Steps {
-		steps = append(steps, step)
-		for _, branch := range step.Parallel {
-			steps = append(steps, branch.Steps...)
-		}
-	}
-	for _, step := range steps {
+	flow, _ := cat.FindWorkflow(workflow)
+	for _, step := range flow.AllSteps() {
 		if step.Kind != workflows.StepAgent || !slices.ContainsFunc(cat.StepProfiles(step), func(name string) bool {
 			return workflows.CanEdit(cat.Profiles[name].Access)
 		}) {

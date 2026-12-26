@@ -70,3 +70,18 @@ func TestCanHandleCoversOnlyUnsuccessfulEndings(t *testing.T) {
 		t.Error("Handled must follow HandledAt")
 	}
 }
+
+func TestBranchNames(t *testing.T) {
+	t.Parallel()
+	branch := tasks.Task{Workflow: tasks.ParallelWorkflow("review-change", "review", "security", "Security / keys")}
+	if name, label := branch.Branch(); name != "security" || label != "Security / keys" {
+		t.Errorf("branch = %q, %q", name, label)
+	}
+	if got := branch.WorkflowTitle(); got != "review-change \u00b7 Security / keys" || branch.Title() != got {
+		t.Errorf("titles = %q, %q", got, branch.Title())
+	}
+	whole := tasks.Task{Workflow: "review-change"}
+	if name, label := whole.Branch(); name != "" || label != "" || whole.WorkflowTitle() != "review-change" {
+		t.Errorf("whole workflow = %q, %q, %q", name, label, whole.WorkflowTitle())
+	}
+}

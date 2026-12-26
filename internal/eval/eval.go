@@ -164,7 +164,7 @@ func (opts runOptions) checkWorkflow(catalog workflows.Catalog) error {
 		return usage("unknown profile: " + opts.profile)
 	}
 	has := func(kind workflows.StepKind) bool {
-		return slices.ContainsFunc(flow.Steps, func(s workflows.Step) bool { return s.Kind == kind })
+		return slices.ContainsFunc(flow.AllSteps(), func(s workflows.Step) bool { return s.Kind == kind })
 	}
 	for _, c := range opts.cases {
 		if has(workflows.StepApproval) && !opts.approve && c.answersApprovals() {
@@ -186,7 +186,7 @@ func (opts runOptions) checkWorkflow(catalog workflows.Catalog) error {
 func coordinators(catalog workflows.Catalog) map[string]bool {
 	names := make(map[string]bool)
 	for name, flow := range catalog.Workflows {
-		if slices.ContainsFunc(flow.Steps, func(s workflows.Step) bool { return s.Wake != nil }) {
+		if slices.ContainsFunc(flow.AllSteps(), func(s workflows.Step) bool { return s.Wake != nil }) {
 			names[name] = true
 		}
 	}

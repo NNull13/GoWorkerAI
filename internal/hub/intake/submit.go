@@ -34,6 +34,9 @@ type Intake struct {
 	// AdmissionLock is the one that the budgets hold while they claim a task.
 	AdmissionLock *sync.Mutex
 	PolicyLock    *sync.Mutex
+	// sends is held from the moment the limits of a parent are checked until all
+	// that it launches is admitted. A cancellation does not wait for it.
+	sends sync.Mutex
 }
 
 // ReasonPathsDeny is the stable code of a submission refused for declaring a
@@ -204,6 +207,8 @@ func (h *Intake) auditRefusal(ctx context.Context, req storage.Request, data map
 // autonomy lock, so no child is admitted once PauseAutonomy returned. A
 // refusal is audited on the parent with the reason autonomy_paused.
 func (h *Intake) admitAgent(ctx context.Context, activeID string, req storage.Request) (tasks.Task, error) {
+	h.sends.Lock()
+	defer h.sends.Unlock()
 	h.Switch.Lock.RLock()
 	defer h.Switch.Lock.RUnlock()
 	if h.Switch.AutonomyPaused(ctx) {

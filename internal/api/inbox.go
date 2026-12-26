@@ -260,9 +260,6 @@ func approvalActions(taskID string, approval tasks.Approval, risk *client.Approv
 func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 	switch task.Reason {
 	case tasks.PauseConfigChanged:
-		if tasks.IsParallelWorkflow(task.Workflow) {
-			return []string{"goworker cancel " + task.ParentID}
-		}
 		return []string{"goworker repin " + task.ID, "goworker cancel " + task.ID}
 	case tasks.PauseDecisionNeeded:
 		var actions []string

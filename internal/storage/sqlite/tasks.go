@@ -69,8 +69,12 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			if !request.Mailbox || task.ParentID != request.ParentTaskID {
 				return false, nil
 			}
-			_, err = tx.ExecContext(ctx, "UPDATE tasks SET parent_mailbox = 1 WHERE id = ?", task.Seq)
-			return true, err
+			result, err := tx.ExecContext(ctx, "UPDATE tasks SET parent_mailbox = 1 WHERE id = ? AND parent_mailbox = 0", task.Seq)
+			if err != nil {
+				return false, err
+			}
+			linked, err := result.RowsAffected()
+			return linked > 0, err
 		}
 		if !errors.Is(err, storage.ErrNotFound) {
 			return false, err
@@ -169,9 +173,19 @@ func requireActive(ctx context.Context, tx *sql.Tx, revision string) error {
 	return nil
 }
 
+// followUpsQuery counts the tasks launched for the objective of a task. Parallel
+// branches are part of the task that opened them: they do not count, and what
+// they launch does.
+const followUpsQuery = `WITH objective(id) AS (
+		SELECT CASE WHEN workflow GLOB 'parallel/*' THEN parent_task_id ELSE id END FROM tasks WHERE id = ?1),
+	senders(id) AS (
+		SELECT id FROM objective
+		UNION ALL
+		SELECT b.id FROM objective o CROSS JOIN tasks b INDEXED BY tasks_parent ON b.parent_task_id = o.id WHERE b.workflow GLOB 'parallel/*')
+	SELECT COUNT(*) FROM senders s CROSS JOIN tasks c INDEXED BY tasks_parent ON c.parent_task_id = s.id WHERE c.workflow NOT GLOB 'parallel/*'`
+
 // admitParent returns the row of the parent task, or nil without one. It fails
-// when the parent has launched as many tasks as the request allows. The parallel
-// branches of the parent are part of it, not tasks that it launched.
+// when as many tasks as the request allows were launched for its objective.
 func admitParent(ctx context.Context, tx *sql.Tx, request storage.Request) (any, error) {
 	if request.ParentTaskID == "" {
 		return nil, nil
@@ -203,7 +217,7 @@ func admitParent(ctx context.Context, tx *sql.Tx, request storage.Request) (any,
 		return parentID, nil
 	}
 	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ? AND workflow NOT GLOB 'parallel/*'", parentID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, followUpsQuery, parentID).Scan(&count); err != nil {
 		return nil, err
 	}
 	if count >= request.FollowUpLimit {

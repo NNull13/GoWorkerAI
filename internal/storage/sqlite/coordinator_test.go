@@ -720,3 +720,44 @@ func TestWorkflowWakeKeepsCoordinatorMailAndDefersToProject(t *testing.T) {
 	}
 	assertStatus(t, s, queued.ID, tasks.Queued)
 }
+
+// A step sent a task without waiting for it, and then the coordinator of the
+// same task asks for it.
+func TestCoordinatorWaitsForASentTaskItAsksFor(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "{}")
+	parent := submitProjectTask(t, s, revision, "repo")
+	running := claimID(t, s, parent.ID)
+	send := storage.Request{Workflow: "child", Project: "other", Source: tasks.SourceWorkflow, ParentTaskID: parent.ID, ParentAttempt: running.AttemptID,
+		Key: "child/" + parent.ID + "/shared", Signature: testHash("shared")}
+	child, err := s.Submit(ctx, revision.ID, send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() int {
+		t.Helper()
+		due, err := s.DueWakes(ctx)
+		if err != nil || len(due) != 1 {
+			t.Fatalf("waiting tasks = %+v, %v", due, err)
+		}
+		return due[0].OpenChildren
+	}
+	if err := s.Park(ctx, parent.ID, running.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); got != 0 {
+		t.Fatalf("open children = %d before the coordinator asks, want none", got)
+	}
+	ask := storage.Request{Workflow: "child", Project: "other", Source: "agent", ParentTaskID: parent.ID, Mailbox: true, Key: send.Key, Signature: send.Signature}
+	if again, err := s.Submit(ctx, revision.ID, ask); err != nil || again.ID != child.ID {
+		t.Fatalf("asked for %+v, %v, want %s", again, err, child.ID)
+	}
+	if got := open(); got != 1 {
+		t.Fatalf("open children = %d after the coordinator asks, want 1", got)
+	}
+	finishChild(t, s, child.ID, tasks.Succeeded)
+	if entries := mailboxEntries(t, s, parent.ID); len(entries) != 1 || entries[0].Child != child.ID {
+		t.Fatalf("mailbox = %+v, want the end of %s", entries, child.ID)
+	}
+}

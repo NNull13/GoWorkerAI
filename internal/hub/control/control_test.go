@@ -337,3 +337,48 @@ func TestRepinRefusesARevisionThatChangedCompletedSteps(t *testing.T) {
 		t.Fatalf("refused repin changed the task: %+v, %v", got, err)
 	}
 }
+
+// cutCancelStore fails every cancellation after the first one, as a daemon does
+// that dies there.
+type cutCancelStore struct {
+	storage.Store
+	calls int
+}
+
+func (s *cutCancelStore) Cancel(ctx context.Context, id string) error {
+	if s.calls++; s.calls > 1 {
+		return errors.New("the daemon died")
+	}
+	return s.Store.Cancel(ctx, id)
+}
+
+func TestStartFinishesACancelThatWasCut(t *testing.T) {
+	ctx := t.Context()
+	db := hubtest.OpenStore(t)
+	dir := t.TempDir()
+	h := hubtest.RevisionHub(t, &cutCancelStore{Store: db}, dir, &hubtest.StepLog{}, nil)
+	hubtest.PublishConfig(t, h, hubtest.TwoProjectConfig)
+	if err := h.Pause(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	parent := ""
+	for range 3 {
+		task, _, err := h.Submit(ctx, storage.Request{Workflow: "plain", Project: "repo", ParentTaskID: parent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, parent = append(ids, task.ID), task.ID
+	}
+	if cancelled, err := h.CancelTree(ctx, ids[0]); err == nil || !slices.Equal(cancelled, ids[:1]) {
+		t.Fatalf("CancelTree = %v, %v, want an error after the first task", cancelled, err)
+	}
+	hubtest.StartHub(t, hubtest.RevisionHub(t, db, dir, &hubtest.StepLog{}, nil))
+	for _, id := range ids {
+		hubtest.WaitForStatus(t, db, id, tasks.Cancelled)
+	}
+	events, err := db.Events(ctx, ids[0], tasks.CancelRequested)
+	if err != nil || len(events) == 0 || string(events[len(events)-1].Data) != `{"tree":true,"done":true}` {
+		t.Fatalf("cancel_requested events = %+v, %v, want a last one that is done", events, err)
+	}
+}

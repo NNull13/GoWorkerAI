@@ -8,6 +8,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -19,7 +20,7 @@ func TestSubmitSendReusesUnchangedItemsAcrossRounds(t *testing.T) {
 	config := []byte(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"reader":{"adapter":"fake"}},
  "rails":{"budgets":{"children_per_objective":3}},"workflows":{
  "parent":{"projects":["repo"],"steps":[
- {"id":"split","type":"agent","profile":"reader","output":{"fields":[{"name":"tasks","type":"list","max_items":3,"fields":[{"name":"title","type":"string","max_bytes":16}]}]}},
+ {"id":"split","type":"agent","profile":"reader","output":{"fields":[{"name":"tasks","type":"list","max_items":3,"fields":[{"name":"title","type":"string","max_bytes":16,"required":true}]}]}},
  {"id":"send","type":"workflow","workflow":"child","for_each":"split.tasks","with":{"summary":{"from":"item.title"}}}]},
  "child":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":16,"required":true}},"steps":[{"id":"answer","type":"agent","profile":"reader"}]}}}`)
 	if _, err := h.Publish(ctx, config, "none", true); err != nil {
@@ -46,11 +47,8 @@ func TestSubmitSendReusesUnchangedItemsAcrossRounds(t *testing.T) {
 	step := cfg.Workflows["parent"].Steps[1]
 	send := func(output string) []string {
 		t.Helper()
-		batch, items, err := h.ResolveSend(ctx, parent, cfg, step, map[string]workflows.StepEvidence{"split": {Step: "split", Handoff: true, Output: output}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids, err := h.SubmitSend(ctx, parent, batch, items)
+		ids, err := h.Send(ctx, parent, cfg, step, map[string]workflows.StepEvidence{"split": {Step: "split", Handoff: true, Output: output}},
+			func(tasks.SendBatch) error { return nil })
 		if err != nil {
 			t.Fatal(err)
 		}

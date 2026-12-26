@@ -349,10 +349,7 @@ func (s *StepRun) readHandoff(ctx context.Context, done invocation, profile work
 	if final && !incomplete && handoff.Incomplete(answer) {
 		return nil, false, s.incomplete(ctx, profile, done.evidence.Log)
 	}
-	if !incomplete {
-		err = checkStored(answer)
-	}
-	return answer, incomplete, err
+	return answer, incomplete, nil
 }
 
 // incomplete records that the agent left the work unfinished and returns the

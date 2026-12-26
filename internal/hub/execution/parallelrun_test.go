@@ -518,7 +518,7 @@ func TestBranchReadsWhatItsParentKnows(t *testing.T) {
 	t.Parallel()
 	db := hubtest.OpenStore(t)
 	r := startParallelRig(t, db, gitws.New(), "",
-		scripted("prepare", "echo prepared; echo seed > seed.txt; rm gone.txt"),
+		scripted("prepare", "echo prepared; echo seed > seed.txt; rm -f gone.txt"),
 		fmt.Sprintf(`{"id":"review","type":"parallel","branches":[%s,%s]}`,
 			branch("left", scripted("left-edit", `printf '%s' "$PROMPT" > left.prompt; cat .git/changes.diff > left.diff`)),
 			branch("right",
@@ -526,7 +526,7 @@ func TestBranchReadsWhatItsParentKnows(t *testing.T) {
 		`{"id":"gate","type":"approval","of":["review"],"policy":"always","revise":"prepare"}`)
 	hubtest.WaitForStatus(t, db, r.parent.ID, tasks.AwaitingApproval)
 	gate := hubtest.SoleApproval(t, db)
-	if _, err := r.Decide(t.Context(), gate.ID, gate.Hash, tasks.RequestChanges, "use fewer words"); err != nil {
+	if _, err := r.Decide(tasks.WithActor(t.Context(), tasks.Actor{Kind: tasks.ActorOperator}), gate.ID, gate.Hash, tasks.RequestChanges, "use fewer words"); err != nil {
 		t.Fatal(err)
 	}
 	hubtest.NextApproval(t, db, gate.ID)
@@ -595,5 +595,43 @@ func TestBranchWorkBelongsToItsParent(t *testing.T) {
 				t.Errorf("submit %q: %v", workflow, err)
 			}
 		}
+	}
+}
+
+func TestTasksThatBranchesSendCountForTheirParent(t *testing.T) {
+	t.Parallel()
+	db := hubtest.OpenStore(t)
+	const send = `{"id":%q,"type":"workflow","workflow":"help","with":{"n":{"value":%q}}}`
+	root := hubtest.ParallelRepo(t)
+	h := hub.New(hub.Deps{Store: db, Workspace: gitws.New(), Specs: hubtest.Adapters(), StateDir: t.TempDir(),
+		NewAgent: func(string, agents.Options) (agents.Agent, error) { return fake.New(fake.Config{Message: "done"}), nil }})
+	config := fmt.Appendf(nil, `{"apiVersion":"goworker/v1","max_slots":3,"projects":{"repo":{"root":%q,"max_parallel":3}},
+		"rails":{"budgets":{"children_per_objective":1}},"profiles":{"reader":{"adapter":"fake","access":"read_only"}},
+		"workflows":{"help":{"projects":["repo"],"inputs":{"n":{"type":"string","max_bytes":8}},"steps":[{"id":"read","type":"agent","profile":"reader"}]},
+		"demo":{"projects":["repo"],"steps":[{"id":"review","type":"parallel","on_failure":"continue","branches":[%s,%s]}]}}}`,
+		root, branch("left", fmt.Sprintf(send, "left-send", "1")), branch("right", fmt.Sprintf(send, "right-send", "2")))
+	if _, err := h.Publish(t.Context(), config, "none", true); err != nil {
+		t.Fatal(err)
+	}
+	parent := hubtest.SubmitDemo(t, h)
+	hubtest.StartHub(t, h)
+	hubtest.WaitForStatus(t, db, parent.ID, tasks.Succeeded)
+	sent, refused := 0, 0
+	for _, id := range sentChildren(t, db, parent.ID, 2) {
+		child, err := db.Get(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(child.Reason, "children_per_objective 1 (1 already sent)") {
+			refused++
+		}
+		children, err := db.Children(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent += len(children)
+	}
+	if sent != 1 || refused != 1 {
+		t.Errorf("%d tasks sent and %d refused, want one of each", sent, refused)
 	}
 }

@@ -64,15 +64,12 @@ func (s *StepRun) runTool(ctx context.Context) (workflows.StepEvidence, error) {
 	if failure == nil && result.Truncated {
 		failure = fmt.Errorf("it returned more than %d KiB", workflows.MaxToolAnswer>>10)
 	}
+	if failure != nil && !step.GoOn {
+		return workflows.StepEvidence{}, fmt.Errorf("tool_failed: step %s: %w; see %s", step.ID, failure, data.Log)
+	}
 	output := json.RawMessage(result.Output)
 	if len(tool.Outputs) == 0 {
 		output = json.RawMessage("{}")
-	}
-	if failure == nil {
-		failure = checkStored(output)
-	}
-	if failure != nil && !step.GoOn {
-		return workflows.StepEvidence{}, fmt.Errorf("tool_failed: step %s: %w; see %s", step.ID, failure, data.Log)
 	}
 	answer, err := step.ToolAnswer(output, failure)
 	if err != nil {

@@ -140,3 +140,20 @@ func TestFacts(t *testing.T) {
 		})
 	}
 }
+
+func TestDeniedTouchSeesBranches(t *testing.T) {
+	t.Parallel()
+	edit := workflows.Step{ID: "edit", Kind: workflows.StepAgent, Profile: "dev", Context: &workflows.StepContext{Touches: []string{"secrets/key"}}}
+	read := workflows.Step{ID: "read", Kind: workflows.StepAgent, Profile: "dev"}
+	cat := workflows.Catalog{
+		Rails:    workflows.Rails{Paths: workflows.PathRails{Deny: []string{"secrets/**"}}},
+		Profiles: map[string]workflows.Profile{"dev": {Access: workflows.AccessEdit}},
+		Workflows: map[string]workflows.Workflow{"demo": {ID: "demo", Steps: []workflows.Step{{ID: "both", Kind: workflows.StepParallel,
+			Parallel: []workflows.ParallelBranch{{Name: "left", Steps: []workflows.Step{edit}}, {Name: "right", Steps: []workflows.Step{read}}}}}}},
+	}
+	for workflow, want := range map[string]bool{"demo": true, "parallel/demo/both/left/Left": true, "parallel/demo/both/right/Right": false} {
+		if touch, _, denied := DeniedTouch(cat, workflow, "repo", nil); denied != want {
+			t.Errorf("DeniedTouch(%s) = %q, %v, want %v", workflow, touch, denied, want)
+		}
+	}
+}

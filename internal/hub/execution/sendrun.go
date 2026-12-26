@@ -12,8 +12,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/handoff"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub/intake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -96,9 +94,13 @@ func (r *TaskRun) parkSend(ctx context.Context, sent []string) (int, tasks.Statu
 // to send before it sends anything; one that was cut goes on from that record,
 // whatever the configuration says now.
 func (r *TaskRun) startSend(ctx context.Context, step workflows.Step, index int, batch tasks.SendBatch) ([]string, error) {
-	var items []intake.SentItem
-	if batch.Revision != "" {
-		path, err := r.Runner.Files.Absolute(batch.Items)
+	if batch.Revision == "" {
+		return r.Runner.Intake.Send(ctx, r.task, r.Cfg, step, r.evidence.Latest, func(batch tasks.SendBatch) error {
+			return r.recordBatch(ctx, index, batch)
+		})
+	}
+	if batch.File != "" {
+		path, err := r.Runner.Files.Absolute(batch.File)
 		if err != nil {
 			return nil, err
 		}
@@ -109,31 +111,35 @@ func (r *TaskRun) startSend(ctx context.Context, step workflows.Step, index int,
 		if digest(data) != batch.Digest {
 			return nil, fmt.Errorf("the batch of step %s changed after it was recorded", step.ID)
 		}
-		if err := json.Unmarshal(data, &items); err != nil {
+		if err := json.Unmarshal(data, &batch.Items); err != nil {
 			return nil, err
 		}
-		return r.Runner.Intake.SubmitSend(ctx, r.task, batch, items)
 	}
-	batch, items, err := r.Runner.Intake.ResolveSend(ctx, r.task, r.Cfg, step, r.evidence.Latest)
+	return r.Runner.Intake.ResumeSend(ctx, r.task, batch)
+}
+
+// recordBatch stores what the step is going to send. The items of a large batch
+// go to a file that the event names.
+func (r *TaskRun) recordBatch(ctx context.Context, index int, batch tasks.SendBatch) error {
+	event, err := json.Marshal(batch)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	data, err := json.Marshal(items)
-	if err != nil {
-		return nil, err
+	if len(event) > storage.MaxAgentEventBytes {
+		data, err := json.Marshal(batch.Items)
+		if err != nil {
+			return err
+		}
+		batch.Items, batch.Digest = nil, digest(data)
+		path := filepath.Join(r.Tree.Artifacts, ".send-"+batch.Digest[:16]+".json")
+		if batch.File, err = r.Runner.Files.Relative(path); err != nil {
+			return err
+		}
+		if err := statedir.WriteFile(path, data); err != nil {
+			return err
+		}
 	}
-	batch.Digest = digest(data)
-	path := filepath.Join(r.Tree.Artifacts, ".send-"+batch.Digest[:16]+".json")
-	if batch.Items, err = r.Runner.Files.Relative(path); err != nil {
-		return nil, err
-	}
-	if err := statedir.WriteFile(path, data); err != nil {
-		return nil, err
-	}
-	if err := r.record(ctx, tasks.WorkflowSending, index, batch); err != nil {
-		return nil, err
-	}
-	return r.Runner.Intake.SubmitSend(ctx, r.task, batch, items)
+	return r.record(ctx, tasks.WorkflowSending, index, batch)
 }
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -225,7 +231,7 @@ func (r *TaskRun) sendAnswer(ctx context.Context, step workflows.Step, children 
 	if err != nil {
 		return nil, err
 	}
-	share := (maxStoredAnswer - len(encoded)) / copies
+	share := (workflows.MaxStoredAnswer - len(encoded)) / copies
 	for i, child := range children {
 		result, err := r.childAnswer(ctx, child)
 		if err != nil {
@@ -237,24 +243,6 @@ func (r *TaskRun) sendAnswer(ctx context.Context, step workflows.Step, children 
 		answer["result"] = rows[0]["result"]
 	}
 	return json.Marshal(answer)
-}
-
-// maxStoredAnswer bounds an answer as the evidence of its step stores it: a JSON
-// string, whose quotes, line breaks and backslashes take more room. The rest of
-// the 64 KiB is for the other fields of the evidence.
-const maxStoredAnswer = workflows.MaxToolAnswer - 1024
-
-// checkStored refuses an answer that is within its own limit and does not fit in
-// the evidence, so that whoever wrote it can write a shorter one.
-func checkStored(answer []byte) error {
-	stored, err := json.Marshal(string(answer))
-	if err != nil {
-		return err
-	}
-	if len(stored) > maxStoredAnswer {
-		return handoff.Invalid(fmt.Sprintf("it takes %d bytes once its quotes, line breaks and backslashes are escaped to store it, and at most %d fit; write a shorter one", len(stored), maxStoredAnswer))
-	}
-	return nil
 }
 
 // clipSendText counts bytes after escaping for both the handoff and the
