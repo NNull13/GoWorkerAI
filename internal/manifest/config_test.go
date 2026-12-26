@@ -104,8 +104,7 @@ func TestValidateRejects(t *testing.T) {
 		{"missing api version", func(c *configDTO) { c.APIVersion = "" }, CodeRequired},
 		{"unsupported api version", func(c *configDTO) { c.APIVersion = "goworker/v2" }, CodeUnsupportedVersion},
 		{"unsupported language", func(c *configDTO) { c.Language = "fr" }, CodeInvalidValue},
-		{"no projects", func(c *configDTO) { c.Projects = nil }, CodeRequired},
-		{"no workflows", func(c *configDTO) { c.Workflows = nil }, CodeRequired},
+		{"workflow names projects in a projectless config", func(c *configDTO) { c.Projects = nil }, CodeUnknownProject},
 		{"invalid id", func(c *configDTO) { c.Projects["bad id"] = Project{Root: "/x"} }, CodeInvalidID},
 		{"relative project root", func(c *configDTO) { c.Projects["docs"] = Project{Root: "work/docs"} }, CodeInvalidPath},
 		{"file system root", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/"} }, CodeInvalidPath},
@@ -1104,4 +1103,24 @@ func TestCanonicalCheckMaxParallel(t *testing.T) {
 	if again := mustCanonical(t, parsed); !bytes.Equal(again, explicit) {
 		t.Errorf("canonical form is not stable:\n%s\n%s", explicit, again)
 	}
+}
+
+func TestVersionOnlyManifest(t *testing.T) {
+	t.Parallel()
+	data := []byte(`{"apiVersion":"goworker/v1"}`)
+	cat, canonical, err := ParseSnapshot(data, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Projects)+len(cat.Profiles)+len(cat.Team)+len(cat.Workflows) != 0 {
+		t.Fatalf("version-only catalog contains entries: %+v", cat)
+	}
+	if _, err := Parse(canonical, testAdapters); err != nil {
+		t.Fatalf("reload version-only catalog: %v", err)
+	}
+	if warnings := Warnings(cat); len(warnings) != 0 {
+		t.Fatalf("version-only warnings = %v", warnings)
+	}
+	_, _, err = ParseSnapshot([]byte(`{}`), testAdapters)
+	requireManifestProblem(t, err, "apiVersion", CodeRequired, "")
 }

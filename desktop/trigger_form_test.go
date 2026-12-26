@@ -113,3 +113,22 @@ assert.equal($("trigger-password").required, true, "another server needs it agai
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "app/views/trigger_form.js")
 }
+
+func TestPublishedTriggerCannotBeCreatedByEditing(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+let opened = false;
+context.currentConfig = { workflows: { deploy: {} }, triggers: {} };
+context.publishConfig = () => { throw new Error("should not publish a missing trigger"); };
+load(context, process.argv[1]);
+context.showTriggerForm = () => { opened = true; };
+const run = (code) => vm.runInContext(code, context);
+run('openTriggerDialog("deploy", null, $("opener"))');
+assert.equal(opened, false);
+run('triggerForm = { id: "gone", workflow: "deploy" };');
+run('publishTrigger("gone", { source: "schedule" }, "")').then(() => {
+  assert.equal($("trigger-error").textContent, "triggers.error.gone");
+}).catch((error) => { console.error(error); process.exit(1); });
+`, "app/views/trigger_form.js")
+}

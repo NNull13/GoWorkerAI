@@ -42,7 +42,7 @@ function chooseMemberRole(role) {
   propose("member-description", roleNote(role));
   if (isNew) {
     propose("member-name", usual ? GoWorkerLogic.freeId(role, new Set(Object.keys(currentConfig?.team ?? {}))) : "");
-    propose("member-tools", role === "coordinator" ? "task.submit" : "");
+    propose("member-tools", role === "coordinator" && teamSubmitTool() ? "task.submit" : "");
     if (usual) setRadioValue("access", ["implementer", "designer"].includes(role) ? "edit_and_run" : "read_only", "read_only");
     refreshDrawerChips();
   }
@@ -54,15 +54,25 @@ function syncMemberRole() {
   for (const button of $("member-roles").children) button.setAttribute("aria-pressed", String(button.dataset.role === role));
   $("member-role-custom").hidden = role !== "custom";
   $("member-role-note").textContent = role === "custom" ? t("team.field.role_hint") : roleNote(role);
-  const workflow = isNew && role !== "custom" ? GoWorkerLogic.roleWorkflow(currentConfig, role) : null;
+  const workflow = isNew && role !== "custom" && (role === "coordinator" || teamSubmitTool()?.workflows?.length)
+    ? GoWorkerLogic.roleWorkflow(currentConfig, role) : null;
   $("member-workflow-row").hidden = !workflow;
   if (workflow) $("member-workflow-text").textContent = t("team.field.role_workflow", { workflow: workflow.id });
 }
 
+function teamSubmitTool() {
+  return currentConfig?.tools?.find(({ kind, name }) => kind === "hub" && name === "task.submit");
+}
+
 // withMemberWorkflow adds the workflow of the role, if the person left it chosen.
-function withMemberWorkflow(config) {
+function withMemberWorkflow(config, memberName) {
   if ($("member-workflow-row").hidden || !$("member-workflow").checked) return config;
-  return GoWorkerLogic.addRoleWorkflow(config, teamDrawerState.role);
+  const next = GoWorkerLogic.addRoleWorkflow(config, teamDrawerState.role);
+  if (next !== config && teamDrawerState.role === "coordinator" && !teamSubmitTool()) {
+    const profile = next.profiles[next.team[memberName].profile];
+    profile.tools = [...new Set([...(profile.tools ?? []), "task.submit"])];
+  }
+  return next;
 }
 
 function initMemberRole() {

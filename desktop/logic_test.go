@@ -80,3 +80,71 @@ for (const [name, brief, want] of cases) {
 }
 `, "logic.js")
 }
+
+func TestStarterChoices(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const projects = [{ root: "/work/shop", name: "shop", check: null }];
+const ids = ["codex", "claude", "antigravity"];
+for (const signedIn of [[], ...ids.map((id) => [id]), ...ids.map((id) => ids.filter((other) => other !== id))]) {
+  const report = { providers: ids.map((id) => ({ id, installed: true, auth: signedIn.includes(id) ? "signed_in" : "signed_out" })) };
+  const members = logic.proposeTeam(logic.providerChoices(report));
+  const manifest = logic.starterManifest({ projects, members });
+  assert.deepEqual(Object.keys(manifest.team), logic.STANDARD_ROLES);
+  for (const { adapter } of Object.values(manifest.profiles)) assert.ok(adapter === "fake" || signedIn.includes(adapter));
+  assert.equal(manifest.profiles.implementer.adapter, signedIn[0] ?? "fake");
+  assert.equal(Boolean(manifest.workflows["big-goal"]), signedIn.some((id) => id !== "antigravity"));
+  assert.deepEqual(manifest.workflows["write-tests"].steps.map(({ id }) => id), ["write", "review"]);
+  assert.deepEqual(manifest.workflows["write-tests"].steps[1].of, ["write"]);
+  assert.equal(manifest.workflows["write-tests"].steps[0].allow_empty, signedIn.length === 0 || undefined);
+
+  const only = logic.starterManifest({ projects, members, excluded: new Set(Object.keys(manifest.workflows)) });
+  assert.deepEqual(Object.keys(only.workflows), ["implement"]);
+  assert.deepEqual(only.tools[0].workflows, ["implement"]);
+
+  const empty = logic.starterManifest({ projects, members, start: "empty" });
+  assert.deepEqual(Object.keys(empty), ["apiVersion", "projects"]);
+  assert.deepEqual(empty.projects, { shop: { root: "/work/shop" } });
+}
+const members = logic.proposeTeam([]);
+const checked = logic.starterManifest({ projects: [{ ...projects[0], check: ["go", "test"] }], members });
+assert.equal(checked.workflows["write-tests"].steps[0].check, true);
+const trimmed = logic.starterManifest({ projects, members: logic.proposeTeam([{id: "codex", state: "ready"}]), excluded: new Set(["design"]) });
+assert.doesNotMatch(trimmed.workflows["big-goal"].steps[0].prompt, /design for/);
+assert.deepEqual(trimmed.tools[0].workflows, ["implement"]);
+
+const empty = logic.starterManifest({ projects, start: "empty" });
+const edit = logic.applyWorkflowEdit(empty, { isNew: true, name: "my-workflow", projects: ["shop"] });
+assert.deepEqual(Object.keys(edit.workflows), ["my-workflow"]);
+const unchecked = logic.providerChoices({ providers: [
+  { id: "codex", installed: true, auth: "signed_out" },
+  { id: "claude", installed: false },
+  { id: "antigravity", installed: true, auth: "unknown" },
+] });
+assert.equal(logic.proposeTeam(unchecked).find(({ role }) => role === "implementer").provider, "antigravity");
+`, "logic.js")
+}
+
+func TestAttachFirstProject(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const members = logic.proposeTeam([{ id: "codex", state: "ready" }]);
+const project = { name: "shop", root: "/work/shop", setup: ["npm", "ci"], check: ["npm", "test"] };
+const projectless = logic.starterManifest({ projects: [], members });
+assert.deepEqual(Object.keys(projectless.team), logic.STANDARD_ROLES);
+assert.ok(Object.values(projectless.workflows).every(({ projects }) => projects.length === 0));
+const canonical = structuredClone(projectless);
+delete canonical.projects;
+for (const workflow of Object.values(canonical.workflows)) delete workflow.projects;
+assert.deepEqual(logic.withProjects(canonical, [project]), logic.starterManifest({ projects: [project], members }));
+assert.deepEqual(projectless.projects, {});
+const empty = logic.starterManifest({ projects: [], start: "empty" });
+assert.deepEqual(empty, { apiVersion: "goworker/v1" });
+assert.deepEqual(logic.withProjects(empty, [project]).projects.shop.root, project.root);
+assert.equal(logic.withProjects(empty, [project]).workflows, undefined);
+`, "logic.js")
+}

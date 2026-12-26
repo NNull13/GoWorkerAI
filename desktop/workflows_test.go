@@ -470,15 +470,28 @@ func TestStarterManifestPassesValidation(t *testing.T) {
 	const script = `
 const logic = require(process.argv[1]);
 const [root, check, ...members] = process.argv.slice(2);
-process.stdout.write(JSON.stringify(logic.starterManifest({
-  projects: [{ root, name: "app", check: logic.checkArgv(check, null) }],
-  members: members.map((member) => { const [role, providers, share] = member.split("="); const [provider, ...partners] = providers.split("+"); return { role, provider, partners, share }; }),
-})));`
-	tests := []struct {
+const projects = members.includes("without-project") ? [] : [{ root, name: "app", check: logic.checkArgv(check, null) }];
+if (members[0] === "empty" || members[0] === "first-member") {
+  const empty = logic.starterManifest({ projects, start: "empty" });
+  const config = members[0] === "empty" ? empty
+    : logic.applyMemberEdit(empty, { isNew: true, name: "lead", role: "Coordinator", adapter: "claude" });
+  process.stdout.write(JSON.stringify(config));
+} else {
+  const team = members[0] === "propose"
+    ? logic.proposeTeam(logic.providerChoices({providers: members.slice(1).filter((id) => id !== "without-project").map((id) => ({id, installed: true, auth: "signed_in"}))}))
+    : members.map((member) => { const [role, providers, share] = member.split("="); const [provider, ...partners] = providers.split("+"); return { role, provider, partners, share }; });
+  process.stdout.write(JSON.stringify(logic.starterManifest({ projects, members: team })));
+}`
+	type starterCase struct {
 		name, check string
 		members     []string
-	}{
+	}
+	tests := []starterCase{
 		{"recommended team", "go test ./...", []string{"coordinator=claude", "implementer=codex", "designer=codex", "reviewer=claude"}},
+		{"empty start", "", []string{"empty"}},
+		{"empty without a project", "", []string{"empty", "without-project"}},
+		{"sample without a project", "", []string{"propose", "without-project", "codex", "claude"}},
+		{"first member after empty start", "", []string{"first-member"}},
 		{"without a check", "", []string{"coordinator=claude", "implementer=claude", "designer=claude", "reviewer=claude"}},
 		{"several of a role", "npm test", []string{"coordinator=codex", "implementer=codex", "implementer=claude", "implementer=antigravity", "reviewer=codex", "reviewer=claude"}},
 		{"sharing by turns", "go test ./...", []string{"coordinator=codex+claude=rotate", "implementer=codex+claude+antigravity=rotate", "reviewer=claude"}},
@@ -488,6 +501,22 @@ process.stdout.write(JSON.stringify(logic.starterManifest({
 		{"simulated with a check", "go test ./...", []string{"coordinator=fake", "implementer=fake", "designer=fake", "reviewer=fake"}},
 		{"simulated without a check", "", []string{"coordinator=fake", "implementer=fake", "reviewer=fake"}},
 	}
+	for _, ready := range [][]string{
+		nil,
+		{"codex"},
+		{"claude"},
+		{"antigravity"},
+		{"codex", "claude"},
+		{"codex", "antigravity"},
+		{"claude", "antigravity"},
+	} {
+		name := "proposal without ready providers"
+		if len(ready) > 0 {
+			name = "proposal with " + strings.Join(ready, " and ")
+		}
+		tests = append(tests, starterCase{name: name, members: append([]string{"propose"}, ready...)})
+	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -529,7 +558,7 @@ for (const role of ["designer", "reviewer"]) {
   config = logic.applyMemberEdit(config, { isNew: true, name: role, role: logic.roleName(role), adapter: "claude", access: role === "designer" ? "edit_and_run" : "read_only" });
   config = logic.addRoleWorkflow(config, role);
 }
-assert.deepEqual(Object.keys(config.workflows), ["implement", "big-goal", "design", "review-pr"]);
+assert.deepEqual(Object.keys(config.workflows), ["implement", "big-goal", "write-tests", "design", "review-pr"]);
 assert.deepEqual(config.tools[0].workflows, ["implement", "design"], "the coordinator can launch it");
 assert.match(config.workflows["big-goal"].steps[0].prompt, /design for a change/);
 // A team without a coordinator gets the tool too.
@@ -558,4 +587,23 @@ process.stdout.write(JSON.stringify([config, bare]));`
 			t.Errorf("config validate: %v: %s\n%s", err, out, config)
 		}
 	}
+}
+
+func TestWorkflowsAfterEmptyStart(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+const logic = require(process.argv[1]);
+Object.assign(context, {
+  GoWorkerLogic: logic, workflowsConfigLoaded: true,
+  currentConfig: logic.starterManifest({ start: "empty", projects: [{ root: "/work/shop", name: "shop" }] }),
+});
+$("workflows-grid").querySelectorAll = () => [];
+$("workflows-grid").insertBefore = () => { throw new Error("an empty configuration has no workflow cards"); };
+load(context, process.argv[2]);
+vm.runInContext("renderWorkflows();", context);
+assert.equal($("workflows-empty").hidden, false);
+assert.equal($("workflows-no-config").hidden, true);
+assert.equal($("workflow-new-button").hidden, false);
+`, "logic.js", "app/views/workflows.js")
 }

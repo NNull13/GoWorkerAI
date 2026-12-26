@@ -45,6 +45,7 @@ Texts, addresses and arguments go as they are, so look at them before you give t
 - Unknown keys are rejected. Duplicate keys are rejected, including duplicate map keys.
 - YAML anchors, aliases, merge keys, explicit tags, and several documents in one file are rejected (`UNSUPPORTED_YAML`). So are map keys that are not plain strings and scalars that are not strings, booleans, integers, or null, such as floats and timestamps.
 - A manifest file ends in `.yaml`, `.yml`, or `.json` and is at most 1 MiB. The text must be valid UTF-8. Nesting is at most 32 levels deep.
+- A manifest may contain only `apiVersion: goworker/v1`. You can add projects, members and workflows later. When `projects` has no entries, each workflow can have an empty `projects` list. Tasks and triggers need a connected project. Once the configuration declares a project, every workflow must list at least one.
 - Map keys are IDs for projects, profiles, workflows, and triggers. Input names, output field names, and step IDs are IDs too, and step IDs are unique within a workflow. An ID matches `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`.
 - References may point only to earlier steps.
 - Comments and key order do not affect the digest.
@@ -62,10 +63,10 @@ Texts, addresses and arguments go as they are, so look at them before you give t
 | `skills` | no | Named skill folders recorded with the revision. |
 | `max_slots` | no | Global dispatch slot limit, from 1 to 64. Defaults to 1. |
 | `keep_awake` | no | Boolean, defaults to `true`. On macOS the daemon holds a power assertion (`caffeinate -i`) while a task holds a slot or work is queued with dispatch enabled, so the Mac does not sleep from idleness, and releases it when idle. Work waiting only for approval, quota renewal, or operator intervention allows sleep. The display can still sleep, and closing a laptop lid can still suspend the machine. Set `false` to opt out. Other systems ignore it. Changing it needs no authority confirmation. |
-| `projects` | yes | Map from project ID to project settings. |
+| `projects` | no | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
-| `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. A non-empty team needs a member with a configured `task.submit` grant. |
-| `workflows` | yes | Map from workflow name to project, input, and step definitions. |
+| `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. When the configuration has workflows, a non-empty team needs a member with a configured `task.submit` grant. |
+| `workflows` | no | Map from workflow name to project, input, and step definitions. |
 | `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
 | `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. See [`approvals`](#approvals). |
 | `triggers` | no | Map from trigger ID to a workflow launch on a schedule, on commits to a branch, on a GitHub label, on a pull request, on a mail, or when a person or another program asks. |
@@ -74,7 +75,7 @@ Texts, addresses and arguments go as they are, so look at them before you give t
 
 ### Triggers
 
-The window writes schedules, commits, GitHub labels, pull requests, mail, the end of other workflows and requests of other programs for you: **+ Trigger** in the graph of a workflow, which can have several, or in the list **Triggers** of the tab **Workflows**. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+Use **+ Trigger** in the workflow graph to set up a schedule, commits, GitHub labels, pull requests, mail, the end of other workflows or requests from other programs. A workflow can have several triggers. The **Triggers** overview in **Workflows** shows their status and history and opens the owning workflow for edits. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
 
 ```yaml
 triggers:
@@ -428,7 +429,7 @@ workflows:
 - With `projects` in `task.submit`, a coordinator can split a goal between projects. It names one with `project` when it launches a task. Its prompt lists the ones that it can use.
 - An agent only has the files of the project of its task, also a coordinator. It tells each task what the others provide or expect.
 - `base_task` stays inside one project, and each task is delivered in its own.
-- A project without `check.argv` leaves out the check steps of its workflows. Its tasks record `step_skipped` and never `check_passed`, so [by risk](#risk-based-approval) a person decides. `goworker config validate` warns about it. A workflow with a check step needs a check command in at least one of its projects.
+- A project without `check.argv` leaves out the check steps of its workflows. Its tasks record `step_skipped` and never `check_passed`, so [by risk](#risk-based-approval) a person decides. `goworker config validate` warns about it. Once projects are connected, a workflow with a check step needs a check command in at least one of its projects.
 
 ### Skills
 
@@ -622,7 +623,7 @@ The optional `team` section maps member names to profiles and roles. The revisio
 - `role` must be 1 to 64 characters on a single line.
 - `description` must be 1 to 200 characters on a single line.
 - `max_parallel` accepts integers from 1 through 8 and defaults to 1. It is how many role steps the member runs at once. See [Role steps and member queues](#role-steps-and-member-queues).
-- A non-empty team needs at least one member whose profile grants the `task.submit` hub tool with a non-empty `workflows` list. See [Launching tasks from an agent](#launching-tasks-from-an-agent).
+- When a configuration has workflows, a non-empty team needs at least one member whose profile grants the `task.submit` hub tool with a non-empty `workflows` list. See [Launching tasks from an agent](#launching-tasks-from-an-agent).
 
 ```yaml
 team:
@@ -1280,7 +1281,7 @@ The default, `--template basic`, uses a `fake` profile for all three workflows. 
 
 ### Starter template
 
-`--template starter` writes the core of the team that the window proposes on its first run: a coordinator, an implementer and a reviewer. The window adds a designer with a `design` flow, and lets you add and remove members. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
+`--template starter` writes a coordinator, an implementer and a reviewer. On first run the window offers a **Sample team**, which includes those roles and a designer, or **Empty**, which opens **Team** so you can build the setup yourself. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
 
 | Workflow | Input | Steps |
 | --- | --- | --- |

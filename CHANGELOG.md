@@ -4,6 +4,11 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Set up the team and workflows before connecting a repository. A new or reset daemon shows the first-run guide again, with your language and notification preferences preserved.
+
+- On first run, start with a sample team and choose its ready workflows, or start Empty with just the projects you chose.
+- Add triggers inside the workflow they start. The Triggers overview shows their status and history and opens the owning workflow for editing.
+
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.
 - A task goes on when an agent does its work but writes its answer badly, such as without a quote: it is asked for the answer once more.
 - Work goes on by itself also when the daemon is killed in the instant when it starts an agent. Before, every task that was running stayed `interrupted` until a person recovered it.

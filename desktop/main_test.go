@@ -846,7 +846,7 @@ const unchecked = logic.starterManifest({projects: [{ root: "/work/repo", name: 
 assert.deepEqual(unchecked.projects.repo, {root: "/work/repo", max_parallel: 3});
 assert.equal(unchecked.workflows.implement.steps[0].check, undefined);
 assert.equal(unchecked.workflows.implement.steps[0].allow_empty, true);
-assert.deepEqual(Object.keys(unchecked.workflows), ["implement", "review-pr"]);
+assert.deepEqual(Object.keys(unchecked.workflows), ["implement", "review-pr", "write-tests"]);
 assert.throws(() => logic.starterManifest({projects: [{ root: "/work/repo", name: "bad name!" }], members: team("fake", "fake", "fake")}), /invalid project name/);
 assert.throws(() => logic.starterManifest({projects: [{ root: "/work/repo", name: "repo" }], members: team("unknown", "fake", "fake")}), /unsupported adapter/);
 assert.throws(() => logic.starterManifest({projects: [{ root: "/work/repo", name: "repo" }], members: team("fake", "fake", "antigravity")}), /cannot coordinate/);
@@ -854,7 +854,7 @@ assert.throws(() => logic.starterManifest({projects: [{ root: "/work/repo", name
 const full = logic.starterManifest({projects: [{ root: "/work/repo", name: "repo", check: goTest }], members: [...team("codex", "claude", "claude"), {role: "implementer", provider: "claude"}, {role: "designer", provider: "claude"}]});
 assert.deepEqual(Object.keys(full.team), ["coordinator", "implementer", "reviewer", "implementer-2", "designer"]);
 assert.deepEqual([full.team["implementer-2"].role, full.profiles["implementer-2"].adapter, full.max_slots], ["Implementer", "claude", 5]);
-assert.deepEqual([Object.keys(full.workflows), full.tools[0].workflows], [["implement", "design", "review-pr", "big-goal"], ["implement", "design"]]);
+assert.deepEqual([Object.keys(full.workflows), full.tools[0].workflows], [["implement", "design", "review-pr", "big-goal", "write-tests"], ["implement", "design"]]);
 assert.deepEqual(full.workflows.design.steps.map(({id, role}) => [id, role]), [["design", "Designer"], ["review", "Reviewer"], ["approval", undefined]]);
 const alone = logic.starterManifest({projects: [{ root: "/work/repo", name: "repo" }], members: team("claude", "", "claude")});
 assert.deepEqual(alone.workflows.implement.steps.slice(1), [{id: "approval", type: "approval", of: ["implement"], revise: "implement"}], "without a reviewer a person decides");

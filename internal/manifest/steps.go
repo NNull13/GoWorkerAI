@@ -10,7 +10,7 @@ import (
 
 func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 	projectsPath := joinPath(path, "projects")
-	if len(w.Projects) == 0 {
+	if len(w.Projects) == 0 && len(c.Projects) > 0 {
 		errs.add(CodeRequired, projectsPath, "at least one project is required")
 	}
 	seen := make(map[string]bool, len(w.Projects))

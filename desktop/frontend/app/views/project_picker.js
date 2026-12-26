@@ -103,11 +103,12 @@ function projectPicker(prefix, { existing = () => ({}), changed = () => {} } = {
       return { root: info.root, name, setup: GoWorkerLogic.checkArgv(setup, known?.setup), check: GoWorkerLogic.checkArgv(check, known?.check) };
     }),
     // fail shows what the daemon refused at a path of the configuration, and reports whether it was here.
-    fail: (path, message) => {
+    fail: (path, message, reveal) => {
       const project = chosen.find(({ name }) => path === `projects.${name}` || path.startsWith(`projects.${name}.`));
       if (!project) return false;
       project.error = message;
       project.open = true;
+      reveal?.();
       render();
       $(`${prefix}-${path.includes(".setup") ? "setup" : "check"}-${chosen.indexOf(project)}`).focus();
       return true;

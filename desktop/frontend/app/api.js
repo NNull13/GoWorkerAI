@@ -124,6 +124,31 @@ function loadRoster() {
   return rosterRequest;
 }
 
+// readHomeConfig adopts a completed configuration response.
+function readHomeConfig(data) {
+  if (!data || !Object.hasOwn(data, "config")) return;
+  const reset = data.config === null && data.revision === "" && (!homeConfigChecked || currentConfig !== null);
+  if (reset) {
+    firstStepsHidden = false;
+    boardDoneOpen = false;
+    boardDoneLimit = boardDonePage;
+    try {
+      localStorage.removeItem(firstStepsKey);
+      localStorage.removeItem(boardDoneKey);
+    } catch {
+      // The views still reset when browser storage is unavailable.
+    }
+  }
+  currentConfigRevision = data.revision ?? "";
+  currentConfig = data.config;
+  homeConfigChecked = true;
+  renderOnboarding();
+  if (reset && currentSnapshot) {
+    renderBoard();
+    renderCockpit();
+  }
+}
+
 async function loadTeam() {
   const errNode = $("team-error");
   void loadTeamWork();
@@ -134,15 +159,12 @@ async function loadTeam() {
     ]);
     currentTeam = teamData;
     currentMembers = teamData?.members ?? currentMembers;
-    currentConfigRevision = configData?.revision ?? "";
-    currentConfig = configData?.config ?? null;
+    readHomeConfig(configData);
     teamConfigLoaded = true;
     workflowsConfigLoaded = true;
-    homeConfigChecked = true;
     errNode.hidden = true;
     errNode.textContent = "";
     renderTeam();
-    renderOnboarding();
   } catch (error) {
     errNode.hidden = false;
     errNode.textContent = errorText(error, "team.load_failed");
@@ -156,14 +178,11 @@ async function loadWorkflows() {
     // Without the functions, a step can still use a mail.
     const [configData, list] = await Promise.all([request("./config"), request("./functions").catch(() => toolbox)]);
     toolbox = list;
-    currentConfigRevision = configData?.revision ?? "";
-    currentConfig = configData?.config ?? null;
+    readHomeConfig(configData);
     workflowsConfigLoaded = true;
-    homeConfigChecked = true;
     errNode.hidden = true;
     errNode.textContent = "";
     renderWorkflows();
-    renderOnboarding();
     loadTriggers();
   } catch (error) {
     errNode.hidden = false;
@@ -183,10 +202,7 @@ async function checkHomeConfig(force = false) {
   homeConfigRequest = (async () => {
     try {
       const configData = await request("./config");
-      currentConfigRevision = configData?.revision ?? "";
-      currentConfig = configData?.config ?? null;
-      homeConfigChecked = true;
-      renderOnboarding();
+      readHomeConfig(configData);
     } catch {
       // Daemon connection status is already handled by watchFeed.
     } finally {

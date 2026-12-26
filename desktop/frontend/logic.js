@@ -2055,9 +2055,9 @@
     });
   }
 
-  // usableProviders lists the CLIs a member can use, checked sign-ins first.
+  // usableProviders prefers confirmed sign-ins and then installed CLIs whose sign-in is unknown.
   function usableProviders(choices) {
-    return ["ready", "unchecked"].flatMap((state) => choices.filter((choice) => choice.state === state).map((choice) => choice.id));
+    return ["ready", "unchecked"].flatMap((state) => choices.filter((choice) => choice.state === state).map(({ id }) => id));
   }
 
   // coordinatorProviders are the CLIs that can launch tasks while read-only.
@@ -2264,7 +2264,7 @@
   // recommendedTeam is what the first run starts from. A member is a role and,
   // once the person chose one, a provider.
   function recommendedTeam() {
-    return ["coordinator", "implementer", "designer", "reviewer"].map((role) => ({ role }));
+    return STANDARD_ROLES.map((role) => ({ role }));
   }
 
   // starterProviders lists who can do a role, the simulated agent last.
@@ -2399,7 +2399,7 @@
   // projectOf is a project of the configuration, from what the person chose.
   function projectOf({ root, setup, check }, places) {
     return {
-      root, max_parallel: places,
+      root, ...(places !== undefined && { max_parallel: places }),
       ...(setup && { setup: { argv: setup, timeout: "10m" } }),
       ...(check && { check: { argv: check, timeout: "10m" } }),
     };
@@ -2410,15 +2410,16 @@
   function withProjects(config, added) {
     const next = deepClone(config);
     const before = Object.keys(config.projects ?? {});
+    next.projects ??= {};
     for (const { name, ...project } of added) {
       if (!isValidManifestId(name) || Object.hasOwn(next.projects, name)) throw new Error(`invalid project name "${name}"`);
       next.projects[name] = projectOf(project, next.max_slots ?? 1);
     }
     const names = added.map(({ name }) => name);
-    for (const workflow of Object.values(next.workflows ?? {})) workflow.projects = [...workflow.projects, ...names];
+    for (const workflow of Object.values(next.workflows ?? {})) workflow.projects = [...(workflow.projects ?? []), ...names];
     for (const tool of next.tools ?? []) {
       if (tool.name !== "task.submit" || !tool.workflows?.length) continue;
-      if (tool.projects || before.length === 1) tool.projects = [...(tool.projects ?? before), ...names];
+      if (tool.projects || (before.length <= 1 && before.length + names.length > 1)) tool.projects = [...(tool.projects ?? before), ...names];
     }
     for (const { name, check } of added) {
       if (check) startTests(next, projectTests(next, name).could);
@@ -2582,13 +2583,35 @@
     };
   }
 
+  // Add a ready workflow here. The same entries drive the checklist and publication.
+  const starterWorkflows = {
+    implement: ({ names, maker, reviewed }) => changeWorkflow(names, maker("implementer"), reviewed),
+    design: ({ names, maker, reviewed, of }) => of("designer").length ? changeWorkflow(names, maker("designer"), reviewed) : null,
+    "review-pr": ({ names, reviewed }) => reviewed ? pullRequestWorkflow(names, { role: STARTER_ROLES.reviewer.name }) : null,
+    "big-goal": ({ names, of, workflows }) => of("coordinator")[0].provider !== SIMULATED_PROVIDER
+      ? bigGoalWorkflow(names, Object.hasOwn(workflows, "design")) : null,
+    "write-tests": ({ config, checked }) => {
+      const { projects, inputs, steps: [writer, , approval] } = workflowTemplate("write-tests", config);
+      // Use the project check so the flow follows later changes to test commands in Settings.
+      if (checked) Object.assign(writer, { check: true, max_fix_attempts: 2 });
+      if (config.profiles[writer.profile].adapter === SIMULATED_PROVIDER) writer.allow_empty = true;
+      return { projects, inputs, steps: [writer, { ...approval, of: [writer.id] }] };
+    },
+  };
+
   // starterManifest is the first published configuration: the projects,
   // the team, and a workflow for each thing that the team can do in any of them.
   // When no project has a check command no workflow has a check step.
-  function starterManifest({ projects, members }) {
+  function starterManifest({ projects, members, start = "sample", excluded = new Set() }) {
     const names = projects.map(({ name }) => name);
     for (const name of names) {
       if (!isValidManifestId(name)) throw new Error(`invalid project name "${name}"`);
+    }
+    if (start === "empty") {
+      return {
+        apiVersion: "goworker/v1",
+        ...(projects.length && { projects: Object.fromEntries(projects.map((project) => [project.name, projectOf(project)])) }),
+      };
     }
     const of = (role) => members.filter((member) => member.role === role);
     for (const role of ["coordinator", "implementer"]) {
@@ -2614,24 +2637,21 @@
       if (placesOf(member) > 1) team[id].max_parallel = placesOf(member);
     }
 
-    const maker = (role) => makerStep(role, { check: projects.some(({ check }) => check), simulated: of(role).some(({ provider }) => provider === SIMULATED_PROVIDER) });
-    const reviewed = of("reviewer").length > 0;
-    const workflows = {
-      implement: changeWorkflow(names, maker("implementer"), reviewed),
-    };
-    if (of("designer").length > 0) {
-      workflows.design = changeWorkflow(names, maker("designer"), reviewed);
-    }
-    const tools = [submitTool(Object.keys(workflows), names)];
-    if (reviewed) workflows["review-pr"] = pullRequestWorkflow(names, { role: STARTER_ROLES.reviewer.name });
-    // The simulated agent launches no tasks.
-    if (of("coordinator")[0].provider !== SIMULATED_PROVIDER) {
-      workflows["big-goal"] = bigGoalWorkflow(names, Object.hasOwn(workflows, "design"));
-    }
-    return {
+    const checked = projects.some(({ check }) => check);
+    const maker = (role) => makerStep(role, { check: checked, simulated: of(role).some(({ provider }) => provider === SIMULATED_PROVIDER) });
+    const workflows = {};
+    const config = {
       apiVersion: "goworker/v1", max_slots: places,
-      projects: Object.fromEntries(projects.map((project) => [project.name, projectOf(project, places)])), tools, profiles, team, workflows, approvals: { timeout: "24h" },
+      projects: Object.fromEntries(projects.map((project) => [project.name, projectOf(project, places)])),
+      profiles, team, workflows, approvals: { timeout: "24h" },
     };
+    for (const [id, build] of Object.entries(starterWorkflows)) {
+      if (id !== "implement" && excluded.has(id)) continue;
+      const workflow = build({ config, names, maker, checked, reviewed: of("reviewer").length > 0, of, workflows });
+      if (workflow) workflows[id] = workflow;
+    }
+    config.tools = [submitTool(["implement", "design"].filter((id) => Object.hasOwn(workflows, id)), names)];
+    return config;
   }
 
   const WEBHOOK_CHANGES = {
@@ -4104,11 +4124,14 @@
     return { ...out, left: pad - west, top: pad, width: Math.ceil(east - west + pad * 2), height: Math.ceil(height + pad * 2) };
   }
 
-  // firstSteps are the three things that show a new person the whole turn, and whether they are done.
-  function firstSteps({ workflows, tasks, approvals }) {
+  // firstSteps shows the next action from project setup through the first approval.
+  function firstSteps({ projects, workflows, tasks, approvals }) {
     const list = tasks ?? [];
+    const configured = Object.keys(projects ?? {}).length > 0;
+    const ready = Object.values(workflows ?? {}).some((workflow) => workflow.projects?.length || projects === undefined);
     return [
-      { id: "project", done: list.length > 0 || Object.keys(workflows ?? {}).length > 0 },
+      { id: "project", done: configured || ready || list.length > 0 },
+      ...(configured && !ready && !list.length ? [{ id: "workflow", done: false }] : []),
       { id: "task", done: list.length > 0 },
       { id: "approve", done: list.some(({ status }) => status === "succeeded") || (approvals ?? []).some(({ state }) => state === "approved") },
     ];

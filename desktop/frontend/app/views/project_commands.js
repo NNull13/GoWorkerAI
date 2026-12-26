@@ -14,7 +14,8 @@ function openCommandSettings() {
   const ids = Object.keys(currentConfig?.projects ?? {}).sort((a, b) => a.localeCompare(b));
   const select = $("commands-project");
   const chosen = select.value;
-  $("settings-commands").hidden = !ids.length;
+  $("settings-commands").hidden = !currentConfig;
+  $("commands-form").hidden = !ids.length;
   $("projects-remove").hidden = ids.length < 2;
   select.replaceChildren(...ids.map((id) => option(id, id)));
   select.value = ids.includes(chosen) ? chosen : ids[0] ?? "";
@@ -133,6 +134,14 @@ async function removeProject() {
 }
 
 function initCommandSettings() {
+  for (const button of document.querySelectorAll("[data-connect-project]")) {
+    button.onclick = () => {
+      if ($("new-task-dialog").open) $("new-task-dialog").close();
+      openSettings();
+      $("projects-add").open = true;
+      settingsPicker.focus();
+    };
+  }
   for (const [name, example] of Object.entries(commandExamples)) $(`commands-${name}`).placeholder = example;
   settingsPicker = projectPicker("projects", { existing: () => currentConfig?.projects ?? {} });
   $("commands-form").addEventListener("submit", saveCommandSettings);

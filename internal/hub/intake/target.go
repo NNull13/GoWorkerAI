@@ -19,6 +19,9 @@ func refusedTarget(cfg workflows.Catalog, req storage.Request) error {
 	if req.Source != "" {
 		return errors.New("workflow or allowed project not found")
 	}
+	if len(cfg.Projects) == 0 {
+		return errors.New("connect a project before submitting a task")
+	}
 	workflow, ok := cfg.Workflows[req.Workflow]
 	if !ok {
 		return fmt.Errorf("unknown workflow %q; workflows: %s", req.Workflow, nameList(slices.Collect(maps.Keys(cfg.Workflows))))

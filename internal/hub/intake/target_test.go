@@ -43,3 +43,12 @@ func TestRefusedTargetNamesWhatTheCallerMayRead(t *testing.T) {
 		})
 	}
 }
+
+func TestRefusedTargetWithoutProjects(t *testing.T) {
+	t.Parallel()
+	cfg := workflows.Catalog{Workflows: map[string]workflows.Workflow{"implement": {}}}
+	err := refusedTarget(cfg, storage.Request{Workflow: "implement", Project: "shop"})
+	if got, want := err.Error(), "connect a project before submitting a task"; got != want {
+		t.Fatalf("refusedTarget = %q, want %q", got, want)
+	}
+}

@@ -100,3 +100,44 @@ const submit = (win) => win.$("submit-form").onsubmit({preventDefault() {}});
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "logic.js", "app/ui.js", "app/views/submit.js")
 }
+
+func TestNewTaskWithNoWorkflows(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context, $, focused} = makeWindow();
+const logic = require(process.argv[1]);
+const projects = [{root: "/work/shop", name: "shop"}];
+context.GoWorkerLogic = logic;
+context.currentSnapshot = { hub: { revision: "empty" }, workflows: logic.starterManifest({projects, start: "empty"}).workflows };
+$("new-task-dialog").showModal = () => { $("new-task-dialog").open = true; };
+$("submit-project-notice").hidden = true;
+$("submit-form").onsubmit = () => { throw new Error("stale form"); };
+$("submit-workflow").onchange = () => { throw new Error("stale handler"); };
+load(context, ...process.argv.slice(2));
+const run = (code) => vm.runInContext(code, context);
+run("let currentMembers = [], catalogKey = '', newTaskOpener; renderSubmitForm(currentSnapshot);");
+assert.equal($("submit-empty").textContent, "submit.no_workflows");
+assert.equal($("submit-empty").hidden, false);
+assert.equal($("submit-form").hidden, true);
+assert.equal($("ask-form").hidden, true);
+assert.equal($("submit-form").onsubmit, null);
+assert.equal($("submit-workflow").onchange, null);
+(async () => {
+  await run('openNewTask()');
+  assert.equal(focused.at(-1), $("dialog-close"));
+  run("currentMembers = null");
+  context.loadRoster = async () => { $("new-task-dialog").open = false; };
+  focused.length = 0;
+  await run("openNewTask()");
+  assert.deepEqual(focused, [], "closing during roster load keeps focus out of the closed dialog");
+  run("currentMembers = []");
+  context.currentSnapshot.workflows = logic.starterManifest({ projects: [], members: logic.proposeTeam([]) }).workflows;
+  $("submit-project-notice").hidden = false;
+  run("renderSubmitForm(currentSnapshot)");
+  await run('openNewTask("implement")');
+  assert.equal($("submit-form").hidden, true);
+  assert.equal($("ask-form").hidden, true);
+  assert.equal(focused.at(-1), $("submit-connect-project"));
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "logic.js", "app/ui.js", "app/views/submit.js")
+}

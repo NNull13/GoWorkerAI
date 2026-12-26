@@ -35,13 +35,13 @@ const members = ["coordinator", "implementer", "designer", "reviewer"].map((role
 const start = logic.starterManifest({ projects: [{ root: process.argv[2], name: "app", check: null }], members });
 const form = { setup: "", check: "", lint: "", minutes: "10" };
 assert.deepEqual(logic.withProjectCommands(start, "app", form, true), start, "nothing typed, nothing changed");
-assert.deepEqual(logic.projectTests(start, "app"), { run: [], own: [], could: ["design", "implement"] }, "who only reads runs no tests");
+assert.deepEqual(logic.projectTests(start, "app"), { run: [], own: [], could: ["design", "implement", "write-tests"] }, "who only reads runs no tests");
 
 const typed = { setup: "npm ci", check: "./check.sh", lint: "npm run lint", minutes: "25" };
 const tested = logic.withProjectCommands(start, "app", typed, true);
 assert.deepEqual(tested.projects.app.setup, { argv: ["npm", "ci"], timeout: "10m" });
 assert.deepEqual(tested.projects.app.check, { argv: ["sh", "-c", "./check.sh"], timeout: "25m", lint: { argv: ["npm", "run", "lint"], timeout: "10m" } });
-assert.deepEqual(logic.projectTests(tested, "app"), { run: ["design", "implement"], own: [], could: [] });
+assert.deepEqual(logic.projectTests(tested, "app"), { run: ["design", "implement", "write-tests"], own: [], could: [] });
 assert.equal(tested.workflows["review-pr"].steps[0].check, undefined);
 assert.deepEqual(logic.projectTests(logic.withProjectCommands(start, "app", typed, false), "app").run, [], "only when the person wants it");
 assert.deepEqual(logic.withProjectCommands(tested, "app", form, true), start, "without tests the workflows stop running them");
@@ -179,4 +179,31 @@ const type = (values) => { for (const [name, value] of Object.entries(values)) $
   assert.equal(published.length, 1, "a project that a workflow needs stays");
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "app/views/project_commands.js", "logic.js")
+}
+
+func TestConnectFirstProjectOpensSettingsPicker(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context, $, focused} = makeWindow();
+const connect = $("connect");
+const logic = require(process.argv[1]);
+const config = logic.starterManifest({ projects: [], members: logic.proposeTeam([]) });
+context.document.querySelectorAll = () => [connect];
+Object.assign(context, {
+  GoWorkerLogic: logic, currentConfig: config, onLanguageChange() {},
+  joinNames: (names) => names.join(", "), option: (value) => ({value}),
+  projectPicker: () => ({ clear() {}, focus: () => $("projects-folder").focus() }),
+  openSettings: () => vm.runInContext("openCommandSettings()", context),
+});
+$("new-task-dialog").open = true;
+$("new-task-dialog").close = () => { $("new-task-dialog").open = false; };
+load(context, process.argv[2]);
+vm.runInContext("initCommandSettings()", context);
+connect.onclick();
+assert.equal($("new-task-dialog").open, false);
+assert.equal($("settings-commands").hidden, false);
+assert.equal($("commands-form").hidden, true);
+assert.equal($("projects-add").open, true);
+assert.equal(focused.at(-1), $("projects-folder"));
+`, "logic.js", "app/views/project_commands.js")
 }

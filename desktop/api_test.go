@@ -93,3 +93,45 @@ func TestLongHistoryRefreshesTheWindowOnce(t *testing.T) {
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "app/api.js")
 }
+
+func TestEmptyDaemonResetsOnlyFirstRunChoices(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context } = makeWindow();
+const choices = new Map([["goworker.first_steps", "hidden"], ["goworker.boardDone", "open"], ["goworker.notify", "off"], ["goworker.lang", "es"]]);
+const removed = [];
+Object.assign(context, {
+  currentConfig: null, currentSnapshot: null, currentConfigRevision: "", homeConfigChecked: false,
+  firstStepsHidden: true, boardDoneOpen: true, boardDoneLimit: 40, boardDonePage: 20,
+  firstStepsKey: "goworker.first_steps", boardDoneKey: "goworker.boardDone",
+  localStorage: { removeItem(key) { removed.push(key); choices.delete(key); } },
+  renderOnboarding() {},
+});
+load(context, process.argv[1]);
+const run = (source) => vm.runInContext(source, context);
+(async () => {
+  let answer;
+  context.request = () => new Promise((resolve) => { answer = resolve; });
+  const pending = run("checkHomeConfig()");
+  assert.deepEqual(removed, []);
+  answer(null);
+  await pending;
+  assert.deepEqual(removed, []);
+  context.request = async () => { throw new Error("offline"); };
+  await run("checkHomeConfig(true)");
+  assert.deepEqual(removed, []);
+  assert.equal(context.firstStepsHidden, true);
+  context.request = async () => ({revision: "", config: null});
+  await run("checkHomeConfig(true)");
+  assert.deepEqual(removed, ["goworker.first_steps", "goworker.boardDone"]);
+  assert.deepEqual([...choices], [["goworker.notify", "off"], ["goworker.lang", "es"]]);
+  assert.deepEqual([context.firstStepsHidden, context.boardDoneOpen, context.boardDoneLimit], [false, false, 20]);
+  await run("checkHomeConfig(true)");
+  assert.equal(removed.length, 2);
+  run('readHomeConfig({revision: "published", config: {projects: {}}})');
+  assert.equal(removed.length, 2, "a published projectless config is not a reset");
+  await run("checkHomeConfig(true)");
+  assert.equal(removed.length, 4, "a second empty daemon state resets again");
+})().catch((err) => { console.error(err); process.exit(1); });
+`, "app/api.js")
+}
