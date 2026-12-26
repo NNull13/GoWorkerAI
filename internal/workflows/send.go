@@ -22,6 +22,18 @@ type Send struct {
 // Waits reports whether the step waits for the tasks to finish.
 func (s Send) Waits() bool { return s.Wait == nil || *s.Wait }
 
+// Canonical returns s with its defaults left out, so that writing one down
+// changes nothing.
+func (s Send) Canonical() Send {
+	if s.Waits() {
+		s.Wait = nil
+	}
+	if s.OnFailure == "stop" {
+		s.OnFailure = ""
+	}
+	return s
+}
+
 // Output declares the results that later steps can read.
 func (s Send) Output() *Output {
 	fields := []Input{{Name: "total", Type: InputInteger}, {Name: "tasks", Type: InputList, MaxItems: MaxSendItems}}

@@ -262,17 +262,10 @@ type Input struct {
 //
 // Agent steps need a Profile or Role and may set Prompt, From (earlier steps
 // whose handoff they receive), and MaxFixAttempts. Check steps run the project check command.
-// Approval steps need Of, the earlier steps whose evidence is reviewed.
-// ParallelBranch declares the steps of one independently scheduled branch.
-type ParallelBranch struct {
-	Name  string `json:"name" yaml:"name"`
-	Label string `json:"label,omitempty" yaml:"label,omitempty"`
-	Steps []Step `json:"steps" yaml:"steps"`
-}
-
+// Approval steps need Of, the earlier steps whose evidence is reviewed. Parallel
+// steps need Branches.
 type Step struct {
-	Branches     []ParallelBranch `json:"branches,omitempty" yaml:"branches,omitempty"`
-	FreshSession *bool            `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
+	FreshSession *bool `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
 	// AllowEmpty lets an editing agent step finish without changing the workspace.
 	AllowEmpty    *bool    `json:"allow_empty,omitempty" yaml:"allow_empty,omitempty"`
 	ID            string   `json:"id" yaml:"id"`
@@ -312,6 +305,7 @@ type Step struct {
 	Tool      string               `json:"tool,omitempty" yaml:"tool,omitempty"`
 	With      map[string]StepValue `json:"with,omitempty" yaml:"with,omitempty"`
 	OnFailure string               `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
+	Branches  []ParallelBranch     `json:"branches,omitempty" yaml:"branches,omitempty"`
 	Workflow  string               `json:"workflow,omitempty" yaml:"workflow,omitempty"`
 	Project   string               `json:"project,omitempty" yaml:"project,omitempty"`
 	ForEach   string               `json:"for_each,omitempty" yaml:"for_each,omitempty"`
@@ -662,10 +656,7 @@ func normalizedSteps(steps []Step) []Step {
 		if s.Wait != nil {
 			s.Wait = new(*s.Wait)
 		}
-		s.Branches = slices.Clone(s.Branches)
-		for j := range s.Branches {
-			s.Branches[j].Steps = normalizedSteps(s.Branches[j].Steps)
-		}
+		s.normalizeBranches()
 		s.normalizePaths()
 		n[i] = s
 	}

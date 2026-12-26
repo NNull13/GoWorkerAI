@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -592,8 +593,8 @@ func sourceKind(w Workflow, pos int, step, from string, first map[string]int, or
 	}
 	switch {
 	case !known:
-		if join := parallelJoinFor(w, source); join != "" {
-			return "", fmt.Sprintf("step %q belongs to a parallel branch; use %q after the join", source, join)
+		if why := cmp.Or(order.hidden[from], order.hidden[source]); why != "" {
+			return "", why
 		}
 		return "", fmt.Sprintf("%q is not input.NAME, STEP, STEP.FIELD, %s or %s", from, workflows.TaskID, workflows.TaskProject)
 	case at >= pos:

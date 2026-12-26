@@ -147,5 +147,5 @@ func (s Step) ToolAnswer(answer json.RawMessage, failure error) (json.RawMessage
 		fields[FieldOK] = json.RawMessage(strconv.FormatBool(failure == nil))
 		answer, _ = json.Marshal(fields)
 	}
-	return ValidateObject("answer", s.Output.Fields, answer, s.Output.Limit())
+	return s.Output.ValidateAnswer("answer", answer)
 }

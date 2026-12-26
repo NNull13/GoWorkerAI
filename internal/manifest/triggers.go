@@ -1,10 +1,12 @@
 package manifest
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -140,6 +142,92 @@ func (c configDTO) leadsTo(project, from, to string) bool {
 		}
 	}
 	return false
+}
+
+// start is one way in which a task of a workflow on a project starts another.
+type start struct {
+	from, to [2]string // workflow and project
+	by       string
+	sends    bool
+}
+
+// starts lists what each workflow starts: with its workflow steps, with the
+// tools of its agents, and, when it ends, with the triggers that wait for it.
+func (c configDTO) starts() []start {
+	var all []start
+	for _, id := range sortedKeys(c.Workflows) {
+		flow := c.Workflows[id]
+		for _, project := range flow.Projects {
+			from := [2]string{id, project}
+			for _, step := range flow.withBranches("") {
+				if step.Type == StepWorkflow {
+					all = append(all, start{from, [2]string{step.Workflow, cmp.Or(step.Project, project)}, "step " + step.ID, true})
+				}
+				if step.Type != StepAgent || !slices.ContainsFunc(c.stepCandidates(step.Step), func(candidate stepCandidate) bool {
+					return slices.Contains(c.Profiles[candidate.profile].Tools, workflows.TaskSubmitTool)
+				}) {
+					continue
+				}
+				for _, tool := range c.Tools {
+					if tool.Kind != "hub" || tool.Name != workflows.TaskSubmitTool {
+						continue
+					}
+					for _, target := range tool.Workflows {
+						for _, into := range append([]string{project}, tool.Projects...) {
+							all = append(all, start{from, [2]string{target, into}, "agent " + step.ID, false})
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, id := range sortedKeys(c.Triggers) {
+		if t := c.Triggers[id]; t.Source == triggers.WorkflowSource {
+			all = append(all, start{[2]string{t.After, t.Project}, [2]string{t.Target.Workflow, t.Project}, "trigger " + id, false})
+		}
+	}
+	return all
+}
+
+// validateSendCycles refuses, at publication, workflows that start each other in
+// a circle with a workflow step and a trigger. A circle of only steps, or of
+// only triggers, has its own check.
+func (c configDTO) validateSendCycles(errs *Errors) {
+	if !slices.ContainsFunc(slices.Collect(maps.Values(c.Triggers)), func(t triggerDTO) bool { return t.Source == triggers.WorkflowSource }) {
+		return
+	}
+	all := c.starts()
+	reported := make(map[[2]string]bool)
+	for _, send := range all {
+		if !send.sends || reported[send.from] {
+			continue
+		}
+		// The shortest way back from the target of the step to its workflow.
+		reached := map[[2]string]bool{send.to: true}
+		routes := [][]start{{send}}
+		for len(routes) > 0 {
+			route := routes[0]
+			routes = routes[1:]
+			last := route[len(route)-1]
+			if last.to == send.from {
+				names := []string{send.from[0]}
+				for _, hop := range route {
+					names = append(names, "("+hop.by+") "+hop.to[0])
+					reported[hop.from] = true
+				}
+				if slices.ContainsFunc(route, func(hop start) bool { return strings.HasPrefix(hop.by, "trigger ") }) {
+					errs.add(CodeConflict, joinPath("workflows", send.from[0]), "workflow %q would start itself without end: %s", send.from[0], strings.Join(names, " -> "))
+				}
+				break
+			}
+			for _, next := range all {
+				if next.from == last.to && !reached[next.to] {
+					reached[next.to] = true
+					routes = append(routes, append(slices.Clone(route), next))
+				}
+			}
+		}
+	}
 }
 
 // compile checks a trigger that starts w. A workflow trigger waits for after.
@@ -360,4 +448,62 @@ func sampleInputs(w workflows.Workflow) map[string]any {
 		}
 	}
 	return sample
+}
+
+// minWebhookPort is the first port that a user can open without privileges.
+const minWebhookPort = 1024
+
+// Webhooks opens a port for the webhook triggers. Without it nothing listens.
+type Webhooks struct {
+	Reach     string `json:"reach" yaml:"reach"`
+	Port      int    `json:"port,omitempty" yaml:"port,omitempty"`
+	PublicURL string `json:"public_url,omitempty" yaml:"public_url,omitempty"`
+}
+
+// normalized returns a copy with the default port and the address without a
+// final slash.
+func (w *Webhooks) normalized() *Webhooks {
+	if w == nil {
+		return nil
+	}
+	n := *w
+	if n.Port == 0 {
+		n.Port = workflows.DefaultWebhookPort
+	}
+	n.PublicURL = strings.TrimSuffix(strings.TrimSpace(n.PublicURL), "/")
+	return &n
+}
+
+func (w *Webhooks) validate(errs *Errors) {
+	if w == nil {
+		return
+	}
+	switch w.Reach {
+	case workflows.ReachComputer, workflows.ReachNetwork, workflows.ReachOutside:
+	default:
+		errs.add(CodeInvalidValue, "webhooks.reach", "reach must be computer, network, or outside")
+	}
+	if w.Port < minWebhookPort || w.Port > 65535 {
+		errs.add(CodeInvalidValue, "webhooks.port", "port must be %d to 65535", minWebhookPort)
+	}
+	outside := w.Reach == workflows.ReachOutside
+	switch {
+	case !outside && w.PublicURL != "":
+		errs.add(CodeInvalidValue, "webhooks.public_url", "public_url is only supported with reach outside")
+	case outside && !publicAddress(w.PublicURL):
+		errs.add(CodeInvalidValue, "webhooks.public_url", "public_url must be the https address of your tunnel, such as https://name.example.com")
+	}
+}
+
+// publicAddress reports whether text is an https address with only a host.
+func publicAddress(text string) bool {
+	address, err := url.Parse(text)
+	return err == nil && address.Scheme == "https" && address.Hostname() != "" && text == "https://"+address.Host
+}
+
+func (w *Webhooks) domain() workflows.Webhooks {
+	if w == nil {
+		return workflows.Webhooks{}
+	}
+	return workflows.Webhooks{Reach: w.Reach, Port: w.Port, PublicURL: w.PublicURL}
 }
