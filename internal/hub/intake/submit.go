@@ -76,6 +76,9 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 	if strings.HasPrefix(req.Key, branchKeys) {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New(branchKeys + " is reserved for the request keys of parallel branches")}
 	}
+	if strings.HasPrefix(req.Key, resolveKeys) && req.Resolve == nil {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: errors.New(resolveKeys + " is reserved for the request keys of conflict resolutions")}
+	}
 	inputs, err := workflows.CanonicalInputs(req.Inputs)
 	if err != nil {
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: err}
@@ -83,6 +86,10 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 	req.Inputs = inputs
 	if err := identify(&req); err != nil {
 		return tasks.Task{}, false, err
+	}
+	// A copy would claim a merge that its workspace does not have.
+	if req.BaseTaskID != "" && req.Resolve == nil && strings.HasPrefix(req.Acceptance, tasks.ResolutionStart) {
+		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: fmt.Errorf("a conflict resolution cannot be submitted again; run goworker resolve %s", req.BaseTaskID)}
 	}
 	if req.Key != "" {
 		value, err := h.Store.Existing(ctx, req.Key, req.Signature)
@@ -121,7 +128,7 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 		return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: err}
 	}
 	if req.BaseTaskID != "" {
-		if workflow.StartsFrom != "" {
+		if workflow.StartsFrom != "" && req.Resolve == nil {
 			return tasks.Task{}, false, &fault.Error{Kind: fault.InputInvalid, Err: fmt.Errorf("workflow %q starts from the branch or pull request of its input %q, so it takes no base task", req.Workflow, workflow.StartsFrom)}
 		}
 		if err := h.checkBaseTask(ctx, cfg.Projects[req.Project], req); err != nil {
@@ -155,6 +162,9 @@ func (h *Intake) Submit(ctx context.Context, req storage.Request) (tasks.Task, b
 func coordinates(workflow workflows.Workflow) bool {
 	return slices.ContainsFunc(workflow.Steps, func(step workflows.Step) bool { return step.Wake != nil })
 }
+
+// resolveKeys starts the request keys of the tasks that resolve a conflict.
+const resolveKeys = "resolve/"
 
 // childKeys starts the request keys of the tasks that another task launches.
 const childKeys = "child/"

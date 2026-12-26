@@ -126,10 +126,30 @@ func (h *Deliverer) deliver(task tasks.Task, project, workspace string) (tasks.D
 		return tasks.Delivery{}, err
 	}
 	branch, commit, err := h.Workspaces.Deliver(ctx, project, workspace, artifacts, base, BranchPrefix+"/"+task.ID, deliverySubject(task))
+	if errors.Is(err, workspaces.ErrNoChanges) {
+		// A resolution has work to deliver even when it keeps every file as
+		// the merge left it.
+		branch, commit, err = h.keepResolution(ctx, task, project, base, err)
+	}
 	if err != nil {
 		return tasks.Delivery{}, err
 	}
 	return tasks.Delivery{Branch: branch, Commit: commit}, nil
+}
+
+// keepResolution creates the branch of a resolution that changed nothing. For
+// any other task it returns noChanges.
+func (h *Deliverer) keepResolution(ctx context.Context, task tasks.Task, project, base string, noChanges error) (name, commit string, err error) {
+	resolution, err := h.Resolution(ctx, task)
+	if err != nil {
+		return "", "", err
+	}
+	git, ok := h.Workspaces.(integrator)
+	if resolution == nil || !ok {
+		return "", "", noChanges
+	}
+	name = BranchPrefix + "/" + task.ID
+	return name, base, git.CreateBranch(ctx, project, name, base)
 }
 
 // DropWorkspace removes the workspace of a task whose end is stored, unless it

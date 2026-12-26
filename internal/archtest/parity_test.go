@@ -32,6 +32,7 @@ var parityRoutes = map[string][]string{
 	"POST /tasks/{id}/cancel":            {"CancelTask", "CancelTaskTree"},
 	"POST /tasks/{id}/handle":            {"HandleTask"},
 	"POST /tasks/{id}/deliver":           {"DeliverTask"},
+	"POST /tasks/{id}/resolve":           {"ResolveConflict"},
 	"POST /tasks/{id}/repin":             {"RepinTask"},
 	"POST /tasks/{id}/path":              {"ChoosePath"},
 	"GET /tasks/{id}/recovery":           {"Recovery"},
@@ -102,6 +103,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tasks/{id}/cancel":            "Not offered yet: operatorHumanOnly keeps cancel from external coordinators, but the API lets a scoped token cancel what it submitted.",
 		"POST /tasks/{id}/handle":            "Not offered yet: the API lets a scoped token mark a task handled.",
 		"POST /tasks/{id}/deliver":           humanOnly,
+		"POST /tasks/{id}/resolve":           humanOnly,
 		"POST /tasks/{id}/path":              humanOnly,
 		"GET /tasks/{id}/recovery":           "Not offered yet: recovering is for a person, but reading what recovery offers is not.",
 		"POST /tasks/{id}/recovery/{action}": humanOnly,
@@ -145,6 +147,7 @@ var parityGaps = map[string]map[string]string{
 		"GET /tokens":                "Scoped tokens are managed in the CLI only.",
 		"POST /tokens":               "Scoped tokens are managed in the CLI only.",
 		"POST /tokens/{name}/revoke": "Scoped tokens are managed in the CLI only.",
+		"POST /tasks/{id}/resolve":   "Not offered yet: the window gets this action in a task of its own.",
 	},
 }
 

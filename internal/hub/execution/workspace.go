@@ -23,6 +23,13 @@ func (r *TaskRun) startCommit(ctx context.Context) (string, error) {
 	if r.task.BaseTaskID == "" {
 		return "", nil
 	}
+	resolution, err := r.Runner.Deliverer.Resolution(ctx, r.task)
+	if err != nil {
+		return "", err
+	}
+	if resolution != nil {
+		return resolution.Start, nil
+	}
 	base, err := r.Runner.Store.Get(ctx, r.task.BaseTaskID)
 	if err != nil {
 		return "", err
@@ -43,7 +50,8 @@ type workStarter interface {
 // workflow asks for them and the workspace is still to be made.
 func (h *Runner) findWork(ctx context.Context, r *TaskRun) (workspaces.Work, error) {
 	name := r.workflow.WorkName(r.task.Inputs)
-	if name == "" {
+	// A resolution starts from its merge, not from the branch of an input.
+	if name == "" || r.task.BaseTaskID != "" {
 		return workspaces.Work{}, nil
 	}
 	if _, err := os.Stat(r.Tree.Path); err == nil {

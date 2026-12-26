@@ -81,6 +81,9 @@ func (h *Deliverer) HoldDelivery(task tasks.Task, root string, work tasks.Delive
 		return work
 	}
 	ctx := context.Background()
+	if resolution, err := h.Resolution(ctx, task); err != nil || resolution != nil {
+		return work
+	}
 	_, rails, err := h.Catalogs.TaskRails(ctx, task)
 	if err != nil || rails.Git.Integrate == nil {
 		return work

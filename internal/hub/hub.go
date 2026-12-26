@@ -145,6 +145,7 @@ func New(deps Deps) *Hub {
 		Store: db, Workspaces: ws, Files: h.files, NewAgent: deps.NewAgent, Catalogs: h.Catalogs, Guard: guarded, Switch: h.Switch,
 		CheckSlots: checkSlots, GitLock: git, Stopping: h.stopping, RetryEvery: h.MaintenanceEvery,
 	}
+	h.Admit = h.Submit
 	h.Control = &control.Control{
 		Store: db, Workspaces: ws, Files: h.files, Notify: h.notify, Catalogs: h.Catalogs, Monitor: h.Monitor, Deliverer: h.Deliverer, History: h.History, GitLock: git, PolicyLock: h.policy, AdmissionLock: &h.Admission,
 	}

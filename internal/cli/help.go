@@ -40,6 +40,7 @@ var commandUsage = map[string]string{
 	"resume":          usagePrefix + "resume [--force]",
 	"handle":          usagePrefix + `handle TASK --note "..."`,
 	"deliver":         usagePrefix + "deliver TASK [--into BRANCH] [--squash|--merge] [--keep-branch] [--dry-run] [--confirm-protected BRANCH]",
+	"resolve":         usagePrefix + "resolve TASK [--into BRANCH]",
 	"approvals":       usagePrefix + "approvals list | show TASK|APPROVAL",
 	"approve":         usagePrefix + "approve TASK|APPROVAL [--hash HASH] [--reason TEXT]",
 	"reject":          usagePrefix + "reject TASK|APPROVAL --reason REASON [--hash HASH]",

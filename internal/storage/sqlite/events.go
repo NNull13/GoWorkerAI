@@ -230,7 +230,8 @@ func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Even
 		switch event.Kind {
 		case tasks.ArtifactPruned, tasks.PartialWorkSaved, tasks.ApprovalAuto, tasks.ApprovalForced,
 			tasks.BudgetExhausted, tasks.RailBlockedAdmission,
-			tasks.DeliveryStarted, tasks.Delivered, tasks.DeliveryFailed, tasks.TaskHandled, tasks.CancelRequested:
+			tasks.DeliveryStarted, tasks.Delivered, tasks.DeliveryFailed, tasks.TaskHandled, tasks.CancelRequested,
+			tasks.ConflictReturned:
 		default:
 			return false, fmt.Errorf("invalid task event kind %q", event.Kind)
 		}

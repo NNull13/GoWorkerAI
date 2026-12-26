@@ -38,6 +38,7 @@ Decide
   reject           End a task by rejecting its approval
   choose           Choose the path of a task when a value is missing
   deliver          Merge the branch of a finished task into yours
+  resolve          Give a conflicting delivery back to the team
 
 When something goes wrong
   handle           Mark a failed task as seen, with a note

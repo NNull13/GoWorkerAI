@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/approval"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/approval/risk"
@@ -93,7 +95,7 @@ func (r *TaskRun) assessRisk(ctx context.Context, index int, diff []byte, snapsh
 	policy, rails := r.Runner.Approvals.StrictestGate(ctx, r.task, r.Cfg, gate)
 	report := approval.Risk{Policy: policy}
 	change := patch.Parse(diff)
-	report.Facts = risk.Facts(rails, change)
+	report.Facts = append(r.conflictFacts(ctx, change), risk.Facts(rails, change)...)
 	in := workflows.RiskInput{Policy: report.Policy, Facts: report.Facts}
 	if judgement := approval.JudgementFor(gate, r.evidence); judgement != nil {
 		judgement.RiskReasons = risk.Clip(judgement.RiskReasons, approval.MaxJudgeReasonBytes)
@@ -121,4 +123,52 @@ func (r *TaskRun) assessRisk(ctx context.Context, index int, diff []byte, snapsh
 		report.Because(workflows.CodeAutonomyPaused, "autonomy is paused")
 	}
 	return report
+}
+
+// conflictFacts rates what a resolution left of its conflicts. A marker blocks
+// the approval, and a file that had none needs a person to look at it.
+func (r *TaskRun) conflictFacts(ctx context.Context, change patch.Change) (facts []workflows.RiskFact) {
+	add := func(level, rule, detail string) {
+		facts = append(facts, workflows.RiskFact{Level: level, Rule: rule, Detail: risk.Clip(detail, risk.MaxDetailBytes)})
+	}
+	unchecked := func(err error) []workflows.RiskFact {
+		add(workflows.RiskBlock, "conflict.markers", "could not check for conflict markers: "+err.Error())
+		return facts
+	}
+	resolution, err := r.Runner.Deliverer.Resolution(ctx, r.task)
+	if err != nil {
+		return unchecked(err)
+	}
+	if resolution == nil {
+		return nil
+	}
+	marked := func(line string) bool {
+		return strings.HasPrefix(line, "<<<<<<< "+resolution.Ours) || strings.HasPrefix(line, ">>>>>>> "+resolution.Theirs)
+	}
+	// The files are those of the agent, so no link may lead outside.
+	root, err := os.OpenRoot(r.Tree.Path)
+	if err != nil {
+		return unchecked(err)
+	}
+	defer func() { _ = root.Close() }()
+	var left []string
+	for _, name := range resolution.Files {
+		data, err := root.ReadFile(name)
+		if err == nil && slices.ContainsFunc(strings.Split(string(data), "\n"), marked) {
+			left = append(left, name)
+		}
+	}
+	// A file that was moved shows its markers in the change.
+	for _, file := range change.Files {
+		if !slices.Contains(left, file.Path) && slices.ContainsFunc(file.Added, marked) {
+			left = append(left, file.Path)
+		}
+	}
+	if len(left) > 0 {
+		add(workflows.RiskBlock, "conflict.markers", "unresolved conflict markers in "+strings.Join(left, ", "))
+	}
+	if len(resolution.Choices) > 0 {
+		add(workflows.RiskRequire, "conflict.choice", "check which version stays of "+strings.Join(resolution.Choices, ", "))
+	}
+	return facts
 }

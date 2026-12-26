@@ -44,6 +44,7 @@ const MaxPruneRequestBytes = 4 << 10
 const MaxPublishConfigBytes = 2 << 20
 const MaxReportBytes = MaxResponseBytes / 2
 const MaxReportExcerptBytes = 2 << 10
+const MaxResolveConflictBytes = 4 << 10
 const MaxResponseBytes = 8 << 20
 const MaxSecretBytes = 16 << 10
 const MaxStartDecisionBytes = 16 << 10
@@ -485,6 +486,8 @@ type ReportTotals.TokensCached *int64 json:"tokens_cached"
 type ReportTotals.TokensIn *int64 json:"tokens_in"
 type ReportTotals.TokensOut *int64 json:"tokens_out"
 type ReportTotals.WaitedMS int64 json:"waited_ms"
+type ResolveConflictRequest struct
+type ResolveConflictRequest.Into string json:"into,omitempty"
 type ResumeResult struct
 type ResumeResult.Held []HeldProject json:"held,omitempty"
 type ResumeResult.Resumed bool json:"resumed"
@@ -532,6 +535,8 @@ type Task.ParentID string json:"parent_id,omitempty"
 type Task.Project string json:"project"
 type Task.Question *TaskDecision json:"question,omitempty"
 type Task.Reason string json:"reason,omitempty"
+type Task.ResolvedBy []string json:"resolved_by,omitempty"
+type Task.Resolves string json:"resolves,omitempty"
 type Task.ResumeAt *time.Time json:"resume_at,omitempty"
 type Task.Revision string json:"revision"
 type Task.Seq int64 json:"seq"

@@ -51,6 +51,28 @@ func deliverTask(ctx context.Context, c *client.Client, args []string) error {
 	return answer(ctx)(result, nil)
 }
 
+// resolveConflict returns the conflicts of a task's delivery to the team.
+func resolveConflict(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return usage(Usage("resolve"))
+	}
+	flags := flag.NewFlagSet("resolve", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var req client.ResolveConflictRequest
+	flags.StringVar(&req.Into, "into", "", "local branch that the work conflicts with")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+		return usage(Usage("resolve"))
+	}
+	task, err := c.ResolveConflict(ctx, args[0], req)
+	if err != nil {
+		return err
+	}
+	if task.Deduplicated {
+		fmt.Fprintf(os.Stderr, "task %s already resolves these conflicts\n", task.ID)
+	}
+	return answer(ctx)(task, nil)
+}
+
 // deliverProtected repeats a delivery that was refused because its target is
 // protected, once the work merges and the person at the terminal typed the
 // branch's name.

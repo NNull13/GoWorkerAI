@@ -63,8 +63,12 @@ func (h *Control) Recovery(ctx context.Context, id string) (Recovery, error) {
 		out.Events = events[len(events)-20:]
 	}
 	if !reconciled {
+		resolution, err := h.Deliverer.Resolution(ctx, task)
+		if err != nil {
+			return Recovery{}, err
+		}
 		out.Actions = []string{"discard", "keep"}
-		if !tasks.IsParallelWorkflow(task.Workflow) {
+		if !tasks.IsParallelWorkflow(task.Workflow) && resolution == nil {
 			out.Actions = append(out.Actions, "retry")
 		}
 	}
@@ -125,6 +129,14 @@ func (h *Control) RecoverAction(ctx context.Context, id, action string) (Recover
 	if action == "retry" {
 		if tasks.IsParallelWorkflow(task.Workflow) {
 			return RecoveryActionResult{}, storage.Describe(storage.ErrConflict, "a parallel branch cannot be retried on its own; submit its parent workflow again")
+		}
+		// The replacement would start without the merge.
+		resolution, err := h.Deliverer.Resolution(ctx, task)
+		if err != nil {
+			return RecoveryActionResult{}, err
+		}
+		if resolution != nil {
+			return RecoveryActionResult{}, storage.Describe(storage.ErrConflict, "task %s resolves a conflict and cannot be retried; recover it with discard or keep, then run goworker resolve %s", id, resolution.Of)
 		}
 		remove = h.saveRetried(context.WithoutCancel(ctx), task)
 	} else {

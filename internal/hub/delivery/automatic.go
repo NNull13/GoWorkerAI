@@ -28,6 +28,10 @@ func (h *Deliverer) startAutoDelivery(ctx context.Context, id string) bool {
 	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil || tasks.IsParallelWorkflow(task.Workflow) {
 		return false
 	}
+	// Only a person moves a branch with the resolution of a conflict.
+	if resolution, err := h.Resolution(readCtx, task); err != nil || resolution != nil {
+		return false
+	}
 	_, rails, err := h.Catalogs.TaskRails(readCtx, task)
 	switch {
 	case err != nil:

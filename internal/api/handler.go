@@ -104,6 +104,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /tasks/{id}/cancel", operate, s.handleCancel}, // only a task the token submitted, without its tree
 		{"POST /tasks/{id}/handle", operate, s.handleHandle},
 		{"POST /tasks/{id}/deliver", person, s.handleDeliver},
+		{"POST /tasks/{id}/resolve", person, s.handleResolve},
 		{"POST /tasks/{id}/repin", operate, func(w http.ResponseWriter, r *http.Request) {
 			value, err := s.hub.Repin(r.Context(), r.PathValue("id"))
 			respond(w, wireTask(value), err)
@@ -198,6 +199,10 @@ func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	task := wireTask(value)
 	task.Steps = wireTaskSteps(steps)
 	task.Children = children
+	if task.Resolves, task.ResolvedBy, err = s.hub.ResolutionLinks(r.Context(), value); err != nil {
+		respond(w, nil, err)
+		return
+	}
 	if task.Integration, err = s.hub.Integration(r.Context(), value); err != nil {
 		respond(w, nil, err)
 		return
@@ -271,6 +276,21 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.hub.Deliver(r.Context(), r.PathValue("id"), req)
 	respond(w, value, err)
+}
+
+func (s *server) handleResolve(w http.ResponseWriter, r *http.Request) {
+	var req client.ResolveConflictRequest
+	if !decode(w, r, &req, client.MaxResolveConflictBytes) {
+		return
+	}
+	value, err := s.hub.ReturnConflict(r.Context(), r.PathValue("id"), req.Into, callerOf(r).source())
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	task := wireTask(value)
+	task.Resolves = value.BaseTaskID
+	respond(w, task, nil)
 }
 
 func (s *server) handleUsage(w http.ResponseWriter, r *http.Request) {

@@ -152,15 +152,32 @@ func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []sto
 				// A branch does not run again on its own.
 				item.NextActions = slices.DeleteFunc(item.NextActions, func(action string) bool { return strings.Contains(action, " retry ") })
 			}
+			var err error
+			if item.NextActions, err = s.withoutCopies(ctx, task, item.NextActions); err != nil {
+				return nil, err
+			}
 			failures = append(failures, item)
 		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero() && !superseded[task.ID]:
 			item := inboxItem(client.InboxFailure, task)
 			item.NextActions = failureActions(task)
+			var err error
+			if item.NextActions, err = s.withoutCopies(ctx, task, item.NextActions); err != nil {
+				return nil, err
+			}
 			failures = append(failures, item)
 		case deliveries[task.ID].Kind == tasks.DeliveryFailed:
 			failed, err := delivery.ReadIntegration(deliveries[task.ID])
 			if err != nil {
 				return nil, err
+			}
+			if len(failed.Conflicts) > 0 {
+				open, err := s.hub.OpenResolution(ctx, task.ID, failed.Into)
+				if err != nil {
+					return nil, err
+				}
+				if open != nil {
+					continue // the team has it
+				}
 			}
 			item := inboxItem(client.InboxDelivery, task)
 			item.Reason, item.Conflicts = failed.Reason, failed.Conflicts
@@ -221,8 +238,34 @@ func (s *server) pausedItem(ctx context.Context, task tasks.Task) (client.InboxI
 			item.Step, item.StepID = task.Step, item.Question.Step
 		}
 	}
-	item.NextActions = pauseActions(task, item.Question)
-	return item, nil
+	var err error
+	item.NextActions, err = s.withoutCopies(ctx, task, pauseActions(task, item.Question))
+	return item, err
+}
+
+// withoutCopies replaces the actions that would run a conflict resolution again
+// as a copy, which would not have the merge.
+func (s *server) withoutCopies(ctx context.Context, task tasks.Task, actions []string) ([]string, error) {
+	// Only a task that builds on another can resolve its conflicts.
+	if task.BaseTaskID == "" {
+		return actions, nil
+	}
+	resolution, err := s.hub.Resolution(ctx, task)
+	if err != nil || resolution == nil {
+		return actions, err
+	}
+	actions = slices.DeleteFunc(actions, func(action string) bool {
+		return strings.Contains(action, " resubmit ") || strings.Contains(action, " retry ")
+	})
+	switch task.Status {
+	case tasks.Failed:
+		actions = append(actions, "goworker resolve "+resolution.Of+" --into "+shellBranch(resolution.Into))
+	case tasks.Paused:
+		if cancel := "goworker cancel " + task.ID; !slices.Contains(actions, cancel) {
+			actions = append(actions, cancel)
+		}
+	}
+	return actions, nil
 }
 
 func inboxItem(kind string, task tasks.Task) client.InboxItem {
@@ -312,7 +355,11 @@ func deliveryActions(taskID string, failed *client.Integration) []string {
 	if failed.KeepBranch {
 		deliver += " --keep-branch"
 	}
-	return []string{deliver, `goworker handle ` + taskID + ` --note "..."`}
+	actions := []string{deliver}
+	if len(failed.Conflicts) > 0 {
+		actions = append(actions, "goworker resolve "+taskID+" --into "+shellBranch(failed.Into))
+	}
+	return append(actions, `goworker handle `+taskID+` --note "..."`)
 }
 
 // shellBranch quotes a branch name that a shell would not read as one plain word.

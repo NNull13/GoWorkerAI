@@ -45,6 +45,26 @@ func ParallelWorkflow(parent, step, branch, label string) string {
 	return "parallel/" + parent + "/" + step + "/" + branch + "/" + label
 }
 
+// ResolutionStart starts the acceptance criteria of a task that resolves a
+// conflict. Intake knows a copy of such a task by it.
+const ResolutionStart = "The task was already done and approved"
+
+// ConflictResolution is what a task needs to resolve the conflicts between the
+// approved work of another task and a branch. It is recorded when the task is
+// queued.
+type ConflictResolution struct {
+	Of   string `json:"of"`   // the task whose delivery conflicted
+	Into string `json:"into"` // the target branch
+	// Ours is the approved commit, Theirs the tip of Into, and Start the merge
+	// of both, with conflict markers, that the task starts from.
+	Ours   string   `json:"ours"`
+	Theirs string   `json:"theirs"`
+	Start  string   `json:"start"`
+	Files  []string `json:"files"`
+	// Choices are the Files that have no markers to remove.
+	Choices []string `json:"choices,omitempty"`
+}
+
 // BranchStart is where the branches of one round of a parallel step start. The
 // parent records Ref alone before the snapshot exists, and then all of it; each
 // branch gets it with its admission.
@@ -416,6 +436,9 @@ const (
 	// DeliveryFailed records why the work could not go into a branch, which
 	// was left as it was.
 	DeliveryFailed EventKind = "delivery_failed"
+	// ConflictReturned records on a task the new one that resolves the conflicts
+	// of its delivery.
+	ConflictReturned EventKind = "conflict_returned"
 	// BudgetExhausted records that a daily budget of the rails holds work.
 	BudgetExhausted EventKind = "budget_exhausted"
 	// RailBlockedAdmission records a trigger or agent submission the rails refused.

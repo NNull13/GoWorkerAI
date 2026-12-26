@@ -93,7 +93,11 @@ func (o output) nextOf(b *strings.Builder, task client.Task) {
 	case client.TaskInterrupted:
 		o.next(b, "recover show "+task.ID)
 	case client.TaskFailed, client.TaskRejected, client.TaskCancelled:
-		o.next(b, "report "+task.ID, "resubmit "+task.ID)
+		again := "resubmit " + task.ID
+		if task.Resolves != "" {
+			again = "resolve " + task.Resolves
+		}
+		o.next(b, "report "+task.ID, again)
 	case client.TaskSucceeded:
 		if task.Delivery != nil && (task.Integration == nil || task.Integration.State != client.IntegrationDelivered) {
 			o.next(b, "diff "+task.ID, "deliver "+task.ID)
@@ -106,7 +110,8 @@ func (o output) viewTask(b *strings.Builder, task taskStatus) {
 	w := newTable(b)
 	for _, row := range [][2]string{
 		{"work", summaryOf(task.Inputs)}, {"workflow", task.Workflow}, {"project", task.Project},
-		{"started by", task.Source}, {"part of", task.ParentID}, {"built on", task.BaseTask}, {"accepted when", task.Acceptance},
+		{"started by", task.Source}, {"part of", task.ParentID}, {"built on", task.BaseTask}, {"resolves", task.Resolves}, {"resolved by", strings.Join(task.ResolvedBy, ", ")},
+		{"accepted when", task.Acceptance},
 		{"tasks", strings.Join(task.Children, ", ")}, {"resumes", momentOf(task.ResumeAt)}, {"note", task.HandledNote},
 	} {
 		if row[1] != "" {

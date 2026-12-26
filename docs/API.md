@@ -84,7 +84,7 @@ A listed task whose work was delivered into another branch has its `integration`
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, base_task?, acceptance?, children?, integration?, handled, handled_at?, handled_note?, superseded?}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, base_task?, acceptance?, children?, integration?, resolves?, resolved_by?, handled, handled_at?, handled_note?, superseded?}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires_at, revisions?, max_revisions?, feedback?, verdict?, findings?, risk?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
@@ -117,6 +117,8 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 - `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the state-relative diff path in `report`, the state-relative log path in `log` (slash-separated, such as `artifacts/t_0001/implement.log`), an optional bounded `output` excerpt, and `handoff`, present and true when `output` is the step's validated typed handoff.
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created. The branch is gone once the work was delivered into another one, unless it was kept.
+
+Task `resolves` is the ID of the task whose delivery conflicts this one [resolves](#resolve-a-conflict), and `resolved_by` lists the tasks that resolve this one's. `GET /tasks/{id}` returns both.
 
 Task `integration` says where the work of a succeeded task stands on its way into a branch. `GET /tasks/{id}` returns it. `GET /tasks` returns it once the work is `delivered`. It has these fields:
 
@@ -204,6 +206,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /tasks/{id}/cancel` | Request cancellation. Answers `{"accepted":true}`. `?tree=true` cancels the tasks below it too and adds `cancelled`, the IDs it asked to stop, the task first. Any other value of `tree` returns `INVALID_REQUEST`. See [Pause and cancel mission](#pause-and-cancel-mission). A scoped token can only cancel a task it submitted, without `tree`. | `operate` |
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. Takes `{note}`. See [Handle](#handle). Body limit 4 KiB. | `operate` |
 | `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required |
+| `POST /tasks/{id}/resolve` | Give the delivery conflicts of a succeeded task back to the team with `{into?}`. Body limit 4 KiB. See [Resolve a conflict](#resolve-a-conflict). | Required |
 | `POST /tasks/{id}/repin` | Move a task held for a repin, or paused by a usage limit, to the active configuration and queue it again. See [Repin](#repin). | `operate` |
 | `POST /decisions/try` | The path that a decision step gives for some values, with `{decision, values?}`. It runs no agent and stores nothing. Body limit 128 KiB. See [Decisions](#decisions). | `operate` |
 | `POST /tasks/{id}/path` | Choose the path of a task paused with `decision_needed`, with `{decision, path}`, and queue it again. Body limit 4 KiB. See [Decisions](#decisions). | Required |
@@ -242,7 +245,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 1. A paused autonomy, as an item of kind `autonomy_paused`. It has no task, the pause reason as `reason`, and the action `goworker autonomy resume`.
 2. Pending approvals, kind `approval`.
 3. Open `failed` or `interrupted` tasks that are not handled, and interrupted tasks that hold their project even if handled, kind `failure`. A failed or interrupted task that a newer identical task replaced is not listed, unless it holds its project.
-4. Succeeded tasks whose last delivery failed, kind `delivery`.
+4. Succeeded tasks whose last delivery failed, kind `delivery`. A conflict is left out while a task [resolves](#resolve-a-conflict) it.
 5. Triggers that stopped working, kind `trigger`: those that failed 10 times in a row, which takes about nine minutes, and are not paused. An item has no task. It names its trigger in `trigger_id` and has the last error as `reason`. Its actions are `goworker triggers log ID` and `goworker triggers pause ID`, after `goworker triggers password ID` for a mailbox. It leaves the list when the trigger works again.
 6. `paused` tasks, kind `paused`: those without `resume_at` first, then by `resume_at`. A task paused on a spent budget has kind `budget`, with `resume_at` and no `reason`.
 7. Coordinators that used every wake, kind `coordinator`.
@@ -255,7 +258,7 @@ Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_acti
 - Any other `failure` item has the actions `goworker handle TASK --note "..."` and `goworker resubmit TASK`, and for an interrupted task `goworker recover show TASK`.
 - An `approval` item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions`, `max_revisions`, `verdict`, `findings`, and `risk`, as on an approval. `step_id` and `member` are set when usage was recorded for the step. Its actions are `goworker approve TASK`, `goworker request-changes TASK --feedback -` while revisions remain, and `goworker reject TASK --reason "..."`.
 - An approval whose change the rails block has the `reason` `rail_blocked`, and its approve action is `goworker approve TASK --reason "..."`.
-- A `delivery` item has the failure as `reason` and the conflicting files as `conflicts`. Its actions repeat the delivery as it was asked for, with `goworker deliver TASK`, or dismiss it with `goworker handle TASK --note "..."`.
+- A `delivery` item has the failure as `reason` and the conflicting files as `conflicts`. Its actions repeat the delivery as it was asked for, with `goworker deliver TASK`, return a conflict with `goworker resolve TASK`, or dismiss it with `goworker handle TASK --note "..."`.
 - A `paused` item has the pause reason as `reason`. A usage limit also adds `resume_at`. The actions are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit. For `decision_needed` the item adds `step`, `step_id`, and the `question` of the [decision](#decisions), and the actions are one `goworker choose TASK PATH` for each path and `goworker cancel TASK`. For `start_approval` they are `goworker approve TASK` and `goworker reject TASK --reason "..."`.
 - A `budget` item has the action `goworker cancel TASK`, because the task resumes by itself.
 - A `coordinator` item has the actions `goworker status TASK` and `goworker cancel TASK --tree`.
@@ -337,6 +340,14 @@ Only a `DELIVERY_FAILED` that is not a dry run is recorded.
 A protected target needs `confirm_protected` with the exact name of the target branch, such as `{"into":"main","confirm_protected":"main"}`. Send it only after a person confirmed that branch by name. Without it, or with another name, the answer is `RAIL_BLOCKED` and its message says how to confirm. A dry run needs no confirmation. It merges without running the check, moves nothing, records nothing, and answers with `protected` and `untested`, so a client can ask with the right words. A `confirm_protected` that names anything but the target of an unprotected delivery is `400 INPUT_INVALID`.
 
 A delivery records `delivery_started`, `delivered`, and `delivery_failed` events. Their `data` has the fields of `integration` except `state` and `at`, at most 4 KiB. Conflicts beyond that are left out. `protected: true` in `delivered` records that a person confirmed a protected branch. `workspace_created` records the `branch` a task workspace started from.
+
+### Resolve a conflict
+
+`POST /tasks/{id}/resolve` takes `{"into":"BRANCH"}`, or `{}` for the branch of the last delivery, else the default target. It queues a task of the same workflow that starts from the approved work merged with that branch, and answers with it, with `resolves` set. No branch moves. While that task can still be delivered, repeating the request returns it with `deduplicated: true`. The rules are in [conflicting deliveries](OPERATING.md#conflicting-deliveries).
+
+It fails with `409 CONFLICT` when the task has no work to deliver, was already delivered, or merges cleanly into the branch, and with `400 INPUT_INVALID` for a branch that does not exist. The new task cannot be copied: submitting its `base_task` with its `acceptance` fails with `400 INPUT_INVALID`, and recovering it with `retry` fails with `409 CONFLICT`. After it failed, was rejected or cancelled, or was recovered with `keep` or `discard`, this request creates a new one.
+
+It records a `conflict_returned` event on the original task, with `{task, into}`. The `queued` event of the new task holds in `resolve` the commits of both sides and the conflicting files.
 
 ### Event feed
 

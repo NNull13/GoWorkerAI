@@ -114,6 +114,11 @@ type Task struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// BaseTask is the task whose delivered commit this one starts from, if any.
 	BaseTask string `json:"base_task,omitempty"`
+	// Resolves is the task whose delivery conflicts this one resolves, and
+	// ResolvedBy are the tasks that resolve this one's. Only GET /tasks/{id}
+	// sets them, and [Client.ResolveConflict] sets Resolves.
+	Resolves   string   `json:"resolves,omitempty"`
+	ResolvedBy []string `json:"resolved_by,omitempty"`
 	// Acceptance says what must be true for the work to be accepted, if anyone did.
 	Acceptance string `json:"acceptance,omitempty"`
 	// Handled is true once the operator marked a failed, interrupted, or
@@ -323,6 +328,15 @@ type DeliverTaskRequest struct {
 	// ConfirmProtected repeats the name of the target branch when it is
 	// protected. Set it only when a person confirmed that branch.
 	ConfirmProtected string `json:"confirm_protected,omitempty"`
+}
+
+// MaxResolveConflictBytes bounds the request body of [Client.ResolveConflict].
+const MaxResolveConflictBytes = 4 << 10
+
+// ResolveConflictRequest is the request body of [Client.ResolveConflict]. An
+// empty Into is the branch of the last delivery, else the default target.
+type ResolveConflictRequest struct {
+	Into string `json:"into,omitempty"`
 }
 
 // Event records a daemon action in global sequence order.

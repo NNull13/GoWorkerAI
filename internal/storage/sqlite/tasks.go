@@ -127,11 +127,12 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			return false, err
 		}
 		var queued json.RawMessage
-		if request.ParentAttempt != "" {
+		if request.ParentAttempt != "" || request.Resolve != nil {
 			queued, err = json.Marshal(struct {
-				Wait   bool               `json:"wait_for_child"`
-				Branch *tasks.BranchStart `json:"branch_start,omitempty"`
-			}{request.WaitForChild, request.Branch})
+				Wait    bool                      `json:"wait_for_child"`
+				Branch  *tasks.BranchStart        `json:"branch_start,omitempty"`
+				Resolve *tasks.ConflictResolution `json:"resolve,omitempty"`
+			}{request.WaitForChild, request.Branch, request.Resolve})
 			if err != nil {
 				return false, err
 			}

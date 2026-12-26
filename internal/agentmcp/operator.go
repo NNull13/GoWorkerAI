@@ -32,7 +32,7 @@ const (
 
 // operatorHumanOnly lists the actions an external coordinator never gets.
 var operatorHumanOnly = []string{
-	"approve", "reject", "choose", "task_choose", "deliver", "task_deliver", "cancel", "config_apply", "pause", "resume", "autonomy_pause", "autonomy_resume", "recover", "storage_prune", "service", "token_create", "token_revoke",
+	"approve", "reject", "choose", "task_choose", "deliver", "task_deliver", "resolve", "task_resolve", "cancel", "config_apply", "pause", "resume", "autonomy_pause", "autonomy_resume", "recover", "storage_prune", "service", "token_create", "token_revoke",
 }
 
 type operatorTool struct {

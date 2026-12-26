@@ -59,6 +59,10 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Refused before --cancel stops it.
+	if source.Resolves != "" {
+		return fmt.Errorf("task %s resolves a conflict and cannot be submitted again; run goworker resolve %s", source.ID, source.Resolves)
+	}
 	switch source.Status {
 	case client.TaskPaused:
 		if !*cancel {

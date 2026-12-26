@@ -128,9 +128,74 @@ func mergeTree(ctx context.Context, project string, env []string, ours, theirs s
 	out, err := run(ctx, project, env, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs)
 	fields := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
 	if exitCode(err) == 1 && len(fields) > 1 {
-		return "", &workspaces.ConflictError{Files: fields[1:]}
+		return fields[0], &workspaces.ConflictError{Files: fields[1:]}
 	}
 	return fields[0], err
+}
+
+// MergeConflict commits the merge of the tip of branch into commit, conflict
+// markers included, with both as parents, and keeps it under a private ref.
+// The markers are labelled with commit and the tip. choices are the conflicting
+// files that have no markers. Without a conflict start is empty and nothing is
+// written.
+func (w *Workspace) MergeConflict(ctx context.Context, project, branch, commit, message string) (tip, start string, files, choices []string, err error) {
+	if tip, err = w.BranchTip(ctx, project, branch); err != nil {
+		return "", "", nil, nil, err
+	}
+	if done, err := isAncestor(ctx, project, commit, tip); err != nil || done {
+		return tip, "", nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	tree, err := mergeTree(ctx, project, nil, commit, tip)
+	conflict, ok := errors.AsType[*workspaces.ConflictError](err)
+	if !ok {
+		return tip, "", nil, nil, err
+	}
+	if start, err = commitTree(ctx, project, tree, message, commit, tip); err != nil {
+		return "", "", nil, nil, err
+	}
+	marked, err := w.Unresolved(ctx, project, start, commit, tip)
+	if err != nil {
+		return "", "", nil, nil, err
+	}
+	for _, file := range conflict.Files {
+		if !slices.Contains(marked, file) {
+			choices = append(choices, file)
+		}
+	}
+	_, err = run(ctx, project, nil, "update-ref", "--no-deref", "refs/goworker/resolve/"+start, start)
+	return tip, start, conflict.Files, choices, err
+}
+
+// Unresolved returns the files of commit that still have a conflict marker of
+// the merge of ours and theirs.
+func (*Workspace) Unresolved(ctx context.Context, project, commit, ours, theirs string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	out, err := run(ctx, project, nil, "grep", "--no-color", "-I", "-l", "-z", "-e", "^<<<<<<< "+ours, "-e", "^>>>>>>> "+theirs, commit, "--")
+	if exitCode(err) == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for name := range strings.SplitSeq(strings.TrimRight(string(out), "\x00"), "\x00") {
+		files = append(files, strings.TrimPrefix(name, commit+":"))
+	}
+	return files, nil
+}
+
+// CreateBranch creates branch at commit. One that is already there is fine.
+func (w *Workspace) CreateBranch(ctx context.Context, project, branch, commit string) error {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	_, err := run(ctx, project, nil, "update-ref", "--no-deref", branchRef(branch), commit, "")
+	if tip, tipErr := w.BranchTip(ctx, project, branch); tipErr == nil && tip == commit {
+		return nil
+	}
+	return err
 }
 
 // Checkout replaces path with a new workspace at commit that knows branch.

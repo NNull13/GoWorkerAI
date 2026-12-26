@@ -29,7 +29,9 @@ type Request struct {
 	// that cancelling the parent cancels it. It needs ParentAttempt.
 	WaitForChild bool
 	// Branch pins an internal child to the parent revision and snapshot.
-	Branch  *tasks.BranchStart
+	Branch *tasks.BranchStart
+	// Resolve makes the task one that resolves the conflicts of BaseTaskID.
+	Resolve *tasks.ConflictResolution
 	Trigger *TriggerAdmission
 	// Mailbox posts the child's transitions to its parent even while the
 	// parent is not waiting. It is set for children that a wake step asks for,

@@ -218,6 +218,17 @@ func (c *Client) DeliverTask(ctx context.Context, id string, req DeliverTaskRequ
 	return call[Integration](ctx, &Client{http: &httpClient, tokenPath: c.tokenPath}, http.MethodPost, path+"/deliver", req, MaxDeliverTaskBytes)
 }
 
+// ResolveConflict returns the conflicts of a task's delivery to the team: it
+// queues a task of the same workflow that resolves them and returns it.
+// Repeating it returns that task, with Deduplicated set.
+func (c *Client) ResolveConflict(ctx context.Context, id string, req ResolveConflictRequest) (Task, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Task{}, err
+	}
+	return call[Task](ctx, c, http.MethodPost, path+"/resolve", req, MaxResolveConflictBytes)
+}
+
 // ListApprovals returns pending approvals.
 func (c *Client) ListApprovals(ctx context.Context) (ApprovalList, error) {
 	return call[ApprovalList](ctx, c, http.MethodGet, "/approvals", nil, 0)

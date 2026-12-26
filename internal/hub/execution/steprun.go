@@ -235,7 +235,7 @@ func (s *StepRun) prompt(instructions, access string) string {
 	if access == workflows.AccessReadOnly {
 		prior = s.Runner.withChangedFiles(step, prior)
 	}
-	if name := s.workflow.WorkName(s.task.Inputs); name != "" {
+	if name := s.workflow.WorkName(s.task.Inputs); name != "" && s.task.BaseTaskID == "" {
 		step.Prompt += prompts.Work
 	} else if s.inheritsChanges() {
 		step.Prompt += prompts.Branch

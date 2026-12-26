@@ -12,6 +12,7 @@ How to follow a task from submission to delivery in the terminal. If you have no
 | Read a change before you decide | `goworker diff TASK` |
 | Decide | `goworker approve TASK`, `goworker request-changes TASK --feedback "..."` or `goworker reject TASK --reason "..."` |
 | Merge finished work into your branch | `goworker deliver TASK` |
+| Give a conflicting delivery back to the team | `goworker resolve TASK` |
 | Know why a task failed | `goworker report TASK` |
 | Stop starting work, and go on | `goworker pause`, `goworker resume` |
 
@@ -37,6 +38,19 @@ On a terminal the commands answer with text and name the command to run next. In
 
 `goworker list --commit COMMIT` finds the task of a delivered commit. It needs at least 7 characters.
 
+## Conflicting deliveries
+
+`goworker resolve TASK [--into BRANCH]` gives a finished task whose work conflicts with a branch back to the team. `BRANCH` is by default the one of the last delivery. It queues a new task of the same workflow, with the same inputs and acceptance criteria, whose copy holds the approved work merged with the branch, conflict markers included. The agents are told which files conflict and to keep the intent of both sides. The new task passes the same checks, reviews and approvals as any other. `goworker status` shows `resolves` on the new task and `resolved by` on the original.
+
+No branch moves until you run `goworker deliver NEWTASK`, also under `rails.git.integrate`: a resolution is never delivered automatically. Its work has the history of the target, so it lands with `--merge` and with `--squash`. With `--merge` the history also has the intermediate commit with the markers.
+
+- Running the command again returns the same task while that task can still be delivered.
+- When the work merges cleanly, or was already delivered, the command says so and creates nothing.
+- If the new task fails, or is rejected or cancelled, run `goworker resolve TASK` again for a fresh one. It cannot be resubmitted or retried, because the copy would lack the merge. Recover an interrupted one with `goworker recover keep` or `discard`, then run `goworker resolve TASK`.
+- If the branch moves again, the new task goes on with the merge it started with. When its own delivery conflicts, run `goworker resolve NEWTASK`.
+- An approval of a change that still has conflict markers is blocked, so approving it needs a reason. Work with markers is never delivered: run `goworker resolve TASK` again.
+- A file that was deleted or renamed on one side, or is binary, has no markers. The agents decide what it becomes, and the approval asks a person to check it. A workflow without an approval asks nobody, so read `goworker diff` before you deliver.
+
 ## Paused tasks
 
 | Reason | Meaning | What to do |
@@ -55,7 +69,7 @@ On a terminal the commands answer with text and name the command to run next. In
 | `failure`, task `failed` | A step or the check failed. | Read `goworker report TASK` and `goworker logs TASK`. Then `goworker resubmit TASK`, or `goworker handle TASK --note "..."` to dismiss it. |
 | `failure`, "not allowed to read the project folder" | The system keeps the daemon out of that folder. macOS protects Documents, Desktop and Downloads. | Allow it in System Settings, Privacy & Security, Files and Folders, or move the project. Restart the daemon and run `goworker resubmit TASK`. |
 | `failure`, task `interrupted` | The daemon could not finish the task safely, or was killed four times in the same step. Its workspace is kept and its project is held: no other task of the project starts. | `goworker recover show TASK`, then `goworker recover retry TASK`, `keep` or `discard`. |
-| `delivery` | The merge conflicted, its check failed, or changes in your checkout of the target are in the way. The target did not move. | Fix it and repeat `goworker deliver TASK`. For a conflict, merge the task branch into the target in your checkout with git and resolve it there. Or dismiss it with `goworker handle TASK --note "..."`. |
+| `delivery` | The merge conflicted, its check failed, or changes in your checkout of the target are in the way. The target did not move. | Fix it and repeat `goworker deliver TASK`. For a conflict, [give it back to the team](#conflicting-deliveries) with `goworker resolve TASK`, or merge the task branch into the target in your checkout with git and resolve it there. The item leaves the list while a task resolves it. Or dismiss it with `goworker handle TASK --note "..."`. |
 | `trigger` | A trigger cannot read its mailbox, repository or branch, so nothing starts from it. | The reason says why. For a mailbox, create a new app password and run `goworker triggers password ID`. For GitHub, run `gh auth login`. |
 | `coordinator` | A coordinator used every wake it may and keeps waiting. | `goworker status TASK`, or `goworker cancel TASK --tree` to stop it and its tasks. |
 | `autonomy_paused` | Unattended work is stopped. | `goworker autonomy resume` |

@@ -367,7 +367,8 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 	}
 	var inbox client.Inbox
 	get("/inbox", &inbox)
-	want := []string{"goworker deliver " + task.ID + ` --into 'it'\''s' --squash --keep-branch`, "goworker handle " + task.ID + ` --note "..."`}
+	want := []string{"goworker deliver " + task.ID + ` --into 'it'\''s' --squash --keep-branch`,
+		"goworker resolve " + task.ID + ` --into 'it'\''s'`, "goworker handle " + task.ID + ` --note "..."`}
 	if len(inbox.Items) != 1 || inbox.Items[0].Kind != client.InboxDelivery || inbox.Items[0].TaskID != task.ID ||
 		inbox.Items[0].Reason == "" || !slices.Equal(inbox.Items[0].Conflicts, []string{"a.go"}) || !slices.Equal(inbox.Items[0].NextActions, want) {
 		t.Fatalf("inbox = %+v", inbox)

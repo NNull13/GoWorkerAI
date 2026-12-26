@@ -43,6 +43,8 @@ type Deliverer struct {
 	GitLock    *sync.Mutex
 	// Stopping ends when the hub stops, and with it the deliveries of requests.
 	Stopping context.Context
+	// Admit queues the tasks that resolve conflicts.
+	Admit func(context.Context, storage.Request) (tasks.Task, bool, error)
 	// RetryEvery is the wait before an outcome that was not stored is written again.
 	RetryEvery time.Duration
 	// Background tracks automatic deliveries, which outlive their attempt.
@@ -81,6 +83,9 @@ type integrator interface {
 	Checkout(ctx context.Context, project, path, commit, branch string) error
 	Land(ctx context.Context, project, branch, tip, commit string) error
 	DeleteBranch(ctx context.Context, project, branch, commit string) error
+	MergeConflict(ctx context.Context, project, branch, commit, message string) (tip, start string, files, choices []string, err error)
+	Unresolved(ctx context.Context, project, commit, ours, theirs string) ([]string, error)
+	CreateBranch(ctx context.Context, project, branch, commit string) error
 }
 
 // WorkspaceCreated is the data of a workspace_created event.
@@ -192,6 +197,14 @@ func (h *Deliverer) DeliverInto(ctx context.Context, task tasks.Task, req client
 // defaultTarget returns the first branch of the integrate rule, else the
 // branch the task's workspace started from, else "".
 func (h *Deliverer) defaultTarget(ctx context.Context, id string, rails workflows.Rails) (string, error) {
+	// A resolution goes into the branch that it was made for.
+	resolution, err := h.resolutionByID(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if resolution != nil {
+		return resolution.Into, nil
+	}
 	if rule := rails.Git.Integrate; rule != nil {
 		return rule.Into[0], nil
 	}
@@ -334,6 +347,9 @@ func (h *Deliverer) MergeTask(ctx context.Context, d delivery) (tip, merged stri
 	}
 	h.GitLock.Lock()
 	defer h.GitLock.Unlock()
+	if err := h.checkResolved(ctx, d); err != nil {
+		return "", "", err
+	}
 	tip, merged, err = d.Git.Merge(ctx, d.project.Root, d.Into, d.task.Delivery.Commit, message, d.Method == workflows.IntegrateSquash)
 	if err == nil && merged != tip {
 		_, err = d.Git.CheckTarget(ctx, d.project.Root, d.Into, merged)
@@ -479,7 +495,7 @@ func explainConflict(d delivery, err error) error {
 	if _, ok := errors.AsType[*workspaces.ConflictError](err); !ok {
 		return err
 	}
-	return fmt.Errorf("%w; to resolve them, merge %s into %s in your checkout with git, then deliver again", err, d.task.Delivery.Branch, d.Into)
+	return fmt.Errorf("%w; to resolve them, merge %s into %s in your checkout with git, then deliver again, or return them to the team with goworker resolve %s --into %s", err, d.task.Delivery.Branch, d.Into, d.task.ID, d.Into)
 }
 
 // RecordDelivery records a delivery event, dropping conflicts from the end to

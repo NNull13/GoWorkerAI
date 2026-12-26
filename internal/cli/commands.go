@@ -66,6 +66,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return handleTask(ctx, c, args[1:])
 	case "deliver":
 		return deliverTask(ctx, c, args[1:])
+	case "resolve":
+		return resolveConflict(ctx, c, args[1:])
 	case "approve", "reject":
 		return decide(ctx, c, args)
 	case "request-changes":

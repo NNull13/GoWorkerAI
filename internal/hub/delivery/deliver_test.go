@@ -34,6 +34,8 @@ type deliverFixture struct {
 	check func(workspace string) int
 	// work is what a task writes.
 	work string
+	// gate adds an approval of the work to the workflow.
+	gate bool
 	// noCheck publishes the project without a check.
 	noCheck bool
 }
@@ -51,6 +53,9 @@ func newDeliverFixture(t *testing.T, project, rails string) *deliverFixture {
 			return hubtest.FuncAgent(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
 				switch {
 				case name != checks.Adapter:
+					if f.work == "" {
+						return agents.Result{}, nil
+					}
 					return agents.Result{}, os.WriteFile(filepath.Join(step.Workspace, "shared"), []byte(f.work), 0o600)
 				case strings.Contains(step.Workspace, "deliveries"):
 					return agents.Result{ExitCode: f.check(step.Workspace)}, nil
@@ -70,9 +75,13 @@ func (f *deliverFixture) publish(t *testing.T, project, rails string) {
 	if f.noCheck {
 		check = ""
 	}
+	approval := ""
+	if f.gate {
+		approval = `,{"id":"ok","type":"approval","of":["write"]}`
+	}
 	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","rails":{%s},"projects":{"repo":{"root":%q%s%s}},
-		"profiles":{"agent":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":256}},"steps":[{"id":"write","type":"agent","profile":"agent"}]}}}`,
-		rails, f.root, check, project)
+		"profiles":{"agent":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":256}},"steps":[{"id":"write","type":"agent","profile":"agent"}%s]}}}`,
+		rails, f.root, check, project, approval)
 	expect := "none"
 	if active, err := f.Intake.Store.Active(t.Context()); err == nil {
 		expect = active.ID
