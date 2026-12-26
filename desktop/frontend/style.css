@@ -1038,6 +1038,7 @@ button.card-trigger:hover { border-color: var(--line-strong); color: var(--text)
 .step-kind-workflow { border-left-color: var(--blue-line); }
 .step-kind-approval { border-left-color: var(--amber-line); }
 .step-kind-decision { border-left-color: var(--violet-line); }
+.step-kind-parallel { border-left-color: var(--green-line); }
 .step-card-header {
   display: flex;
   align-items: center;
@@ -1422,6 +1423,7 @@ kbd {
 .flow-decision { --kind: var(--violet); --kind-bg: var(--violet-bg); --kind-line: var(--violet-line); }
 .flow-tool { --kind: var(--blue); --kind-bg: var(--blue-bg); --kind-line: var(--blue-line); }
 .flow-workflow { --kind: var(--blue); --kind-bg: var(--blue-bg); --kind-line: var(--blue-line); }
+.flow-parallel { --kind: var(--green); --kind-bg: var(--green-bg); --kind-line: var(--green-line); }
 .flow-approval { --kind: var(--amber); --kind-bg: var(--amber-bg); --kind-line: var(--amber-line); }
 .flow-name, .flow-who { overflow: hidden; max-width: 100px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .flow-name { margin-top: 3px; font-weight: 600; }
@@ -1432,8 +1434,10 @@ button:is(.flow-stop, .flow-tag) { cursor: pointer; border-radius: var(--r-s); }
 button.flow-tag { border-radius: var(--r-full); }
 button.flow-stop:hover .flow-disc { box-shadow: 0 0 0 4px color-mix(in srgb, var(--kind) 18%, transparent); }
 button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
+button.flow-tag.is-branch:hover { border-color: var(--green); }
 .flow-stop.is-picked .flow-disc { border-color: var(--kind); background: var(--kind); color: var(--bg); box-shadow: 0 0 0 4px color-mix(in srgb, var(--kind) 22%, transparent); }
 .flow-tag.is-picked { border-color: var(--violet); background: var(--violet-bg); color: var(--violet); }
+.flow-tag.is-branch.is-picked { border-color: var(--green); background: var(--green-bg); color: var(--green); }
 
 /* On a task the colour is the state, never the kind. */
 .is-live .flow-stop { --kind: var(--muted); --kind-bg: var(--surface); --kind-line: var(--line-strong); }
@@ -1492,6 +1496,7 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 /* While a step is open the rest steps back: same words, less contrast (7.4:1), no colour. */
 .flow-lines:has(.is-picked) .step-builder-card:not(.is-open, :hover, :focus-within) { --text: var(--muted); --kind: var(--muted); --kind-bg: transparent; --kind-line: var(--line); }
 .decision-path { padding-left: 16px; border-left-color: var(--violet-line); }
+.decision-path.parallel-branch { border-left-color: var(--green-line); }
 
 /* A part of a step: its name, one line of help, and what it holds. */
 .step-block { display: grid; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--line); }
@@ -1809,6 +1814,16 @@ span.connection-chips { display: contents; }
 .graph-slot > summary:hover, .graph-slot[open] > summary { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .graph-slot[open] { z-index: 6; }
 .graph-slot > .card-menu-items { right: auto; left: 0; transform: scale(var(--unzoom)); transform-origin: 0 0; }
+.graph-slot.is-last { width: auto; margin: 0; transform: translate(-50%, -50%); }
+.graph-slot.is-last > summary { width: auto; padding: 0 9px; border-radius: var(--r-full); font-size: var(--t-xs); white-space: nowrap; }
+.graph-branch-menu { position: absolute; width: 24px; height: 24px; }
+.graph-branch-menu[open] { z-index: 6; }
+.graph-branch-menu > summary { display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--surface); color: var(--muted); line-height: 1; cursor: pointer; }
+.graph-branch-menu > summary:hover, .graph-branch-menu[open] > summary { background: var(--hover); color: var(--text); }
+.graph-branch-menu > .card-menu-items { right: auto; left: 0; transform: scale(var(--unzoom)); transform-origin: 0 0; }
+.graph-add-branch { position: absolute; height: 24px; padding: 0 10px; border: 1px dashed var(--line-strong); border-radius: var(--r-full); background: var(--surface); color: var(--muted); font: inherit; font-size: var(--t-xs); line-height: 22px; white-space: nowrap; cursor: pointer; }
+.graph-add-branch:hover { border-color: var(--green); color: var(--text); }
+.is-placing :is(.graph-add-branch, .graph-branch-menu) { opacity: .2; }
 .is-placing .graph-slot { opacity: .2; }
 .is-placing .graph-slot.is-free { opacity: 1; }
 .is-placing .graph-slot.is-free > summary { border-color: var(--accent); color: var(--accent); }
@@ -1828,6 +1843,7 @@ span.connection-chips { display: contents; }
 .flow-panel .step-builder-card.is-open:has(.step-builder-card.is-picked) > .step-card-body > .decision-paths > :not(:has(.is-picked)),
 .flow-panel .decision-path:has(.is-picked) > .decision-path-head, .flow-panel .decision-path:has(.is-picked) > .decision-path-body > :not(.steps-builder-list),
 .flow-panel .decision-path:not(:has(.is-picked)) > .decision-path-body > :is(.steps-builder-list, .path-add-step) { display: none; }
+.flow-panel .decision-path.parallel-branch:not(:has(.is-picked)) > .decision-path-body > .path-add-step { display: block; }
 .flow-panel .step-builder-card, .flow-panel .step-builder-card.is-picked { margin: 0; border: 0; background: none; box-shadow: none; }
 .flow-panel .step-card-body { animation: none; }
 .flow-panel .input-row-main { grid-template-columns: minmax(80px, 1fr) minmax(80px, 100px) auto; }

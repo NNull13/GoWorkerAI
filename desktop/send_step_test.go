@@ -35,7 +35,7 @@ const choose = (node, value) => { node.value = value; node.onchange(); };
 const names = (node) => node.children.flatMap((one) => one.tag === "optgroup" ? one.children.map((item) => one.attributes.label + ": " + item.textContent) : one.textContent + (one.disabled ? " (off)" : ""));
 `
 
-var sendFiles = []string{"logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/member_role.js", "app/views/connections.js", "app/views/tools.js", "app/views/tool_editor.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/workflows.js"}
+var sendFiles = []string{"logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/member_role.js", "app/views/connections.js", "app/views/tools.js", "app/views/tool_editor.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/parallel_step.js", "app/views/workflows.js"}
 
 func runSendPage(t *testing.T, script string) {
 	t.Helper()

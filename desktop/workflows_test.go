@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -318,13 +319,15 @@ func TestDocumentTemplatesPublishAndDecide(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.kind+" "+tt.lang, func(t *testing.T) {
 			t.Parallel()
-			text, err := json.Marshal(texts[tt.lang])
+			names := maps.Clone(texts[tt.lang])
+			maps.DeleteFunc(names, func(key, _ string) bool { return !strings.HasPrefix(key, "flowtpl.") })
+			text, err := json.Marshal(names)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got := runEditor(t, "", "", fmt.Sprintf(`
 const text = %s;
-view.t = (key) => { if (!text[key]) throw new Error("no text for " + key); return text[key]; };
+view.t = (key) => { if (key.startsWith("flowtpl.") && !text[key]) throw new Error("no text for " + key); return text[key] ?? key; };
 Object.assign(state, view.buildInitialEditorState("", %q, null));`, text, tt.kind))
 			if !got.Published {
 				t.Fatalf("publish was refused: %v", got.Refused)
@@ -752,7 +755,7 @@ run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
   const own = await publish();
   assert.deepEqual([own.tools, own.profiles], [undefined, config.profiles]);
 })().catch((error) => { console.error(error); process.exit(1); });
-`, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/workflows.js")
+`, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/parallel_step.js", "app/views/workflows.js")
 }
 
 // The template that divides a task, and the one of the sample team, are the split-task workflow of

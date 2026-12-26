@@ -155,3 +155,31 @@ func TestValidationPath(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowFormKeepsTheBranches(t *testing.T) {
+	t.Parallel()
+	var cfg activeCatalog
+	if err := json.Unmarshal([]byte(`{"profiles":{"dev":{"timeout":"45m"}},"workflows":{"fix":{"steps":[
+  {"id":"route","type":"decision","paths":[{"name":"big","steps":[
+   {"id":"both","type":"parallel","on_failure":"continue","branches":[
+    {"name":"code","label":"The code","steps":[{"id":"ask","type":"decision","paths":[{"name":"yes","steps":[{"id":"code","type":"agent","profile":"dev"}]}]}]},
+    {"name":"docs","steps":[{"id":"docs","type":"agent","profile":"dev"}]}]}]}]},
+  {"id":"gate","type":"approval"}]}}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	resolveStepBudgets(&cfg)
+	steps := cfg.Workflows["fix"].Steps
+	if len(steps) != 3 || steps[1].ID != "both" || steps[1].OnFailure != "continue" || len(steps[1].In) != 1 || steps[2].ID != "gate" {
+		t.Fatalf("steps = %+v", steps)
+	}
+	want := []formParallel{
+		{Name: "code", Label: "The code", Steps: formSteps{
+			{ID: "ask", Kind: "decision", Paths: []formPath{{Name: "yes"}, {Name: "else"}}},
+			{ID: "code", Kind: "agent", Profile: "dev", Timeout: "45m", In: []formBranch{{Decision: "ask", Path: "yes"}}},
+		}},
+		{Name: "docs", Steps: formSteps{{ID: "docs", Kind: "agent", Profile: "dev", Timeout: "45m"}}},
+	}
+	if !reflect.DeepEqual(steps[1].Branches, want) {
+		t.Fatalf("branches = %+v, want %+v", steps[1].Branches, want)
+	}
+}

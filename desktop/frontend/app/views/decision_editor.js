@@ -14,9 +14,10 @@ function isElse(path) {
   return path.name === GoWorkerLogic.elsePath;
 }
 
-// pathTitle is how a person reads a path of the editor, also before it has a name.
+// pathTitle is how a person reads a path or a branch of the editor, also before it has a name.
 function pathTitle(decision, path) {
   if (path.title.trim()) return path.title.trim();
+  if (decision.branches) return t("flow.branch.untitled", { n: decision.branches.indexOf(path) + 1 });
   return isElse(path) ? t("paths.otherwise") : t("flow.path.untitled", { n: decision.paths.findIndex(({ uid }) => uid === path.uid) + 1 });
 }
 
@@ -92,13 +93,16 @@ function decisionPayload(step, stepPayload) {
 
 // ruleSources lists the fields that the rules of a decision can read: the values of the task and the
 // answers of the steps above. sure is false when a task can get to the decision without that answer.
+// What is inside a parallel branch is only for that branch.
 function ruleSources(decision) {
   const { inputs, steps } = workflowEditorState;
   const placed = GoWorkerLogic.placedSteps(steps);
   const at = placed.findIndex(({ step }) => step === decision);
+  const around = GoWorkerLogic.branchAround(placed[at]);
+  const near = (place) => [null, around].includes(GoWorkerLogic.branchAround(place)) && !place.step.branches?.includes(around);
   return [
     ...inputs.filter((field) => field.name.trim()).map((field) => ({ field, step: null, sure: true })),
-    ...placed.slice(0, at).flatMap((place) => place.step.outputFields
+    ...placed.slice(0, at).filter(near).flatMap((place) => place.step.outputFields
       // A rule separates the step from the field with a dot.
       .filter((field) => field.name.trim() && !field.name.includes(".") && field.kind !== "list")
       .map((field) => ({ field, step: place.step, sure: GoWorkerLogic.alwaysBefore(place, placed[at]) }))),
@@ -240,12 +244,12 @@ function decisionBody(decision, branches) {
 }
 
 // renameDecision gives a decision the ID that its name makes. An empty name keeps the ID it had.
-function renameDecision(decision, name) {
+function renameDecision(decision, name, base = "decision") {
   decision.name = name;
   const kept = decision.originalId && (!name.trim() || name.trim() === decisionName(decision.originalId));
   const others = GoWorkerLogic.placedSteps(workflowEditorState.steps).map(({ step }) => step).filter((step) => step !== decision);
   decision.id = kept ? decision.originalId
-    : GoWorkerLogic.freeId(GoWorkerLogic.idFromText(name) || "decision", new Set(others.map((step) => step.id)));
+    : GoWorkerLogic.freeId(GoWorkerLogic.idFromText(name) || base, new Set(others.map((step) => step.id)));
 }
 
 // unknownField chooses what happens when a value is missing. It shows only where one can be.
@@ -305,46 +309,67 @@ function pathCard(decision, path, branches) {
   taken.hidden = true;
   head.append(toggle, taken, cardMenu(t("flow.path.menu", { path: pathTitle(decision, path) }), pathMenu(decision, path)));
 
-  if (path.renaming || (!isElse(path) && !path.title)) {
-    const title = element("input", "path-title");
-    title.type = "text";
-    title.maxLength = 80;
-    title.autocomplete = "off";
-    title.placeholder = pathTitle(decision, { ...path, title: "" });
-    title.value = path.title;
-    title.oninput = () => {
-      path.title = title.value;
-      drawToggle();
-    };
-    title.onchange = () => {
-      path.renaming = false;
-      refreshDecisions();
-    };
-    body.append(flowField(t("flow.path.name"), title));
-  }
+  if (path.renaming || (!isElse(path) && !path.title)) body.append(flowField(t("flow.path.name"), pathNameField(decision, path, drawToggle)));
   if (!isElse(path)) body.append(...pathRules(decision, path));
 
-  const inside = [...branches, { step: decision, path }];
-  const steps = element("div", "steps-builder-list");
-  steps.append(...path.steps.map((step, index) => stepCard(step, path.steps, index, inside)));
-  const add = element("details", "path-add-step");
-  const bar = element("div", "add-step-bar");
-  const kinds = newStepKinds.filter((kind) => kind !== "decision" || inside.length < GoWorkerLogic.maxDecisionDepth);
-  bar.append(...kinds.map((kind) => flowButton("action-button add-step-btn", t(`workflows.steps.add_${kind}`), () => addStep(kind, path.steps))));
-  add.append(element("summary", "", t("flow.path.add_step")), bar);
-
-  const then = flowSelect(t("flow.then"), [["continue", t("flow.then.continue")], ["finish", t("flow.then.finish")]], path.finish ? "finish" : "continue", (value) => {
+  // Inside a parallel branch, a path that finishes only ends the branch.
+  const only = GoWorkerLogic.branchAround({ branches }) ? "_branch" : "";
+  const then = flowSelect(t("flow.then"), [["continue", t(`flow.then.continue${only}`)], ["finish", t(`flow.then.finish${only}`)]], path.finish ? "finish" : "continue", (value) => {
     path.finish = value === "finish";
     card.className = `decision-path${path.finish ? " is-finish" : ""}`;
     refreshDecisions();
   });
+  body.append(...laneSteps(path, [...branches, { step: decision, path }]), flowField(t("flow.then"), then), reviewWarning((gap) => gap.path === path || (!gap.path && gap.steps === path.steps)), pathProblem(path));
+  card.append(head, body);
+  return card;
+}
+
+// pathNameField is the name of a path or of a branch. draw writes it where it shows.
+function pathNameField(decision, path, draw) {
+  const title = element("input", "path-title");
+  title.type = "text";
+  title.maxLength = 80;
+  title.autocomplete = "off";
+  const written = path.title;
+  path.title = "";
+  title.placeholder = pathTitle(decision, path);
+  path.title = title.value = written;
+  title.oninput = () => {
+    path.title = title.value;
+    draw();
+  };
+  title.onchange = () => {
+    path.renaming = false;
+    refreshDecisions();
+  };
+  return title;
+}
+
+// laneSteps draws the steps of a path or of a branch, which is the last one of inside, and what adds one.
+function laneSteps(path, inside) {
+  const steps = element("div", "steps-builder-list");
+  steps.append(...path.steps.map((step, index) => stepCard(step, path.steps, index, inside)));
+  const add = element("details", "path-add-step");
+  const bar = element("div", "add-step-bar");
+  const kinds = newStepKinds.filter((kind) => kindFits(kind, inside.map(({ step }) => step)));
+  bar.append(...kinds.map((kind) => flowButton("action-button add-step-btn", t(`workflows.steps.add_${kind}`), () => addStep(kind, path.steps))));
+  add.append(element("summary", "", t("flow.path.add_step")), bar);
+  return [steps, add];
+}
+
+// kindFits says that a new step of a kind can go inside some steps: a decision not deeper than the daemon
+// allows, and a parallel step in no branch.
+function kindFits(kind, inside) {
+  if (kind === "parallel") return !inside.some((step) => step.branches);
+  return kind !== "decision" || inside.filter((step) => step.paths).length < GoWorkerLogic.maxDecisionDepth;
+}
+
+function pathProblem(path) {
   const problem = element("p", "field-error dynamic-field-error");
   problem.id = `path-error-${path.uid}`;
   problem.setAttribute("role", "alert");
   problem.hidden = true;
-  body.append(steps, add, flowField(t("flow.then"), then), reviewWarning((gap) => gap.path === path || (!gap.path && gap.steps === path.steps)), problem);
-  card.append(head, body);
-  return card;
+  return problem;
 }
 
 // pathMenu lists what a person can do with a path. The else path is always there, and always last.
@@ -778,12 +803,12 @@ function editsFiles(step) {
   return Object.entries(currentConfig?.team ?? {}).some(([name, member]) => member.role === step.role && canEditFiles(member.profile || name));
 }
 
-// reviewGaps finds the changes that reach the end of the task without a review. A workflow with no
-// decision may have them, as the daemon allows.
+// reviewGaps finds the changes that reach the end of the task without a review. Outside parallel
+// branches, a workflow with no decision may have them, as the daemon allows.
 function reviewGaps() {
   const { steps } = workflowEditorState;
-  if (!steps.some((step) => step.paths)) return [];
-  return GoWorkerLogic.missingReviews(steps, editsFiles);
+  const gaps = GoWorkerLogic.missingReviews(steps, editsFiles);
+  return steps.some((step) => step.paths) ? gaps : gaps.filter(({ branch }) => branch);
 }
 
 // reviewWarning warns of the gap that shows accepts, with one button that fixes it.
@@ -798,9 +823,9 @@ function reviewWarning(shows) {
     const gap = reviewGaps().find(shows);
     box.hidden = !gap;
     if (!gap) return;
-    const flow = workflowEditorState.steps;
-    text.textContent = t(gap.path ? "flow.review.path" : gap.steps === flow ? "flow.review.flow" : "flow.review.ends");
-    button.textContent = t(reviewPlace(gap) !== flow ? "flow.review.add_path" : gap.path ? "flow.review.add_below" : "flow.review.add_flow");
+    const flow = workflowEditorState.steps, below = reviewPlace(gap) === flow;
+    text.textContent = t(gap.path?.rules ? "flow.review.path" : gap.path ? "flow.review.branch" : gap.steps === flow ? "flow.review.flow" : "flow.review.ends");
+    button.textContent = t(!below ? (gap.path?.rules || !gap.path ? "flow.review.add_path" : "flow.review.add_branch") : gap.branch ? "flow.review.add_join" : gap.path ? "flow.review.add_below" : "flow.review.add_flow");
   };
   refresh();
   decisionRefreshers.push(refresh);
@@ -808,7 +833,7 @@ function reviewWarning(shows) {
 }
 
 // reviewPlace is the list whose end takes the review of a gap: where the ways of the task join, or
-// the path itself when no agent runs on every way, because a review needs one that always does.
+// the path itself when nothing to review runs on every way, because a review needs one that always does.
 function reviewPlace({ path, steps }) {
   // The review is there while the steps are read.
   const review = { type: "approval" };
@@ -816,7 +841,7 @@ function reviewPlace({ path, steps }) {
   const placed = GoWorkerLogic.placedSteps(workflowEditorState.steps);
   steps.pop();
   const at = placed.findIndex(({ step }) => step === review);
-  return placed.slice(0, at).some((place) => place.step.type === "agent" && GoWorkerLogic.alwaysBefore(place, placed[at])) ? steps : path.steps;
+  return placed.slice(0, at).some((place) => ["agent", "parallel"].includes(place.step.type) && GoWorkerLogic.alwaysBefore(place, placed[at])) ? steps : path.steps;
 }
 
 // ---- Moving, copying and deleting ----------------------------------------------
@@ -828,36 +853,41 @@ function allStepIds() {
 // placeOf finds the list that holds a step and its position there.
 function placeOf(step) {
   const lists = [workflowEditorState.steps, ...GoWorkerLogic.placedSteps(workflowEditorState.steps)
-    .flatMap((place) => (place.step.paths ?? []).map((path) => path.steps))];
+    .flatMap((place) => GoWorkerLogic.lanesOf(place.step).map((path) => path.steps))];
   const list = lists.find((steps) => steps.includes(step));
   return { list, index: list.indexOf(step) };
 }
 
 // decisionLevels counts how many decisions of a list hold each other.
 function decisionLevels(steps) {
-  return Math.max(0, ...steps.map((step) => step.paths ? 1 + decisionLevels(step.paths.flatMap((path) => path.steps)) : 0));
+  return Math.max(0, ...steps.map((step) => Number(Boolean(step.paths)) + decisionLevels(GoWorkerLogic.lanesOf(step).flatMap((path) => path.steps))));
 }
 
-// stepPlaces lists where a step can go: the end of the workflow, the end of a path, or right below a
-// decision. A decision never goes inside itself nor deeper than the daemon allows.
+// stepFits says that a step can go inside some others: never inside itself, nor where a decision or a
+// parallel step that it is or holds is not allowed.
+function stepFits(moved, inside) {
+  const levels = inside.filter((step) => step.paths).length + decisionLevels([moved]);
+  return !inside.includes(moved) && levels <= GoWorkerLogic.maxDecisionDepth && !(GoWorkerLogic.holdsParallel([moved]) && inside.some((step) => step.branches));
+}
+
+// stepPlaces lists where a step can go: the end of the workflow, the end of a path or a branch, or right
+// below the decision or the parallel step that holds it.
 function stepPlaces(moved) {
   const { steps } = workflowEditorState;
-  const room = GoWorkerLogic.maxDecisionDepth - decisionLevels([moved]);
-  const places = GoWorkerLogic.placedSteps(steps)
-    .filter(({ step, branches }) => step.paths && step !== moved && !branches.some((branch) => branch.step === moved))
-    .flatMap(({ step, branches }) => {
-      const { list, index } = placeOf(step);
-      return [
-        ...step.paths.map((path) => ({
-          depth: branches.length + 1, list: path.steps, index: path.steps.length,
-          name: t("paths.step", { decision: decisionTitle(step), path: pathTitle(step, path) }),
-        })),
-        { depth: branches.length, list, index: index + 1, name: t("flow.place.below", { decision: decisionTitle(step) }) },
-      ];
-    });
+  const places = GoWorkerLogic.placedSteps(steps).filter(({ step }) => GoWorkerLogic.lanesOf(step).length && step !== moved).flatMap(({ step, branches }) => {
+    const { list, index } = placeOf(step);
+    const around = branches.map((branch) => branch.step);
+    return [
+      ...GoWorkerLogic.lanesOf(step).map((path) => ({
+        inside: [...around, step], list: path.steps, index: path.steps.length,
+        name: t("paths.step", { decision: decisionTitle(step), path: pathTitle(step, path) }),
+      })),
+      { inside: around, list, index: index + 1, name: t("flow.place.below", { decision: decisionTitle(step) }) },
+    ];
+  });
   // Below the last decision is the end of the workflow.
-  const end = { depth: 0, list: steps, index: steps.length, name: t("flow.place.end") };
-  return [...places.filter(({ list, index }) => list !== steps || index < steps.length), end].filter(({ depth }) => depth <= room);
+  const end = { inside: [], list: steps, index: steps.length, name: t("flow.place.end") };
+  return [...places.filter(({ list, index }) => list !== steps || index < steps.length), end].filter(({ inside }) => stepFits(moved, inside));
 }
 
 function decisionTitle(step) {
@@ -865,7 +895,7 @@ function decisionTitle(step) {
 }
 
 function stepTitle(step) {
-  return step.paths ? decisionTitle(step) : step.id;
+  return step.paths || step.branches ? decisionTitle(step) : step.id;
 }
 
 // stepMenu offers to move, copy or remove a step.
@@ -918,6 +948,10 @@ function copySteps(steps, used, renamed) {
       copy.unknown = renamed.get(step.unknown) ?? "";
       copy.trying = newTry();
     }
+    if (step.branches) {
+      copy.name = decisionName(copy.id);
+      copy.branches = step.branches.map((branch) => ({ ...branch, uid: nextEditorUid(), steps: copySteps(branch.steps, used, renamed) }));
+    }
     return copy;
   });
 }
@@ -948,32 +982,37 @@ function copyPaths(paths, used, renamed) {
   });
 }
 
+// deletePath takes away a path of a decision, or a branch of a parallel step.
 function deletePath(decision, path, opener) {
+  const lanes = GoWorkerLogic.lanesOf(decision);
   const remove = (kept) => {
     const { list, index } = placeOf(decision);
     list.splice(index + 1, 0, ...kept);
-    decision.paths.splice(decision.paths.indexOf(path), 1);
+    lanes.splice(lanes.indexOf(path), 1);
     if (decision.unknown === path.uid) decision.unknown = "";
     cleanStepRefs(workflowEditorState.steps);
     renderEditorSteps();
     focusFlow(decision.uid, ".path-toggle");
     announceFlow(t("flow.deleted", { name: pathTitle(decision, path) }));
   };
-  askAboutSteps({ title: t("flow.path.delete_title", { path: pathTitle(decision, path) }), steps: path.steps, opener, remove });
+  const title = decision.branches ? t("flow.branch.delete_title", { branch: pathTitle(decision, path) }) : t("flow.path.delete_title", { path: pathTitle(decision, path) });
+  askAboutSteps({ title, steps: path.steps, keep: t(decision.branches ? "flow.branch.keep" : "flow.delete.keep"), opener, remove });
 }
 
+// deleteDecision takes away a decision or a parallel step, with what it holds.
 function deleteDecision(decision, opener) {
-  const steps = decision.paths.flatMap((path) => path.steps);
+  const steps = GoWorkerLogic.lanesOf(decision).flatMap((path) => path.steps);
   const remove = (kept) => {
     const { list, index } = placeOf(decision);
     removeStep(list, index, kept);
     announceFlow(t("flow.deleted", { name: decisionTitle(decision) }));
   };
-  askAboutSteps({ title: t("flow.decision.delete_title", { decision: decisionTitle(decision) }), steps, opener, remove });
+  const title = decision.branches ? t("flow.parallel.delete_title", { name: decisionTitle(decision) }) : t("flow.decision.delete_title", { decision: decisionTitle(decision) });
+  askAboutSteps({ title, steps, keep: t(decision.branches ? "flow.parallel.keep" : "flow.delete.keep"), opener, remove });
 }
 
-// askAboutSteps never drops the steps of what goes away without asking.
-function askAboutSteps({ title, steps, opener, remove }) {
+// askAboutSteps never drops the steps of what goes away without asking. keep names what saves them.
+function askAboutSteps({ title, steps, keep, opener, remove }) {
   if (steps.length === 0) {
     remove([]);
     return;
@@ -981,7 +1020,7 @@ function askAboutSteps({ title, steps, opener, remove }) {
   openFlowDialog({
     title, opener,
     text: tn("flow.delete.steps", { count: GoWorkerLogic.placedSteps(steps).length }),
-    actions: [["action-primary", t("flow.delete.keep"), () => remove(steps)], ["action-danger", t("flow.delete.all"), () => remove([])]],
+    actions: [["action-primary", keep, () => remove(steps)], ["action-danger", t("flow.delete.all"), () => remove([])]],
   });
 }
 

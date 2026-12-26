@@ -16,8 +16,15 @@ function sendToEditor(step) {
 
 // syncSendStep gives the step the answers that come back. A field that stays is still the same one.
 function syncSendStep(step) {
-  const back = step.wait ? [["succeeded", "integer"], ["failed", "integer"], ["ok", "boolean"], ...(step.forEach ? [] : ["task", "status", "branch", "result"].map((name) => [name, "string"]))] : [];
-  step.outputFields = [["total", "integer"], ...back].map(([name, type]) => ({ ...schemaToEditorField(name, { type, required: true, max_bytes: maxStepAnswer }), uid: step.outputFields.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
+  const back = !step.wait ? batchResults.slice(0, 1) : step.forEach ? batchResults : [...batchResults, ...["task", "status", "branch", "result"].map((name) => [name, "string"])];
+  step.outputFields = batchFields(back, step.outputFields);
+}
+
+// What comes back from the tasks that a step waited for, or from the branches of a parallel step.
+const batchResults = [["total", "integer"], ["succeeded", "integer"], ["failed", "integer"], ["ok", "boolean"]];
+
+function batchFields(results, before) {
+  return results.map(([name, type]) => ({ ...schemaToEditorField(name, { type, required: true, max_bytes: maxStepAnswer }), uid: before.find((field) => field.name === name)?.uid ?? nextEditorUid() }));
 }
 
 // sendInputs lists what the workflow that gets the work asks for. The kinds must be the same ones.

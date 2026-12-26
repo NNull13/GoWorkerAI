@@ -60,7 +60,7 @@ const { context, $ } = makeWindow();
 context.spanText = (ms) => ms / 1000 + "s";
 context.cancellableStatuses = new Set(["running"]);
 context.waitsToStart = () => false;
-context.GoWorkerLogic = { stepPosition: () => ({}), takenPaths: () => ({}) };
+context.GoWorkerLogic = { stepPosition: () => ({}), takenPaths: () => ({}), workflowSteps: () => [] };
 vm.runInContext('var shownTaskId = "t_1", currentSnapshot = {tasks: [{id: "t_1", status: "succeeded"}]};', context);
 const source = fs.readFileSync(process.argv[1], "utf8");
 vm.runInContext(source.slice(source.indexOf("function updateSummaryTimes"), source.indexOf("// detailKinds are")), context);
@@ -161,5 +161,35 @@ show(children, false);
 assert.equal($("mission-confirm").hidden, true, "there is nothing left to ask");
 $("cancel-task-button").onclick();
 assert.deepEqual(requests, ["./tasks/p/cancel"]);
+`, "logic.js", "i18n.js", "app/ui.js", "app/views/task.js")
+}
+
+// A parallel step lists its branches by label, with who works on each, and a branch says what it is part of.
+func TestBranchesOnTheTask(t *testing.T) {
+	t.Parallel()
+	runNode(t, sentPage+`
+for (const [lang, waiting, ended, conflict, failed, heading] of [
+  ["en", /Waiting for 1 of 3 branches/, /3 of 3 branches ended well/, /^Code and Docs changed the same part of a\.go\. Nothing was lost: .*its own Git branch: goworker\/t1, goworker\/t2\.$/, /^1 of the 3 branches did not end well\.$/, /^At the same time: Send /],
+  ["es", /Espera 1 de 3 ramas/, /3 de 3 ramas termin/, /^Code y Docs cambiaron la misma parte de a\.go\. No se perdió nada: .*su propia rama de Git: goworker\/t1, goworker\/t2\.$/, /^1 de las 3 ramas no termin/, /^Al mismo tiempo: Send /],
+]) {
+  const { context, $, show, task, words, requests, plan } = sentPage(lang);
+  const branch = (name, label) => ({ name, label, steps: [{ id: "do-" + name, type: "agent" }] });
+  context.currentSnapshot.workflows.plan.steps = [{ id: "send", type: "parallel", branches: [branch("code", "The code"), branch("docs"), branch("tests")] }];
+  context.taskEvents.set("a", [{ seq: 1, kind: "member_assigned", step: 0, at: "2026-12-26T01:00:00Z", data: { member: "ada" } }]);
+  context.stepKindLabel = (kind) => context.t("workflows.step.kind." + kind);
+  const branches = [task("a", "running", { workflow: "plan · The code" }), task("b", "succeeded", { workflow: "plan · docs" }), task("c", "succeeded", { workflow: "plan · tests" })];
+  show(branches);
+  const text = words($("task-sent"));
+  assert.match(text, waiting);
+  assert.match(text, heading);
+  assert.match(text, /running The code a .*ada.* succeeded docs b succeeded tests c$/);
+  $("task-sent").children[0].children[2].children[0].children[1].onclick();
+  assert.deepEqual(requests.splice(0), ["open a"]);
+  const says = (reason, of = plan) => { Object.assign(context, { reason, of }); return vm.runInContext("reasonText(reason, of)", context); };
+  assert.match(says("branch_conflict: code (goworker/t1) and docs (goworker/t2) changed a.go; branch work: code (goworker/t1), docs (goworker/t2)"), conflict);
+  assert.match(says("sent_task_failed: 1 of 3 tasks failed (a)"), failed);
+  show(branches.map((one) => ({ ...one, status: "succeeded" })));
+  assert.match(words($("task-sent")), ended);
+}
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/task.js")
 }

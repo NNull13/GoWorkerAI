@@ -7,16 +7,17 @@ User-visible changes on `develop`.
 - Set up the team and workflows before connecting a repository. A new or reset daemon shows the first-run guide again, with your language and notification preferences preserved.
 - On first run, start with a sample team and choose its ready workflows, or start Empty with just the projects you chose.
 - Add triggers inside the workflow they start. The Triggers overview shows their status and history and opens the owning workflow for editing.
-- Workflow steps can send one task or a list of tasks to another workflow, wait for the results, and pass them to later steps. The starter template includes a `split-task` workflow.
+- Workflow steps can send one task or a list of tasks to another workflow, wait for the results, and pass them to later steps. A configuration in which workflows would start each other without end, through these steps and triggers, is not published. The starter template includes a `split-task` workflow.
 - **+ Send to a workflow** adds that step from the editor: choose the workflow, one task or one for each of a list, and what each task receives. Data with the same name goes by itself. When no step answers a list, **Ask an agent for a list** adds the agent. The workflows that cannot get the work say why. A size, a choice or a missing part that does not match what the other workflow takes shows next to its field.
 - New template **Split a task**: an agent divides a request into tasks, and each one goes to the workflow you choose. The sample team includes it, ready to use, when it has a reviewer.
 - An agent can answer a **list** in the editor: how many items it has at most, and what each one holds.
 - The page of a task shows the tasks that a step sent, how each one goes and who works on it, and **Waiting for 2 of 5 tasks**. A task that another one sent says which one it is part of, and a cancel lists the tasks that stop with it before it does anything.
 - What the daemon refuses in a workflow or a member shows next to its field, in words. Before, it was at the top with its code and its place in the file.
 - **Parallel branches** in a workflow: a step of type `parallel` runs two to eight branches at the same time, each in its own workspace, and combines their changes before the next step. If two branches change the same lines, the task stops and says where each work is.
-
-- Workflow steps can send one task or a list of tasks to another workflow, wait for the results, and pass them to later steps. A configuration in which workflows would start each other without end, through these steps and triggers, is not published. The starter template includes a `split-task` workflow.
-
+- **+ At the same time** adds those branches from the editor of a workflow, side by side in the graph. Each one has its name and its steps, and the editor says when one changes files with no review, and when they will take turns.
+- New template **Review from several angles**: three agents look at a pull request at the same time, for correctness, security and tests, one sums up what they found, and you approve.
+- The page of a task shows its branches, how each one goes and who works on it, and **Waiting for 1 of 3 branches**. When two of them change the same part of a file, it says which ones and where the work of each one is.
+- The editor of a workflow refuses to send a value that may be missing where the other workflow always needs one, as the daemon does.
 - A team where nobody can launch tasks is valid, so whoever starts Empty adds members, workflows and projects in any order from the window. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow. The editor of a workflow offers to let the coordinator launch it.
 - The templates **Fix a problem** and **Write tests** leave out the check step when no project has a test command. Before, the workflow could not be published until you removed it.
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.

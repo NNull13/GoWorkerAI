@@ -64,7 +64,7 @@ function storyRound(task, runs, round, numbered) {
   const back = runs.findLast((run) => run.round === round && run.reason && ["back", "failed"].includes(run.state));
   if (back) {
     const why = element("p", `story-why tone-${back.state === "back" ? "amber" : "red"}`);
-    why.append(icon(back.state), proseNode(reasonText(back.reason)));
+    why.append(icon(back.state), proseNode(reasonText(back.reason, task)));
     row.append(why);
   }
   if (runs[storyRun]?.round === round) row.append(storyActivity(task, runs[storyRun]));
@@ -78,8 +78,8 @@ function storyActivity(task, run) {
     box.append(element("p", "", t("story.handed")), element("pre", "", JSON.stringify(JSON.parse(run.text), null, 2)));
     return box;
   }
-  if (run.kind === "workflow") {
-    box.append(element("p", "", t("story.sent")), sentResults(run.text));
+  if (run.kind === "workflow" || run.kind === "parallel") {
+    box.append(element("p", "", t(run.kind === "parallel" ? "story.branches" : "story.sent")), sentResults(run.text));
     return box;
   }
   const inside = (taskEvents.get(task.id) ?? []).filter((event) => {
@@ -103,15 +103,16 @@ function storyActivity(task, run) {
   return box;
 }
 
-// sentResults shows what came back from the tasks that a workflow step sent: how each one ended, and what it says.
+// sentResults shows what came back from the tasks that a workflow step sent, or from the branches of a
+// parallel step: how each one ended, and what it says.
 // An answer with fields comes as JSON alone, and reads as the ones of an agent.
 function sentResults(output) {
   const list = element("ol", "sent-results");
-  for (const { id, title, status, reason, result } of JSON.parse(output).tasks ?? []) {
+  for (const { id, title, branch_name: branch, status, reason, result } of JSON.parse(output).tasks ?? []) {
     const row = element("li");
     const known = currentSnapshot.tasks.find((task) => task.id === id);
     const head = element("div", "task-child");
-    head.append(...(status ? [badge(status)] : []), known ? taskLinkButton(known) : element("strong", "", title || id), element("code", "", id));
+    head.append(...(status ? [badge(status)] : []), known ? taskLinkButton(known, branch && title) : element("strong", "", title || id), element("code", "", id));
     row.append(head, ...(reason && status !== "succeeded" ? [proseNode(reasonText(reason))] : []), ...(result ? answerNodes(/^\{[^]*\}$/.test(result) ? `\`\`\`json\n${result}\n\`\`\`` : result) : []));
     list.append(row);
   }

@@ -25,12 +25,19 @@ type activeCatalog struct {
 // resolveStepBudgets copies each agent profile's timeout onto the workflow
 // steps that use it, so the browser can compare a step's running time with its budget.
 func resolveStepBudgets(cfg *activeCatalog) {
-	for _, form := range cfg.Workflows {
-		for i := range form.Steps {
-			if profile, ok := cfg.Profiles[form.Steps[i].Profile]; ok {
-				form.Steps[i].Timeout = profile.Timeout
+	var resolve func(formSteps)
+	resolve = func(steps formSteps) {
+		for i := range steps {
+			if profile, ok := cfg.Profiles[steps[i].Profile]; ok {
+				steps[i].Timeout = profile.Timeout
+			}
+			for _, branch := range steps[i].Branches {
+				resolve(branch.Steps)
 			}
 		}
+	}
+	for _, form := range cfg.Workflows {
+		resolve(form.Steps)
 	}
 }
 
@@ -63,6 +70,15 @@ type formStep struct {
 	In []formBranch `json:"in,omitempty"`
 	// Paths are the ways out of a decision step.
 	Paths []formPath `json:"paths,omitempty"`
+	// Branches are what a parallel step does at the same time. Each one is a
+	// task of its own, so its steps are not in the counter of this workflow.
+	Branches []formParallel `json:"branches,omitempty"`
+}
+
+type formParallel struct {
+	Name  string    `json:"name"`
+	Label string    `json:"label,omitempty"`
+	Steps formSteps `json:"steps"`
 }
 
 type formBranch struct {

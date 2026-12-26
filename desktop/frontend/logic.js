@@ -1,7 +1,20 @@
 "use strict";
 
 (function (root) {
+  // branchOf reads the name that the daemon gives to the workflow of a parallel branch, as {workflow,
+  // label}, or gives null for any other task. No name of a workflow has a space.
+  function branchOf(task) {
+    const [workflow, ...label] = String(task?.workflow ?? "").split(" · ");
+    return label.length ? { workflow, label: label.join(" · ") } : null;
+  }
+
+  // taskTitle names a task. Every branch has the data of its task, so its label tells them apart.
   function taskTitle(task) {
+    const branch = branchOf(task);
+    return branch ? `${branch.label} · ${ownTitle({ ...task, workflow: branch.workflow })}` : ownTitle(task);
+  }
+
+  function ownTitle(task) {
     const summary = task.inputs?.summary;
     const boardId = task.inputs?.board_id;
     const hasSummary = typeof summary === "string" && summary.trim();
@@ -594,13 +607,41 @@
     return found;
   }
 
+  // workflowSteps lists the steps that a task goes through: those of its workflow, or those of the
+  // parallel branch that it is. Two branches with the same label and other steps cannot be told apart.
+  function workflowSteps(workflows, name) {
+    const branch = branchOf({ workflow: name });
+    if (!branch) return workflows?.[name]?.steps;
+    const named = (workflows?.[branch.workflow]?.steps ?? []).flatMap((step) => step.branches ?? []).filter((one) => (one.label || one.name) === branch.label);
+    return named.length === 1 ? named[0].steps : undefined;
+  }
+
+  // branchStates maps the steps of the branches of a task to their states: those of the tasks that do
+  // them, or the one of the parallel step when the window does not know them.
+  function branchStates({ steps, states, batches, taken }) {
+    const inside = {};
+    for (const step of (steps ?? []).filter(({ branches }) => branches)) {
+      const sent = batches.find((batch) => batch.step === step.id);
+      for (const [index, branch] of step.branches.entries()) {
+        const task = sent?.tasks[index];
+        const own = task?.status ? stepProgress(branch.steps, task.step, task.status, {}, taken(task)) : [];
+        const rest = states[step.id] === "skipped" ? "skipped" : states[step.id] === "done" ? "done" : "pending";
+        for (const { id } of branch.steps) inside[id] = own.find((entry) => entry.id === id)?.state ?? rest;
+      }
+    }
+    return inside;
+  }
+
   // sentBatches lists what the workflow steps of a task sent, the last batch of each step, with the
-  // tasks that the window knows. waits says that the step goes on only when they end.
+  // tasks that the window knows. waits says that the step goes on only when they end. A parallel step
+  // sends its branches: branches has their names, in the order of the tasks.
   function sentBatches({ task, tasks, events, workflows }) {
-    const steps = expandSteps(workflows?.[task.workflow]?.steps);
+    const steps = expandSteps(workflowSteps(workflows, task.workflow));
     const batches = new Map();
     for (const { kind, step, data } of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
-      if (kind === "tasks_sent" && data?.step) batches.set(data.step, { step: data.step, target: steps[step]?.workflow ?? "", waits: data.wait === true, ids: data.tasks ?? [] });
+      if (kind !== "tasks_sent" || !data?.step) continue;
+      const { workflow = "", branches } = steps[step] ?? {};
+      batches.set(data.step, { step: data.step, target: workflow, waits: data.wait === true, ids: data.tasks ?? [], ...(branches && { branches: branches.map((branch) => branch.label || inputLabel(branch.name)) }) });
     }
     return [...batches.values()].map(({ ids, ...batch }) => {
       const sent = ids.map((id) => (tasks ?? []).find((item) => item.id === id) ?? { id });
@@ -1247,7 +1288,7 @@
   }
 
   function nextStepId(kind, existingSteps = []) {
-    const base = { agent: "agent", check: "check", approval: "review", decision: "decision", tool: "tool", workflow: "send" }[kind] ?? "step";
+    const base = { agent: "agent", check: "check", approval: "review", decision: "decision", tool: "tool", workflow: "send", parallel: "parallel" }[kind] ?? "step";
     const used = new Set();
     if (existingSteps instanceof Set) {
       for (const item of existingSteps) used.add(String(item));
@@ -1275,15 +1316,30 @@
 
   // ---- Decisions in the flow editor ----------------------------------------------
   // A decision step of the editor holds its paths in order, the else path last, and each path its
-  // steps and whether it finishes the task.
+  // steps and whether it finishes the task. A parallel step holds its branches, and each one its steps.
 
-  // placedSteps lists the steps in the order of the daemon, where the steps of a path follow their
-  // decision. branches are the paths around a step, the outermost first.
+  // lanesOf lists what a step holds: the paths of a decision, or the branches of a parallel step.
+  function lanesOf(step) {
+    return step.paths ?? step.branches ?? [];
+  }
+
+  // placedSteps lists the steps in the order of the daemon, where the steps of a path or of a branch
+  // follow the step that holds them. branches are the paths around a step, the outermost first.
   function placedSteps(steps, branches = []) {
     return (steps ?? []).flatMap((step) => [
       { step, branches },
-      ...(step.paths ?? []).flatMap((path) => placedSteps(path.steps, [...branches, { step, path }])),
+      ...lanesOf(step).flatMap((path) => placedSteps(path.steps, [...branches, { step, path }])),
     ]);
+  }
+
+  // branchAround is the parallel branch that holds a placed step, or null. No branch holds another one.
+  function branchAround({ branches }) {
+    return branches.find(({ step }) => step.branches)?.path ?? null;
+  }
+
+  // holdsParallel reports whether some of the steps, or one that they hold, has branches.
+  function holdsParallel(steps) {
+    return placedSteps(steps).some(({ step }) => step.type === "parallel");
   }
 
   // passes reports whether some task that takes the path goes on below its decision.
@@ -1292,11 +1348,12 @@
   }
 
   // leaves reports whether accepts agrees with each branch that earlier leaves on the way to later.
-  // A step in another path of the same decision never runs after it.
+  // A step in another path of the same decision never runs after it, and nobody outside a parallel
+  // branch reads what is inside. Nobody reads the step that it is part of.
   function leaves(earlier, later, accepts) {
-    return earlier.branches.every(({ step, path }, depth) => {
+    return later.branches.every(({ step }) => step !== earlier.step) && earlier.branches.every(({ step, path }, depth) => {
       const at = later.branches[depth];
-      return at?.path === path || (at?.step !== step && accepts(step, path));
+      return at?.path === path || (at?.step !== step && !step.branches && accepts(step, path));
     });
   }
 
@@ -1313,9 +1370,12 @@
 
   // missingReviews finds where a task can end with changes that nobody reviewed. path is the one that
   // makes them, null for the steps outside every decision, and steps is the list that ends the task.
+  // branch says that the path is a parallel branch, or inside one.
   function missingReviews(steps, edits) {
     const missing = [];
-    const walk = (list, path, before) => {
+    const inBranches = new Set();
+    // branch is what a path that finishes leaves pending when it only ends a branch.
+    const walk = (list, path, before, branch = null) => {
       let pending = before;
       for (const step of list) {
         if (step.type === "approval") {
@@ -1323,19 +1383,27 @@
         } else if (step.paths) {
           const after = new Set();
           for (const inner of step.paths) {
-            const left = walk(inner.steps, inner, pending);
-            if (inner.finish) report(left, inner.steps);
-            else for (const source of left) after.add(source);
+            if (branch) inBranches.add(inner);
+            const left = walk(inner.steps, inner, pending, branch);
+            if (inner.finish && !branch) report(left, inner.steps);
+            else for (const source of left) (inner.finish ? branch : after).add(source);
           }
           pending = after;
-        } else if (edits(step)) {
-          pending = new Set([...pending, path]);
+        } else {
+          const own = edits(step) ? [path] : [];
+          // A review inside a branch is only for the changes of that branch.
+          for (const inner of step.branches ?? []) {
+            inBranches.add(inner);
+            const ended = new Set();
+            own.push(...walk(inner.steps, inner, new Set(), ended), ...ended);
+          }
+          if (own.length) pending = new Set([...pending, ...own]);
         }
       }
       return pending;
     };
     const report = (sources, end) => {
-      for (const path of sources) missing.push({ path, steps: end });
+      for (const path of sources) missing.push({ path, steps: end, branch: inBranches.has(path) });
     };
     report(walk(steps, null, new Set()), steps);
     return missing;
@@ -1358,14 +1426,16 @@
   const maxDecisionDepth = 2;
   const maxPaths = 10;
   const maxPathRules = 10;
+  const minBranches = 2;
+  const maxBranches = 8;
 
   // pathNames gives each path of the editor its name in the configuration. A path that has one keeps
   // it, because tasks that run and other settings know it by that name.
-  function pathNames(paths) {
+  function pathNames(paths, base = "path") {
     const used = new Set([elsePath, "wait", ...paths.map((path) => path.name).filter(Boolean)]);
     return paths.map((path, index) => {
       if (path.name) return path.name;
-      const name = freeId(idFromText(path.title) || `path-${index + 1}`, used);
+      const name = freeId(idFromText(path.title) || `${base}-${index + 1}`, used);
       used.add(name);
       return name;
     });
@@ -1539,6 +1609,8 @@
         const fits = catalog?.workflows?.implement && !sendRefusal(catalog, { name, target: "implement", others: [split], projects });
         return { name, ...splitWorkflow(projects, { profile: readOnlyProfile }, fits ? "implement" : "") };
       }
+      case "review-angles":
+        return { name: uniqueWorkflowName(idFromText(say("flowtpl.angles.name")), catalog), ...anglesWorkflow(projects, { profile: readOnlyProfile }, say) };
       case "invoice":
       case "mail":
         return documentTemplate(rawKind, catalog, say);
@@ -1785,13 +1857,13 @@
     "id", "originalId", "type", "profile", "role", "member", "prompt", "from", "of", "paths", "else", "unknown",
     "output", "max_fix_attempts", "maxFixAttempts",
     "max_revisions", "maxRevisions", "fresh_session", "freshSession", "tool", "with", "on_failure",
-    "workflow", "project", "for_each", "wait",
+    "workflow", "project", "for_each", "wait", "branches",
   ]);
 
-  // manifestSteps lists the steps of a workflow in the configuration with those inside its decisions.
+  // manifestSteps lists the steps of a workflow in the configuration with those inside its decisions and branches.
   function manifestSteps(steps) {
     return (Array.isArray(steps) ? steps : []).flatMap((step) => [
-      step, ...[...(step?.paths ?? []), step?.else].flatMap((path) => manifestSteps(path?.steps)),
+      step, ...[...(step?.paths ?? []), step?.else, ...(step?.branches ?? [])].flatMap((path) => manifestSteps(path?.steps)),
     ]);
   }
 
@@ -1935,6 +2007,9 @@
         step.paths = paths.map(normalizePath);
         const otherwise = normalizePath(last ?? {});
         if (Object.keys(otherwise).length > 0) step.else = otherwise;
+      } else if (type === "parallel") {
+        step.branches = (item.branches ?? prev?.branches ?? []).map(({ name, label, steps }) => ({ name, ...(label && { label }), steps: (steps ?? []).map(normalizeStep) }));
+        if (item.on_failure === "continue" || prev?.on_failure === "stop") step.on_failure = item.on_failure ?? "stop";
       }
 
       for (const [k, v] of Object.entries(extra)) {
@@ -1943,11 +2018,12 @@
       return step;
     };
     const out = rawSteps.map(normalizeStep);
-    // The step that judges for an approval may have been removed, or moved after it.
-    const seen = new Set();
-    for (const { step } of placedSteps(out)) {
-      if (step.judge && !seen.has(step.judge)) delete step.judge;
-      seen.add(step.id);
+    // The step that judges for an approval may have been removed, or moved after it or out of its branch.
+    const seen = new Map();
+    for (const place of placedSteps(out)) {
+      const { step } = place;
+      if (step.judge && seen.get(step.judge) !== branchAround(place)) delete step.judge;
+      seen.set(step.id, branchAround(place));
     }
     return out;
   }
@@ -2073,17 +2149,17 @@
     if (rest === "steps") {
       return { section: "steps" };
     }
-    const stepMatch = /^steps\[(\d+)]((?:\.(?:paths\[\d+]|else)\.steps\[\d+])*)(?:\.(.*))?$/.exec(rest);
+    const stepMatch = /^steps\[(\d+)]((?:\.(?:(?:paths|branches)\[\d+]|else)\.steps\[\d+])*)(?:\.(.*))?$/.exec(rest);
     if (stepMatch) {
       const stepIndex = Number(stepMatch[1]);
       const sub = stepMatch[3] || "";
-      // A step inside decisions comes after the path and the position that hold it at each level.
-      const inside = [...stepMatch[2].matchAll(/\.(?:paths\[(\d+)]|else)\.steps\[(\d+)]/g)]
+      // A step inside decisions and branches comes after the path and the position that hold it at each level.
+      const inside = [...stepMatch[2].matchAll(/\.(?:(?:paths|branches)\[(\d+)]|else)\.steps\[(\d+)]/g)]
         .map(([, path, step]) => [path === undefined ? elsePath : Number(path), Number(step)]);
       if (inside.length > 0) {
         return { ...workflowFieldForPath(`${prefix}.steps[${stepIndex}]${sub && `.${sub}`}`, workflowName), inside };
       }
-      const pathMatch = /^(?:paths\[(\d+)]|else)/.exec(sub);
+      const pathMatch = /^(?:(?:paths|branches)\[(\d+)]|else)/.exec(sub);
       if (pathMatch) {
         return { section: "step", stepIndex, field: "path", pathIndex: pathMatch[1] === undefined ? elsePath : Number(pathMatch[1]), advanced: false };
       }
@@ -2365,6 +2441,14 @@
     const busy = new Set(placedSteps(steps).flatMap(({ step }) => stepProfiles(config, step)));
     const team = Object.entries(config.team ?? {}).sort(([a], [b]) => a.localeCompare(b));
     return team.find(([, { role, profile }]) => standardRole(role) === "coordinator" && !busy.has(profile))?.[0] ?? "";
+  }
+
+  // takesTurns says what makes the branches of a parallel step run one after another, as {slots,
+  // projects}, or gives null when they can run together. Without a number, the daemon runs one at a time.
+  function takesTurns(config, projects) {
+    const slots = (config?.max_slots ?? 1) <= 1;
+    const single = projects.filter((id) => (config?.projects?.[id]?.max_parallel ?? 1) <= 1);
+    return slots || single.length ? { slots, projects: single } : null;
   }
 
   const maxSends = 3;
@@ -2767,6 +2851,27 @@
     };
   }
 
+  // anglesWorkflow has someone read the changes of a pull request or of a branch from several angles at
+  // the same time, and then put together what was found for the person. It changes nothing. Its names
+  // are what a person reads and edits, and say gives them in the language of the window.
+  function anglesWorkflow(projects, reader, say) {
+    const { inputs, starts_from, steps: [{ output }] } = pullRequestWorkflow(projects, reader);
+    const id = (key) => idFromText(say(`flowtpl.angles.${key}`));
+    const branch = (angle) => ({
+      name: id(angle), label: say(`flowtpl.angles.${angle}`),
+      steps: [{ id: id(`${angle}_step`), type: "agent", ...reader, prompt: `${say(`flowtpl.angles.${angle}_prompt`)}\n${say("flowtpl.angles.how")}`, output }],
+    });
+    const reviews = id("reviews"), summary = id("summary");
+    return {
+      projects: [...projects], inputs, starts_from,
+      steps: [
+        { id: reviews, type: "parallel", branches: ["correctness", "security", "tests"].map(branch) },
+        { id: summary, type: "agent", ...reader, prompt: say("flowtpl.angles.summary_prompt"), from: [reviews], output },
+        { id: id("approval"), type: "approval", of: [reviews, summary] },
+      ],
+    };
+  }
+
   // Add a ready workflow here. The same entries drive the checklist and publication.
   const starterWorkflows = {
     implement: ({ names, maker, reviewed }) => changeWorkflow(names, maker("implementer"), reviewed),
@@ -2776,6 +2881,7 @@
       ? bigGoalWorkflow(names, Object.hasOwn(workflows, "design")) : null,
     // The reviewer divides the work: whoever launches tasks does not do it.
     "split-task": ({ names, reviewed }) => reviewed ? splitWorkflow(names, { role: STARTER_ROLES.reviewer.name }, "implement") : null,
+    "review-angles": ({ names, reviewed, say }) => reviewed ? anglesWorkflow(names, { role: STARTER_ROLES.reviewer.name }, say) : null,
     "write-tests": ({ config, checked }) => {
       const { projects, inputs, steps } = workflowTemplate("write-tests", config);
       const [writer, approval] = [steps[0], steps.at(-1)];
@@ -2786,10 +2892,13 @@
     },
   };
 
+  // The ready workflows that come only when the person asks for them.
+  const extraStarters = ["review-angles"];
+
   // starterManifest is the first published configuration: the projects,
   // the team, and a workflow for each thing that the team can do in any of them.
   // When no project has a check command no workflow has a check step.
-  function starterManifest({ projects, members, start = "sample", excluded = new Set() }) {
+  function starterManifest({ projects, members, start = "sample", excluded = new Set(extraStarters), say = (key) => key }) {
     const names = projects.map(({ name }) => name);
     for (const name of names) {
       if (!isValidManifestId(name)) throw new Error(`invalid project name "${name}"`);
@@ -2834,7 +2943,7 @@
     };
     for (const [id, build] of Object.entries(starterWorkflows)) {
       if (id !== "implement" && excluded.has(id)) continue;
-      const workflow = build({ config, names, maker, checked, reviewed: of("reviewer").length > 0, of, workflows });
+      const workflow = build({ config, names, maker, checked, reviewed: of("reviewer").length > 0, of, workflows, say });
       if (workflow) workflows[id] = workflow;
     }
     config.tools = [submitTool(["implement", "design"].filter((id) => Object.hasOwn(workflows, id)), names)];
@@ -3213,7 +3322,7 @@
     }
     const done = (task?.steps ?? []).find((step) => step.step === index && step.profile);
     if (done) return done.profile;
-    const steps = expandSteps(workflows?.[task?.workflow]?.steps);
+    const steps = expandSteps(workflowSteps(workflows, task?.workflow));
     for (let i = Math.min(index, steps.length - 1); i >= 0; i--) {
       if (steps[i].profile) return steps[i].profile;
     }
@@ -3221,7 +3330,7 @@
   }
 
   function stepBudgetMs(task, index, workflows) {
-    const step = expandSteps(workflows?.[task?.workflow]?.steps)[index];
+    const step = expandSteps(workflowSteps(workflows, task?.workflow))[index];
     if (!step) return null;
     if (step.type === "check") return COCKPIT_CHECK_BUDGET_MS;
     if (step.type !== "agent") return null;
@@ -3249,7 +3358,7 @@
     for (const event of events ?? []) {
       if (event.kind === "member_assigned" && event.data?.member) assigned.set(event.step, event.data.member);
     }
-    const steps = expandSteps(workflows?.[task?.workflow]?.steps);
+    const steps = expandSteps(workflowSteps(workflows, task?.workflow));
     for (let i = index; i >= 0; i--) {
       const name = (task?.steps ?? []).find((item) => item.step === i && item.member)?.member ?? assigned.get(i);
       if (name) return name;
@@ -3292,11 +3401,14 @@
   }
 
   // taskRuns tells the story of a task as turns, in order: who had it, how long, and how the turn ended.
-  // who is a member, a tool, or "you" or "rules", which kind tells apart. state is one of
-  // done, back, failed, ok, stopped, live, held, need, and todo for the steps that are still to come.
+  // who is a member, a tool, a workflow, a parallel step, or "you" or "rules", which kind tells apart. state
+  // is one of done, back, failed, ok, stopped, live, held, need, and todo for the steps that are still to come.
   function taskRuns({ task, events, workflows, members, nowMs }) {
-    const workflow = workflows?.[task?.workflow]?.steps;
+    const workflow = workflowSteps(workflows, task?.workflow);
     const steps = expandSteps(workflow);
+    // A step that sends tasks, or branches, is a turn of its own.
+    const sends = (type) => type === "workflow" || type === "parallel";
+    const targetOf = (step) => step.workflow ?? step.id;
     const runs = [];
     let round = 1;
     let open = null;
@@ -3340,7 +3452,7 @@
           } else start({ who: data.member, step: event.step }, time);
           break;
         case "workflow_sending": case "tasks_sent":
-          if (type === "workflow" && !(open?.kind === "workflow" && open.step === event.step)) start({ who: steps[event.step].workflow, kind: "workflow", step: event.step }, time);
+          if (sends(type) && !(open?.kind === type && open.step === event.step)) start({ who: targetOf(steps[event.step]), kind: type, step: event.step }, time);
           break;
         case "paused": case "waiting":
           bank(time);
@@ -3370,8 +3482,8 @@
         }
         case "step_completed": case "fix_attempt_completed":
           if (open?.kind === "member" && open.step === event.step) close(time, "done");
-          if (type === "workflow") {
-            const run = runs.findLast((one) => one.kind === "workflow" && one.step === event.step);
+          if (sends(type)) {
+            const run = runs.findLast((one) => one.kind === type && one.step === event.step);
             close(time, parsedObject(data.output).ok === false ? "failed" : "done");
             if (run) run.text = data.output ?? "";
           }
@@ -3416,7 +3528,7 @@
           if (tool && !open) start({ who: tool, kind: "tool", step: event.step }, time);
           const run = open ?? runs.at(-1);
           close(time, "failed");
-          if (["member", "tool", "workflow"].includes(run?.kind)) {
+          if (["member", "tool", "workflow", "parallel"].includes(run?.kind)) {
             run.state = "failed";
             run.reason = firstSentence(data.reason);
           }
@@ -3445,10 +3557,10 @@
     for (const [i, step] of (Array.isArray(workflow) ? workflow : []).entries()) {
       const index = at;
       at += step.type === "agent" && step.check === true ? 2 : 1;
-      if (index < next || !["agent", "approval", "tool", "workflow"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
+      if (index < next || !["agent", "approval", "tool", "workflow", "parallel"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
       const you = step.type === "approval";
-      if (["tool", "workflow"].includes(step.type)) {
-        runs.push({ who: step.tool ?? step.workflow, kind: step.type, step: index, round, ms: 0, fixes: 0, reason: "", state: task.status === "running" && index === task.step ? "live" : "todo", start: null, end: null });
+      if (["tool", "workflow", "parallel"].includes(step.type)) {
+        runs.push({ who: step.tool ?? targetOf(step), kind: step.type, step: index, round, ms: 0, fixes: 0, reason: "", state: task.status === "running" && index === task.step ? "live" : "todo", start: null, end: null });
         continue;
       }
       runs.push({
@@ -3583,10 +3695,10 @@
     for (const task of tasks ?? []) {
       if (task.status !== "running" && task.status !== "cancelling") continue;
       const events = eventsByTask?.get ? eventsByTask.get(task.id) : eventsByTask?.[task.id];
-      const steps = expandSteps(workflows?.[task.workflow]?.steps);
+      const steps = expandSteps(workflowSteps(workflows, task.workflow));
       const since = taskStepStart(events);
       const budget = stepBudgetMs(task, task.step, workflows);
-      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step, takenPaths({ events }));
+      const position = stepPosition(workflowSteps(workflows, task.workflow), task.step, takenPaths({ events }));
       const elapsed = since === null ? null : Math.max(0, nowMs - since);
       const step = Math.min(task.step, Math.max(steps.length - 1, 0));
       lanes.push({
@@ -3656,7 +3768,7 @@
     for (const task of tasks ?? []) {
       // A task that waits for the person has no member working on it.
       // Nor has one that waits for the tasks that a workflow step sent.
-      const sends = expandSteps(workflows?.[task.workflow]?.steps)[task.step]?.type === "workflow";
+      const sends = ["workflow", "parallel"].includes(expandSteps(workflowSteps(workflows, task.workflow))[task.step]?.type);
       const state = task.status === "waiting" && (sends || task.reason === "coordinator_budget_spent") ? null : stateOf[taskStatus(task)];
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
@@ -3680,8 +3792,8 @@
         continue;
       }
       const task = top.task;
-      const steps = expandSteps(workflows?.[task.workflow]?.steps);
-      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step, takenPaths({ events: eventsOf(eventsByTask, task.id) }));
+      const steps = expandSteps(workflowSteps(workflows, task.workflow));
+      const position = stepPosition(workflowSteps(workflows, task.workflow), task.step, takenPaths({ events: eventsOf(eventsByTask, task.id) }));
       const since = top.state === "working" ? taskStepStart(eventsOf(eventsByTask, task.id)) : null;
       result.set(member.name, {
         state: top.state, taskId: task.id, title: taskTitle(task),
@@ -3816,8 +3928,9 @@
   }
 
   // canRetry is true for a task that ended without its work and that no newer one replaced.
+  // A branch starts again only with its task.
   function canRetry(task) {
-    return ["failed", "rejected", "cancelled"].includes(task?.status) && !task.superseded;
+    return !branchOf(task) && ["failed", "rejected", "cancelled"].includes(task?.status) && !task.superseded;
   }
 
   // boundedText trims what a person typed and counts its bytes, the unit of the daemon's limits.
@@ -3985,6 +4098,9 @@
     ["send_paused", /^waiting to resume sending work$/],
     ["send_waiting", /^waiting for workflow tasks /],
     ["send_failed", /^sent_task_failed: (?<failed>\d+) of (?<total>\d+) tasks failed/],
+    ["branch_conflict", /^branch_conflict: (?<first>\S+) \([^)]*\) and (?<second>\S+) \([^)]*\) changed (?<files>.+); branch work: (?<works>.+)$/],
+    ["branch_blocked", /^the workspace changed since the works started: (?!it has only)(?<files>.+)$/],
+    ["branch_submodule", /^the works change the submodule (?<file>.+), which cannot be combined$/],
     ["step", /^step (\S+) failed with exit status -?\d+/],
   ];
 
@@ -3996,7 +4112,11 @@
       const match = pattern.exec(head);
       if (!match) continue;
       const why = code === "step" ? rest.join(" ").trim() : "";
-      return { code: why ? `${code}_because` : code, params: { step: match[1] ?? "", why, ...match.groups } };
+      const params = { step: match[1] ?? "", why, ...match.groups };
+      // The daemon names each branch and, in brackets, the Git branch that keeps its work.
+      for (const key of ["first", "second"]) if (params[key]) params[key] = inputLabel(params[key]);
+      if (params.works) params.works = params.works.replace(/(\S+) \(([^)]*)\)/g, "$2");
+      return { code: why ? `${code}_because` : code, params };
     }
     return null;
   }
@@ -4110,10 +4230,12 @@
   // ---- Map of a flow -----------------------------------------------------------
   // flowTree reads the steps of a workflow as a tree: those of the configuration, those of the
   // editor (paths with their own steps) or the flat list of the snapshot (steps that say what they are in).
+  // The branches of a parallel step are paths that a task takes together, so nothing ends the line in them.
   function flowTree(steps) {
     const list = Array.isArray(steps) ? steps : [];
     const node = (step, stepsOf) => ({
       id: step.id, key: step.uid ?? step.id, type: step.type ?? "agent", check: step.check === true, step,
+      ...(step.type === "parallel" && { together: true, paths: (step.branches ?? []).map((path) => ({ key: path.uid ?? `${step.id}/${path.name}`, name: path.name, path, finish: false, steps: flowTree(path.steps) })) }),
       ...((step.paths || step.type === "decision") && { paths: [
         ...(step.paths ?? []), ...(step.uid || (step.paths ?? []).some((path) => path.name === elsePath) ? [] : [{ ...step.else, name: elsePath }]),
       ].map((path) => ({ key: path.uid ?? path.name, name: path.name, path, finish: path.finish === true || path.then === "finish", steps: stepsOf(path) })) }),
@@ -4165,6 +4287,8 @@
         const own = size(item, deep);
         const cx = x + col(deep) / 2;
         const state = off ? "skipped" : stateOf(item);
+        // The branches start together, and the line goes on when all of them ended.
+        const begun = ["pending", "skipped", ""].includes(state) ? state : "done";
         if (at !== null) out.edges.push({ d: line(at, y, cx - HALF, y), state: into[state] });
         out.nodes.push({ id: item.id, key: item.key, type: item.type, check: item.check, step: item.step, x: cx, y, state, deep });
         at = cx + HALF;
@@ -4178,11 +4302,11 @@
             const ly = top + lane.up;
             top += lane.up + lane.down + space;
             const other = off || (chosen !== undefined && chosen !== path.name);
-            const mark = !states ? "" : other ? "skipped" : chosen === path.name ? "done" : "pending";
+            const mark = !states ? "" : other ? "skipped" : item.together ? begun : chosen === path.name ? "done" : "pending";
             const w = pill(path);
             const start = x + col(deep) + FAN;
             out.edges.push({ d: line(at, y, start, ly), state: mark });
-            out.labels.push({ key: path.key, path: path.path, decision: item.id, x: start, y: ly, w, state: mark, last: path.name === elsePath });
+            out.labels.push({ key: path.key, path: path.path, decision: item.id, x: start, y: ly, w, state: mark, last: !item.together && path.name === elsePath });
             const end = path.steps.length ? draw(path.steps, start + w + gapOf(true), ly, start + w, other, true) : start + w;
             if (path.finish) {
               out.edges.push({ d: line(end, ly, end + CAP, ly), state: mark });
@@ -4190,11 +4314,11 @@
             } else if (end !== null) {
               goes = true;
               const next = seq[i + 1];
-              const after = !states || mark !== "done" ? mark : next && ["pending", undefined].includes(states[next.id]) ? "pending" : "done";
+              const after = item.together && states && !off ? (state === "done" ? "done" : "pending") : !states || mark !== "done" ? mark : next && ["pending", undefined].includes(states[next.id]) ? "pending" : "done";
               out.edges.push({ d: `${line(end, ly, right - FAN, ly)}${line(right - FAN, ly, right, y).replace(/^M[^CH]+/, "")}`, state: after });
             }
           }
-          at = goes ? right : null;
+          at = goes || item.together ? right : null;
         }
         x += own.w + gapOf(deep);
       }
@@ -4221,12 +4345,16 @@
   }
 
   // graphLayout places the graph of the editor, from top to bottom and in pixels: each step is a card of
-  // that size, and the paths of a decision go side by side. slots are the places of the lines where a step
-  // fits. loops are the lines that go back, beside the steps: loopsOf(step) lists where a step sends the
-  // work back to, each with the id of an earlier step.
-  function graphLayout(steps, { card, text = (path) => path.name, loopsOf = () => [] }) {
+  // that size, and the paths of a decision go side by side. So do the branches of a parallel step, or one
+  // under another when they are wider than room; adds is where it takes one more. slots are the places of
+  // the lines where a step fits, and last says that it is the end of a branch. loops are the lines that go
+  // back, beside the steps: loopsOf(step) lists where a step sends the work back to, each with the id of an
+  // earlier step.
+  function graphLayout(steps, { card, text = (path) => path.name, loopsOf = () => [], room = Infinity }) {
     const HALF = card.w / 2, R = card.h / 2, GAP = 46, FAN = 40, PILL = 24, TAIL = 34, space = 28, pad = 6, bend = 10;
-    const out = { nodes: [], labels: [], edges: [], caps: [], slots: [], loops: [] };
+    // The room of the menu of a branch, of the lines beside branches that go down, and of one more branch.
+    const MENU = 28, RAIL = 22, MORE = 96;
+    const out = { nodes: [], labels: [], edges: [], caps: [], slots: [], loops: [], adds: [] };
     const loopWidth = (loop) => Math.round(loop.text.length * 6.4) + 34;
     // near lists the loops inside one list of steps, the shortest first: that is the order from the steps out.
     const near = (seq) => seq.flatMap((item, i) => loopsOf(item.step).flatMap((loop) => {
@@ -4244,13 +4372,35 @@
     const size = (item) => {
       if (!item.paths) return { left: HALF, right: HALF, h: card.h };
       const lanes = item.paths.map((path) => {
-        const inner = sizeSeq(path.steps), w = pillWidth(text(path.path));
+        const inner = sizeSeq(path.steps), w = pillWidth(text(path.path)) + (item.together ? MENU : 0);
         return { w, left: Math.max(inner.left, w / 2), right: Math.max(inner.right, w / 2), h: PILL + (path.steps.length ? GAP + inner.h : 0) + TAIL };
       });
       const wide = lanes.reduce((sum, lane) => sum + lane.left + lane.right, 0) + space * (lanes.length - 1);
-      return { left: Math.max(wide / 2, HALF), right: Math.max(wide / 2, HALF), h: card.h + FAN + Math.max(...lanes.map(({ h }) => h)) + FAN, lanes, wide };
+      const more = item.together ? HALF + MORE : HALF;
+      if (item.together && wide > room) {
+        const left = Math.max(...lanes.map((lane) => lane.left)), right = Math.max(...lanes.map((lane) => lane.right));
+        return { left: left + RAIL, right: Math.max(right + RAIL, more), h: card.h + FAN + lanes.reduce((sum, { h }) => sum + h, 0) + space * (lanes.length - 1) + FAN, lanes, rails: [left + RAIL / 2, right + RAIL / 2] };
+      }
+      return { left: Math.max(wide / 2, HALF), right: Math.max(wide / 2, more), h: card.h + FAN + Math.max(...lanes.map(({ h }) => h)) + FAN, lanes, wide };
     };
     const line = (x1, y1, x2, y2) => x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`;
+    // drawDown puts the branches one under another: the line opens at their left and closes at their right.
+    const drawDown = (item, own, x, at, bottom) => {
+      const [west, east] = [x - own.rails[0], x + own.rails[1]], turn = Math.min(bend, RAIL / 2);
+      let top = at + FAN;
+      for (const [n, path] of item.paths.entries()) {
+        const { w, h } = own.lanes[n], ly = top + PILL / 2;
+        out.edges.push({ d: `M${x} ${at}V${at + turn}Q${x} ${at + 2 * turn} ${x - turn} ${at + 2 * turn}H${west + turn}Q${west} ${at + 2 * turn} ${west} ${at + 3 * turn}V${ly - turn}Q${west} ${ly} ${west + turn} ${ly}H${x - w / 2}` });
+        out.labels.push({ key: path.key, path: path.path, x: x - w / 2, y: ly, w, last: false });
+        const end = path.steps.length ? draw(path.steps, x, top + PILL + GAP, top + PILL, path.key) : top + PILL;
+        top += h;
+        if (end !== null) {
+          out.slots.push({ list: path.key, index: path.steps.length, x, y: end + TAIL / 2, last: true });
+          out.edges.push({ d: `M${x} ${end}V${top - turn}Q${x} ${top} ${x + turn} ${top}H${east - turn}Q${east} ${top} ${east} ${top + turn}V${bottom - 3 * turn}Q${east} ${bottom - 2 * turn} ${east - turn} ${bottom - 2 * turn}H${x + turn}Q${x} ${bottom - 2 * turn} ${x} ${bottom - turn}V${bottom}` });
+        }
+        top += space;
+      }
+    };
     // draw puts a list under y. It returns where the line goes on, or null when no path goes on.
     const draw = (seq, x, y, from, key) => {
       let at = from, beside = x + sizeSeq(seq).steps;
@@ -4266,17 +4416,21 @@
         }
         out.nodes.push({ id: item.id, key: item.key, type: item.type, step: item.step, x, y: y + R });
         at = y + card.h;
-        if (item.paths) {
+        if (item.together) out.adds.push({ key: item.key, x: x + HALF + 12, y: y + R });
+        if (own.rails) {
+          drawDown(item, own, x, at, y + own.h);
+          at = y + own.h;
+        } else if (item.paths) {
           const top = at + FAN, bottom = y + own.h;
           let left = x - own.wide / 2, goes = false;
           for (const [n, path] of item.paths.entries()) {
             const lane = own.lanes[n], lx = left + lane.left;
             left += lane.left + lane.right + space;
             out.edges.push({ d: line(x, at, lx, top) });
-            out.labels.push({ key: path.key, path: path.path, x: lx - lane.w / 2, y: top + PILL / 2, w: lane.w, last: path.name === elsePath });
+            out.labels.push({ key: path.key, path: path.path, x: lx - lane.w / 2, y: top + PILL / 2, w: lane.w, last: !item.together && path.name === elsePath });
             const end = path.steps.length ? draw(path.steps, lx, top + PILL + GAP, top + PILL, path.key) : top + PILL;
             if (end === null) continue;
-            out.slots.push({ list: path.key, index: path.steps.length, x: lx, y: end + TAIL / 2 });
+            out.slots.push({ list: path.key, index: path.steps.length, x: lx, y: end + TAIL / 2, last: item.together === true });
             if (path.finish) {
               out.edges.push({ d: line(lx, end, lx, end + TAIL) });
               out.caps.push({ x: lx, y: end + TAIL });
@@ -4285,7 +4439,7 @@
               out.edges.push({ d: line(lx, end, lx, bottom - FAN) + line(lx, bottom - FAN, x, bottom).replace(/^M\S+ [\d.-]+/, "") });
             }
           }
-          at = goes ? bottom : null;
+          at = goes || item.together ? bottom : null;
         }
         y += own.h + GAP;
       }
@@ -4601,7 +4755,14 @@
     nextStepId,
     freeId,
     idFromText,
+    extraStarters,
+    lanesOf,
     placedSteps,
+    branchAround,
+    holdsParallel,
+    branchOf,
+    workflowSteps,
+    branchStates,
     alwaysBefore,
     canBefore,
     missingReviews,
@@ -4609,6 +4770,9 @@
     maxDecisionDepth,
     maxPaths,
     maxPathRules,
+    minBranches,
+    maxBranches,
+    takesTurns,
     pathNames,
     manifestSteps,
     workflowTemplate,

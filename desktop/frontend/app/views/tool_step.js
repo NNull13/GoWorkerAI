@@ -87,7 +87,7 @@ function toolSourcesFor(step, input) {
     .map((field) => [field.uid, inputLabelText(field.name.trim()), task, GoWorkerLogic.inputField + field.name.trim()]);
   if (input.type === "string") for (const fact of taskFacts) list.push([fact, t(`tool_step.${fact.replace(".", "_")}`), task, fact]);
   for (const { id, type, sure } of earlierSteps(step)) {
-    if (!sure || !["agent", "tool", "workflow"].includes(type)) continue;
+    if (!sure || !["agent", "tool", "workflow", "parallel"].includes(type)) continue;
     const { outputFields } = placed.find((place) => place.step.id === id).step;
     const by = GoWorkerLogic.inputLabel(id);
     // An answer with fields is read by field, unless the configuration asks for all of it.
@@ -147,8 +147,13 @@ function chooseStepTool(step, name) {
 function renameStep(step, name) {
   const old = step.id;
   step.id = GoWorkerLogic.freeId(name, new Set(allStepIds().filter((id) => id !== old)));
+  followStepId(old, step.id);
+}
+
+// followStepId writes the new ID of a step in the ones that read it.
+function followStepId(old, id) {
   for (const { step: other } of GoWorkerLogic.placedSteps(workflowEditorState.steps)) {
-    for (const key of ["from", "of"]) other[key] = other[key].map((id) => (id === old ? step.id : id));
+    for (const key of ["from", "of"]) other[key] = other[key].map((ref) => (ref === old ? id : ref));
   }
 }
 

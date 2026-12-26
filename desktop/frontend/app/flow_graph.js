@@ -3,32 +3,31 @@
 // The graph of the workflow editor, from top to bottom. Every step is a card, the lines say what comes
 // next, and a dashed line at the side goes back to the step that a later one repeats. A step is dragged
 // to another line, a new one from the bar above, and a loop from the round handle of a step to an
-// earlier one. The handle is also a menu with the steps that it can go back to.
+// earlier one. The handle is also a menu with the steps that it can go back to. The branches of a parallel
+// step open from one point and close in another, side by side or one under another when the graph is narrow.
 
 const graphCard = { w: 200, h: 58 };
 const graphZooms = [0.5, 0.65, 0.8, 1, 1.25];
-const newStepKinds = ["agent", "check", "tool", "workflow", "approval", "decision"];
+const newStepKinds = ["agent", "check", "tool", "workflow", "parallel", "approval", "decision"];
 let graphZoom = 1;
 
 // ---- What the graph can change ---------------------------------------------------
 
-// graphPlace is the list of steps with a key: that of the workflow, "", or that of a path.
+// graphPlace is the list of steps with a key: that of the workflow, "", or that of a path or a branch.
 function graphPlace(key) {
   if (!key) return { list: workflowEditorState.steps, inside: [] };
   for (const { step, branches } of GoWorkerLogic.placedSteps(workflowEditorState.steps)) {
-    const path = step.paths?.find((item) => item.uid === key);
+    const path = GoWorkerLogic.lanesOf(step).find((item) => item.uid === key);
     if (path) return { list: path.steps, inside: [...branches.map((branch) => branch.step), step] };
   }
   return null;
 }
 
-// fitsIn says that a step, or a new one of a kind, can go to a place. A decision never goes inside
-// itself nor deeper than the daemon allows, and a step does not move to where it already is.
+// fitsIn says that a step, or a new one of a kind, can go to a place. A step does not move to where it
+// already is.
 function fitsIn({ step, kind }, key, index) {
   const { list, inside } = graphPlace(key);
-  const levels = step ? decisionLevels([step]) : Number(kind === "decision");
-  if (inside.length + levels > GoWorkerLogic.maxDecisionDepth || inside.includes(step)) return false;
-  return !step || list[index] !== step && list[index - 1] !== step;
+  return step ? stepFits(step, inside) && list[index] !== step && list[index - 1] !== step : kindFits(kind, inside);
 }
 
 // fixerOf is the agent that repairs what a check finds: the one right before it.
@@ -41,7 +40,7 @@ function fixerOf(check) {
 function loopTargets(step) {
   if (step.type === "check") return [fixerOf(step)].filter(Boolean).map(({ id }) => id);
   if (!["agent", "approval"].includes(step.type)) return [];
-  return earlierSteps(step).filter(({ type, sure }) => type === "agent" && sure).map(({ id }) => id);
+  return earlierSteps(step).filter(({ type, sure, near }) => type === "agent" && sure && near).map(({ id }) => id);
 }
 
 // stepLoops lists the lines that go back from a step. An approval always has one: what the person
@@ -118,9 +117,9 @@ function moveTo(step, list, index) {
 function renderEditorMap() {
   const { steps, open } = workflowEditorState;
   const placed = GoWorkerLogic.placedSteps(steps);
-  const owner = new Map(placed.flatMap(({ step }) => (step.paths ?? []).map((path) => [path, step])));
-  const map = GoWorkerLogic.graphLayout(steps, { card: graphCard, text: (path) => pathTitle(owner.get(path), path), loopsOf: stepLoops });
+  const owner = new Map(placed.flatMap(({ step }) => GoWorkerLogic.lanesOf(step).map((path) => [path, step])));
   const box = $("workflow-map");
+  const map = GoWorkerLogic.graphLayout(steps, { card: graphCard, text: (path) => pathTitle(owner.get(path), path), loopsOf: stepLoops, room: graphRoom() });
   const { stop: focused, trigger: onTrigger } = document.activeElement?.dataset ?? {};
 
   const svg = svgNode("svg", { viewBox: `0 0 ${map.width} ${map.height}`, width: map.width, height: map.height, class: "flow-map-lines", "aria-hidden": "true" });
@@ -136,15 +135,29 @@ function renderEditorMap() {
   const parts = new Map();
   for (const node of map.nodes) parts.set(node.key, graphNode(node, open));
   for (const { key, path, x, y, w, last } of map.labels) {
-    const tag = graphStop(key, `flow-tag${last ? " is-else" : ""}`, open);
-    tag.textContent = tag.title = pathTitle(owner.get(path), path);
-    parts.set(key, [place(tag, x, y - 12, w)]);
+    const step = owner.get(path);
+    const tag = graphStop(key, `flow-tag${last ? " is-else" : ""}${step.branches ? " is-branch" : ""}`, open);
+    tag.textContent = tag.title = pathTitle(step, path);
+    if (!step.branches) {
+      parts.set(key, [place(tag, x, y - 12, w)]);
+      continue;
+    }
+    const menu = branchMenu(step, path);
+    menu.classList.add("graph-branch-menu");
+    parts.set(key, [place(tag, x, y - 12, w - 28), place(menu, x + w - 24, y - 12)]);
   }
-  const order = (list) => list.flatMap((step) => [step.uid, ...(step.paths ?? []).flatMap((path) => [path.uid, ...order(path.steps)])]);
+  const order = (list) => list.flatMap((step) => [step.uid, ...GoWorkerLogic.lanesOf(step).flatMap((path) => [path.uid, ...order(path.steps)])]);
   const loops = map.loops.map(({ key, x, y, text, kind }) => {
     const label = flowButton(`graph-loop-label is-${kind}`, text, () => openLoop(placed.find(({ step }) => step.uid === key).step));
     label.tabIndex = -1;
     return place(label, x, y);
+  });
+  const adds = map.adds.map(({ key, x, y }) => {
+    const { step } = placed.find((one) => one.step.uid === key);
+    const add = flowButton("graph-add-branch", t("flow.branch.add"), () => addBranch(step));
+    add.setAttribute("aria-label", t("flow.branch.add_to", { name: decisionTitle(step) }));
+    add.hidden = step.branches.length >= GoWorkerLogic.maxBranches;
+    return place(add, x, y - 12);
   });
   const canvas = element("div", "graph-canvas");
   canvas.style.setProperty("--unzoom", 1 / graphZoom);
@@ -153,7 +166,7 @@ function renderEditorMap() {
   canvas.style.transform = `scale(${graphZoom})`;
   canvas.style.left = `${left * graphZoom}px`;
   canvas.style.top = `${top * graphZoom}px`;
-  canvas.append(svg, ...starts.nodes, ...["start", ...order(steps)].flatMap((key) => parts.get(key) ?? []), ...loops, ...map.slots.map(graphSlot));
+  canvas.append(svg, ...starts.nodes, ...["start", ...order(steps)].flatMap((key) => parts.get(key) ?? []), ...loops, ...map.slots.map(graphSlot), ...adds);
   const size = element("div", "graph-size");
   const width = left + Math.max(map.width - map.left, starts.right), height = top + map.height;
   size.style.width = `${width * graphZoom}px`;
@@ -164,6 +177,11 @@ function renderEditorMap() {
   if (focused) graphCardOf(focused)?.focus({ preventScroll: true });
   else if (onTrigger) (box.querySelector(`[data-trigger="${onTrigger}"]`) ?? box.querySelector('[data-trigger="new"]')).focus({ preventScroll: true });
   $("workflow-zoom-level").textContent = `${Math.round(graphZoom * 100)}%`;
+}
+
+// graphRoom is how wide the graph can be before the person has to move it to the side.
+function graphRoom() {
+  return $("workflow-map").clientWidth - 48 || Infinity;
 }
 
 function arrowHead() {
@@ -222,17 +240,19 @@ function graphKey(event, step) {
   } else if (event.key === "Delete" || event.key === "Backspace") {
     event.preventDefault();
     const { list, index } = placeOf(step);
-    if (step.paths) deleteDecision(step, event.currentTarget);
+    if (GoWorkerLogic.lanesOf(step).length) deleteDecision(step, event.currentTarget);
     else removeStep(list, index, []);
   }
 }
 
-// graphSlot is the + on a line: it adds a step there, and takes the one that is dropped on it.
-function graphSlot({ list, index, x, y }) {
+// graphSlot is the + on a line: it adds a step there, and takes the one that is dropped on it. At the end
+// of a branch it says so in words.
+function graphSlot({ list, index, x, y, last }) {
   const kinds = newStepKinds.filter((kind) => fitsIn({ kind }, list, index));
   const menu = cardMenu(t("flow.add_here"), kinds.map((kind) => [t(`workflows.steps.add_${kind}`).replace(/^\+ /, ""), () => addStep(kind, graphPlace(list).list, index)]));
   menu.classList.add("graph-slot");
-  menu.children[0].textContent = "+";
+  menu.children[0].textContent = last ? t("flow.path.add_step") : "+";
+  if (last) menu.classList.add("is-last");
   menu.children[0].title = t("flow.add_here");
   menu.dataset.list = list;
   menu.dataset.index = index;
@@ -419,6 +439,12 @@ function initFlowGraph() {
   $("workflow-zoom-out").addEventListener("click", () => stepGraphZoom(-1));
   $("workflow-zoom-in").addEventListener("click", () => stepGraphZoom(1));
   $("workflow-zoom-fit").addEventListener("click", () => fitGraph());
+  let room = 0;
+  window.addEventListener("resize", () => {
+    if (!workflowEditorState || room === graphRoom()) return;
+    room = graphRoom();
+    renderEditorMap();
+  });
   $("workflow-map").addEventListener("wheel", (event) => {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();

@@ -3,7 +3,7 @@
 let workflowUidCounter = 1;
 let choosingTemplate = false;
 
-const editorStepTypes = ["agent", "check", "tool", "workflow", "approval", "decision"];
+const editorStepTypes = ["agent", "check", "tool", "workflow", "parallel", "approval", "decision"];
 // A workflow with more steps than these opens with its paths folded.
 const longWorkflow = 8;
 const maxListItems = 50;
@@ -105,6 +105,7 @@ function stepKindLabel(type) {
   if (type === "decision") return t("workflows.step.kind.decision");
   if (type === "tool") return t("workflows.step.kind.tool");
   if (type === "workflow") return t("workflows.step.kind.workflow");
+  if (type === "parallel") return t("workflows.step.kind.parallel");
   return type || "step";
 }
 
@@ -237,6 +238,7 @@ function renderWorkflows() {
 function flowSentence(steps, displayMap) {
   return steps.map((step) => {
     if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
+    if (step.type === "parallel") return t("flow.map.decision", { decision: stepKindLabel("parallel"), paths: joinNames((step.branches ?? []).map(pathName)) });
     if (step.type === "tool") return step.tool || stepKindLabel("tool");
     if (step.type === "workflow") return sendWords(step.workflow, step.for_each);
     if (step.type !== "agent") return stepKindLabel(step.type);
@@ -322,6 +324,7 @@ function stepToEditorStep(step) {
     ...(type === "decision" && decisionToEditor(step)),
     ...(type === "tool" && toolToEditor(step)),
     ...(type === "workflow" && sendToEditor(step)),
+    ...(type === "parallel" && parallelToEditor(step)),
   };
 }
 
@@ -355,7 +358,7 @@ function buildInitialEditorState(workflowName, templateKind, triggerEl) {
   linkSends(state);
   const placed = GoWorkerLogic.placedSteps(state.steps);
   if (placed.length > longWorkflow) {
-    for (const path of placed.flatMap(({ step }) => step.paths ?? [])) path.folded = path.steps.length > 0;
+    for (const path of placed.flatMap(({ step }) => GoWorkerLogic.lanesOf(step))) path.folded = path.steps.length > 0;
   }
   return state;
 }
@@ -616,22 +619,25 @@ function renderEditorInputs() {
 }
 
 // earlierSteps lists the steps that some task runs before this one, with the number that each card
-// shows. sure says that every task does. A decision has no answer or evidence to hand over.
+// shows. sure says that every task does, and near that no limit of a parallel branch is between them: a
+// branch reads from outside only what every task ran before it. A decision has no answer or evidence.
 function earlierSteps(stepObj) {
   const placed = GoWorkerLogic.placedSteps(workflowEditorState.steps);
   const at = placed.findIndex(({ step }) => step === stepObj);
-  return placed.slice(0, at).flatMap((place, index) => (
-    !place.step.paths && GoWorkerLogic.canBefore(place, placed[at])
-      ? [{ id: place.step.id, type: place.step.type, number: index + 1, sure: GoWorkerLogic.alwaysBefore(place, placed[at]) }]
-      : []));
+  return placed.slice(0, at).flatMap((place, index) => {
+    if (place.step.paths || !GoWorkerLogic.canBefore(place, placed[at])) return [];
+    const sure = GoWorkerLogic.alwaysBefore(place, placed[at]);
+    const near = GoWorkerLogic.branchAround(place) === GoWorkerLogic.branchAround(placed[at]);
+    return sure || near ? [{ id: place.step.id, type: place.step.type, number: index + 1, sure, near }] : [];
+  });
 }
 
 // cleanStepRefs drops what a step names when no task runs it before that step any more.
 function cleanStepRefs(steps) {
   for (const { step } of GoWorkerLogic.placedSteps(steps)) {
-    const earlier = new Set(earlierSteps(step).map(({ id }) => id));
-    step.from = step.from.filter((ref) => earlier.has(ref));
-    step.of = step.of.filter((ref) => earlier.has(ref));
+    const earlier = earlierSteps(step);
+    step.from = step.from.filter((ref) => earlier.some(({ id }) => id === ref));
+    step.of = step.of.filter((ref) => earlier.some(({ id, near }) => id === ref && near));
     const targets = step.rework || step.revise ? loopTargets(step) : [];
     if (step.rework && !targets.includes(step.rework.step)) step.rework = null;
     if (step.revise && !targets.includes(step.revise)) step.revise = "";
@@ -652,7 +658,7 @@ function renderStepRefsCheckboxes(candidates, selectedIds, onToggle) {
       labelEl.classList.toggle("is-checked", box.checked);
       onToggle(item.id, box.checked);
     });
-    labelEl.append(box, element("span", "", ["agent", "tool", "workflow"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
+    labelEl.append(box, element("span", "", ["agent", "tool", "workflow", "parallel"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
     labelEl.title = item.id;
     wrap.append(labelEl);
   }
@@ -713,10 +719,10 @@ function stepWho(step, displayMap) {
   return (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile || t("workflows.step.member_choose");
 }
 
-// openStep shows one step, or the path of a decision, in the panel. The one that is there closes.
+// openStep shows one step, or a path or a branch, in the panel. The one that is there closes.
 function openStep(uid) {
   for (const { step, branches } of GoWorkerLogic.placedSteps(workflowEditorState.steps)) {
-    const path = step.paths?.find((item) => item.uid === uid);
+    const path = GoWorkerLogic.lanesOf(step).find((item) => item.uid === uid);
     if (path) path.folded = false;
     if (step.uid === uid) for (const around of branches) around.path.folded = false;
   }
@@ -731,7 +737,7 @@ function openStep(uid) {
 // isStepOpen says that a step, or something inside it, is the one being edited.
 function isStepOpen(step) {
   const { open } = workflowEditorState;
-  return step.uid === open || (step.paths ?? []).some((path) => path.uid === open || path.steps.some(isStepOpen));
+  return step.uid === open || GoWorkerLogic.lanesOf(step).some((path) => path.uid === open || path.steps.some(isStepOpen));
 }
 
 // stepSentence says a closed step in three parts: its name, what it does, and who does it.
@@ -745,6 +751,7 @@ function stepSentence(step) {
   if (step.type === "approval") {
     return [stepKindLabel("approval"), step.of.length ? t("flow.step.reviews", { steps: joinNames(step.of) }) : t("workflows.step.of_required")];
   }
+  if (step.type === "parallel") return [step.name || stepKindLabel("parallel"), tn("flow.step.branches", { count: step.branches.length, branches: joinNames(step.branches.map((branch) => pathTitle(step, branch))) })];
   return [step.name || stepKindLabel("decision"), t("flow.step.paths", { paths: joinNames(step.paths.map((path) => pathTitle(step, path))) })];
 }
 
@@ -774,7 +781,7 @@ function stepCard(stepObj, list, index, branches) {
   identity.append(stepToggle(stepObj, opened));
 
   const menu = stepMenu(stepObj, (summary) => {
-    if (stepObj.paths) deleteDecision(stepObj, summary);
+    if (GoWorkerLogic.lanesOf(stepObj).length) deleteDecision(stepObj, summary);
     else removeStep(list, index, []);
   });
   menu.classList.add("step-menu");
@@ -793,6 +800,7 @@ function stepCard(stepObj, list, index, branches) {
   else if (stepObj.type === "check") body.append(element("p", "step-check-note", t("workflows.step.check_note")));
   else if (stepObj.type === "tool") body.append(...toolStepFields(stepObj));
   else if (stepObj.type === "workflow") body.append(...sendStepFields(stepObj));
+  else if (stepObj.type === "parallel") body.append(...parallelFields(stepObj, branches));
   else if (stepObj.type === "approval") body.append(...approvalStepFields(stepObj));
   else body.append(...decisionBody(stepObj, branches));
   const cardErr = element("p", "field-error dynamic-field-error step-error-card");
@@ -995,7 +1003,7 @@ function moreOptions(stepObj) {
 
 function approvalStepFields(stepObj) {
   const candidates = earlierSteps(stepObj).filter(
-    (e) => ["agent", "check", "tool", "workflow"].includes(e.type) || stepObj.of.includes(e.id),
+    (e) => e.near && ["agent", "check", "tool", "workflow", "parallel"].includes(e.type) || stepObj.of.includes(e.id),
   );
   const checks = renderStepRefsCheckboxes(candidates, stepObj.of, (refId, checked) => {
     const set = new Set(stepObj.of);
@@ -1146,7 +1154,8 @@ function addStep(type, list, index = list.length) {
   workflowEditorState.open = step.uid;
   if (type === "tool") Object.assign(step, { tool: "", with: {}, goOn: false });
   if (type === "workflow") Object.assign(step, sendToEditor({}));
-  if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.type === "agent").map(({ id }) => id);
+  if (type === "parallel") Object.assign(step, newParallel());
+  if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.near && ["agent", "parallel"].includes(earlier.type)).map(({ id }) => id);
   renderEditorSteps();
   focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".tool-step-choice", ".send-step-target", ".decision-name", ".step-remove-btn");
 }
@@ -1172,6 +1181,7 @@ function editorStateToEditPayload(state, forPreview = false) {
     if (s.type === "decision") return decisionPayload(s, stepPayload);
     if (s.type === "tool") return toolStepPayload(s);
     if (s.type === "workflow") return sendStepPayload(s);
+    if (s.type === "parallel") return parallelPayload(s, stepPayload);
     if (s.type === "check") {
       return { id: s.id, originalId: s.originalId, type: "check" };
     }
@@ -1325,7 +1335,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
   unfoldPaths(branches, step.uid);
   const card = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"]`);
   if (!card) return false;
-  if (step.paths) {
+  if (step.paths || step.branches) {
     showTopSectionError(`step-error-${step.uid}`, message, card.querySelector(".decision-name"));
     return true;
   }
@@ -1496,7 +1506,7 @@ function validateWorkflowFormBeforePublish() {
         showStepCardError(place, "of", t("workflows.step.of_required"));
         return false;
       }
-      if (!earlierSteps(step).some(({ id, sure }) => sure && step.of.includes(id))) {
+      if (!earlierSteps(step).some(({ id, sure, near }) => sure && near && step.of.includes(id))) {
         showStepCardError(place, "of", t("workflows.step.of_sure"));
         return false;
       }
@@ -1506,6 +1516,11 @@ function validateWorkflowFormBeforePublish() {
     } else if (step.type === "workflow" && sendStepProblem(step)) {
       showSendProblem(place, sendStepProblem(step));
       return false;
+    } else if (step.type === "parallel" && parallelProblem(step)) {
+      const { branch, text } = parallelProblem(step);
+      if (branch) showPathError(place, branch, text, ".path-add-step > summary");
+      else showStepCardError(place, "card", text);
+      return false;
     } else if (step.type === "decision" && !validateDecision(place)) {
       return false;
     }
@@ -1513,17 +1528,20 @@ function validateWorkflowFormBeforePublish() {
   return validateReviews() && validateDraftTriggers();
 }
 
-// validateReviews refuses changes that reach the end without a review when a decision chooses the way.
+// validateReviews refuses changes that reach the end without a review when a decision chooses the way, or
+// when a parallel branch makes them.
 function validateReviews() {
   const [gap] = reviewGaps();
   if (!gap) return true;
   const { steps } = workflowEditorState;
-  unfoldPaths(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => (step.paths ?? []).map((path) => ({ step, path }))), gap.path?.uid);
+  unfoldPaths(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => GoWorkerLogic.lanesOf(step).map((path) => ({ step, path }))), gap.path?.uid);
   $("workflow-steps-list").querySelector(".review-warning:not([hidden]) .review-fix").focus();
   return false;
 }
 
+// pathAt finds a path of a decision, or a branch of a parallel step, by its position.
 function pathAt(decision, index) {
+  if (decision?.branches) return decision.branches[index];
   return index === GoWorkerLogic.elsePath ? decision?.paths?.at(-1) : decision?.paths?.[index];
 }
 

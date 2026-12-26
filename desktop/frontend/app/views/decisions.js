@@ -58,20 +58,23 @@ function decisionItem({ decision, now }) {
 // steps of the other paths fold into one line.
 function renderTaskPaths(task) {
   const { decisions } = taskPaths.get(task.id) ?? {};
-  const steps = currentSnapshot.workflows?.[task.workflow]?.steps;
+  const steps = GoWorkerLogic.workflowSteps(currentSnapshot.workflows, task.workflow);
   const taken = GoWorkerLogic.takenPaths({ decisions, events: taskEvents.get(task.id) });
   const owners = GoWorkerLogic.stepOwners({ task: { ...task, steps: taskSteps.get(task.id) ?? task.steps }, members: currentMembers, steps });
   const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status, owners, taken);
   const auto = GoWorkerLogic.autoApprovals(taskEvents.get(task.id));
   for (const entry of progress) entry.auto = entry.type === "approval" && auto.has(entry.index);
   const alone = new Set(progress.filter((entry) => entry.auto).map((entry) => entry.id));
+  const batches = sentBatchesOf(task);
+  const waits = (state, { status }) => state === "current" && ["awaiting_approval", "paused"].includes(status) ? "waiting" : state;
   drawTaskMap = (tried = {}) => {
     const way = { ...taken, ...tried };
     const states = Object.fromEntries(GoWorkerLogic.stepProgress(steps, task.step, task.status, owners, way)
-      .map((entry) => [entry.id, entry.state === "current" && ["awaiting_approval", "paused"].includes(task.status) ? "waiting" : entry.state]));
+      .map((entry) => [entry.id, waits(entry.state, task)]));
+    Object.assign(states, GoWorkerLogic.branchStates({ steps, states, batches, taken: ({ id }) => GoWorkerLogic.takenPaths({ events: taskEvents.get(id) }) }));
     patchChildren($("task-map"), [flowMap(steps, {
       label: t("flow.map.label"), pathText: pathName, states, taken: way,
-      name: (step) => alone.has(step.id) ? [t("task.kind.approval_auto"), t("task.approval_auto")] : [step.type === "agent" ? step.id : step.type === "decision" ? decisionName(step.id) : t(`task.kind.${step.type}`), owners[step.id] ?? ""],
+      name: (step) => alone.has(step.id) ? [t("task.kind.approval_auto"), t("task.approval_auto")] : [step.type === "agent" ? step.id : ["decision", "parallel"].includes(step.type) ? decisionName(step.id) : t(`task.kind.${step.type}`), owners[step.id] ?? ""],
     })]);
   };
   drawTaskMap();

@@ -6,6 +6,7 @@
 const runIcons = { back: "back", failed: "failed", ok: "done", held: "pause", stopped: "stop" };
 
 function runName(run) {
+  if (run.kind === "parallel") return GoWorkerLogic.inputLabel(run.who);
   return ["member", "tool", "workflow"].includes(run.kind) ? run.who : t(`relay.${run.kind}`);
 }
 

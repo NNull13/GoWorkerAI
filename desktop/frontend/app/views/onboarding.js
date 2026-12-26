@@ -2,7 +2,8 @@
 
 let onboardingStep = 1;
 let onboardingStart = "sample";
-const onboardingExcludedWorkflows = new Set();
+// What a person can add to the ready workflows starts without a tick.
+const onboardingExcludedWorkflows = new Set(GoWorkerLogic.extraStarters);
 // The folders that the person chose.
 let onboardingPicker = null;
 let onboardingProviders = null;
@@ -93,7 +94,7 @@ function providerName(id) {
 }
 
 function renderOnboardingWorkflows(team) {
-  const { workflows } = GoWorkerLogic.starterManifest({ projects: onboardingPicker.projects(), members: team });
+  const { workflows } = GoWorkerLogic.starterManifest({ projects: onboardingPicker.projects(), members: team, excluded: new Set(), say: t });
   const list = $("onboarding-workflows");
   const focused = document.activeElement?.id;
   list.replaceChildren(...Object.keys(workflows).map((id) => {
@@ -226,6 +227,7 @@ function renderOnboarding() {
     $("onboarding-sample").checked = true;
     onboardingMembers = null;
     onboardingExcludedWorkflows.clear();
+    for (const id of GoWorkerLogic.extraStarters) onboardingExcludedWorkflows.add(id);
     onboardingProviders = null;
     onboardingProvidersError = null;
     onboardingPicker.clear();
@@ -314,6 +316,7 @@ async function submitOnboardingForm(event) {
       members: start === "sample" ? onboardingTeam() : [],
       start,
       excluded: onboardingExcludedWorkflows,
+      say: t,
     });
     const response = await request("./config", post(JSON.stringify({
       expected: "none",

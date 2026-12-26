@@ -1040,6 +1040,8 @@ If one branch adds a file and another adds a rule to `.gitignore` that covers it
 
 **Limits.** Branches take slots like any other task, so `max_slots`, the `max_parallel` of the project and that of the team members decide how many run at once. `config validate` and `config apply` warn when `max_slots` or the `max_parallel` of the project is 1, because the branches then run one after another. Agents at the same time use more memory: keep `max_slots` low on a small computer.
 
+In the window, the editor of a workflow adds one with **+ At the same time**, and the template **Review from several angles** starts from one.
+
 ### Typed handoffs
 
 An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on other steps; a [tool step](#tool-steps) hands over what its tool returns. Its fields and limit are part of the workflow authority.

@@ -69,6 +69,13 @@ assert.equal(sendTo("awaiting_approval", 1, ...sends, ["step_completed", 0, {out
 const lost = sendTo("failed", 0, ...sends, ["failed", 0, {reason: "sent_task_failed: 1 of 1 tasks failed (t_1)"}]);
 assert.deepEqual([lost.length, lost[0].state, lost[0].reason], [1, "failed", "sent_task_failed: 1 of 1 tasks failed (t_1)"]);
 
+// A parallel step has one too, under its own name, and a branch tells the story of its own steps.
+const pair = {id: "both", type: "parallel", branches: [{name: "a", label: "The code", steps: [{id: "look", type: "agent"}]}, {name: "b", steps: [{id: "see", type: "agent"}]}]};
+const besides = (workflow, status, step, ...events) => logic.taskRuns({task: {id: "t", workflow, status, step}, events: story(...events), workflows: {x: {steps: [pair, {id: "ok", type: "approval"}]}}, members, nowMs: base + 60000}).map(({who, kind, state}) => [who, kind, state]);
+const branched = [["tasks_sent", 0, {step: "both", tasks: ["t_1", "t_2"], wait: true}], ["waiting", 0, {reason: "waiting for workflow tasks t_1, t_2"}]];
+assert.deepEqual(besides("x", "waiting", 0, ...branched), [["both", "parallel", "live"], ["you", "you", "todo"]]);
+assert.deepEqual(besides("x · The code", "running", 0, ["member_assigned", 0, {member: "ada"}]), [["ada", "member", "live"]]);
+
 const folded = logic.foldRuns([1, 1, 2, 3, 3].map((round) => ({round})));
 assert.deepEqual([folded.hidden, folded.runs.length], [1, 3]);
 

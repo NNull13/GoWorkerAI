@@ -39,6 +39,7 @@
     <script defer src="./app/views/decision_editor.js"></script>
     <script defer src="./app/views/tool_step.js"></script>
     <script defer src="./app/views/send_step.js"></script>
+    <script defer src="./app/views/parallel_step.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_drafts.js"></script>
@@ -695,6 +696,11 @@
                 <span class="template-card-desc" data-i18n="workflows.template.pull_desc">A teammate reads the changes of a pull request or a branch, and you get what it found.</span>
                 <span class="template-card-flow"></span>
               </button>
+              <button type="button" id="template-review-angles" class="template-card" data-template="review-angles">
+                <span class="template-card-title" data-i18n="workflows.template.angles_title">Review from several angles</span>
+                <span class="template-card-desc" data-i18n="workflows.template.angles_desc">Three reviews at the same time: correctness, security and tests. Then one report for you.</span>
+                <span class="template-card-flow"></span>
+              </button>
               <button type="button" id="template-invoice" class="template-card" data-template="invoice">
                 <span class="template-card-title" data-i18n="workflows.template.invoice_title">Check invoices</span>
                 <span class="template-card-desc" data-i18n="workflows.template.invoice_desc">An agent reads the invoice. Large ones get a second check before your review.</span>
@@ -730,6 +736,7 @@
                       <button type="button" id="workflow-add-step-check" class="action-button add-step-btn" data-i18n="workflows.steps.add_check">+ Check</button>
                       <button type="button" id="workflow-add-step-tool" class="action-button add-step-btn" data-i18n="workflows.steps.add_tool">+ Tool</button>
                       <button type="button" id="workflow-add-step-workflow" class="action-button add-step-btn" data-i18n="workflows.steps.add_workflow" data-i18n-title="send_step.about">+ Send to a workflow</button>
+                      <button type="button" id="workflow-add-step-parallel" class="action-button add-step-btn" data-i18n="workflows.steps.add_parallel" data-i18n-title="flow.parallel.about">+ At the same time</button>
                       <button type="button" id="workflow-add-step-approval" class="action-button add-step-btn" data-i18n="workflows.steps.add_approval">+ Your review</button>
                       <button type="button" id="workflow-add-step-decision" class="action-button add-step-btn" data-i18n="workflows.steps.add_decision">+ Decision</button>
                     </div>

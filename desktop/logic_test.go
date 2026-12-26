@@ -100,8 +100,9 @@ for (const signedIn of [[], ...ids.map((id) => [id]), ...ids.map((id) => ids.fil
   assert.deepEqual(manifest.workflows["write-tests"].steps[1].of, ["write"]);
   assert.equal(manifest.workflows["write-tests"].steps[0].allow_empty, signedIn.length === 0 || undefined);
 
-  const only = logic.starterManifest({ projects, members, excluded: new Set(Object.keys(manifest.workflows)) });
+  const only = logic.starterManifest({ projects, members, excluded: new Set([...Object.keys(manifest.workflows), ...logic.extraStarters]) });
   assert.deepEqual(Object.keys(only.workflows), ["implement"]);
+  assert.equal(manifest.workflows["review-angles"], undefined, "it comes only when the person ticks it");
   assert.deepEqual(only.tools[0].workflows, ["implement"]);
 
   const empty = logic.starterManifest({ projects, members, start: "empty" });
@@ -256,5 +257,48 @@ assert.deepEqual(workflows.other, config.workflows.other);
 const swapped = edit([{ ...text, originalName: "task", name: "note" }, { ...text, originalName: "note", name: "task" }]).workflows.says.steps[0].paths[0].steps[0].with;
 assert.deepEqual(swapped, { note: { value: "x" }, task: { from: "task.id" } });
 assert.deepEqual(logic.projectUses(config, "docs"), ["says"]);
+`, "logic.js")
+}
+
+// A task with parallel branches counts them by name, and each branch reads as a part of its task.
+func TestParallelBranches(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const branch = (name, label, ...ids) => ({name, label, steps: ids.map((id) => ({id, type: "agent"}))});
+const workflows = {plan: {steps: [{id: "one", type: "agent"}, {id: "both", type: "parallel", branches: [branch("code", "The code", "write", "read"), branch("unit-tests", "", "test"), branch("late", "Late", "wait")]}, {id: "ok", type: "approval"}]}};
+const plan = {id: "p", workflow: "plan", status: "waiting", step: 1, inputs: {summary: "Pay it"}};
+const part = (id, label, status, step = 0) => ({id, workflow: "plan · " + label, status, step, parent_id: "p", source: "workflow", inputs: plan.inputs});
+const tasks = [plan, part("a", "The code", "running", 1), part("b", "unit-tests", "succeeded", 1)];
+const events = [{seq: 1, kind: "tasks_sent", step: 1, data: {step: "both", tasks: ["a", "b", "gone"], wait: true}}];
+assert.deepEqual(logic.branchOf(tasks[1]), {workflow: "plan", label: "The code"});
+assert.deepEqual(logic.branchOf({workflow: "plan · one · two"}), {workflow: "plan", label: "one · two"});
+assert.equal(logic.branchOf(plan), null);
+assert.deepEqual(tasks.map(logic.taskTitle), ["Pay it", "The code · Pay it", "unit-tests · Pay it"]);
+assert.equal(logic.taskTitle({...tasks[1], inputs: {board_id: "GW-7"}}), "The code · GW-7 · plan");
+
+const batches = logic.sentBatches({task: plan, tasks, events, workflows});
+assert.deepEqual(batches.map(({branches, total, left, succeeded, waits}) => ({branches, total, left, succeeded, waits})), [{branches: ["The code", "Unit tests", "Late"], total: 3, left: 2, succeeded: 1, waits: true}]);
+const states = (own, more) => logic.branchStates({steps: workflows.plan.steps, states: {both: own}, batches: more ?? batches, taken: () => ({})});
+assert.deepEqual(states("current"), {write: "done", read: "current", test: "done", wait: "pending"});
+assert.deepEqual(states("done", []), {write: "done", read: "done", test: "done", wait: "done"});
+assert.deepEqual(states("skipped", []), {write: "skipped", read: "skipped", test: "skipped", wait: "skipped"});
+
+const ids = (name) => logic.workflowSteps(workflows, name)?.map(({id}) => id);
+assert.deepEqual([ids("plan"), ids("plan · The code"), ids("plan · unit-tests"), ids("plan · other"), ids("gone")], [["one", "both", "ok"], ["write", "read"], ["test"], undefined, undefined]);
+workflows.plan.steps[1].branches[2].label = "The code";
+assert.equal(ids("plan · The code"), undefined, "nobody can tell which one it is");
+for (const status of ["failed", "rejected", "cancelled"]) assert.deepEqual([logic.canRetry({workflow: "plan", status}), logic.canRetry(part("a", "The code", status))], [true, false]);
+
+for (const [reason, code, params] of [
+  ["branch_conflict: unit-tests (goworker/t1) and code (goworker/t2) changed a.go, docs/b c.md and 2 more; branch work: unit-tests (goworker/t1), code (goworker/t2)", "branch_conflict", {first: "Unit tests", second: "Code", files: "a.go, docs/b c.md and 2 more", works: "goworker/t1, goworker/t2"}],
+  ["the workspace changed since the works started: .env", "branch_blocked", {files: ".env"}],
+  ["the works change the submodule lib/x, which cannot be combined", "branch_submodule", {file: "lib/x"}],
+]) {
+  const found = logic.failureReason(reason);
+  assert.equal(found.code, code);
+  for (const [name, value] of Object.entries(params)) assert.equal(found.params[name], value);
+}
 `, "logic.js")
 }
