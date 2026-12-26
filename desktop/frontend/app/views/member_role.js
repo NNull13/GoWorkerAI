@@ -54,8 +54,7 @@ function syncMemberRole() {
   for (const button of $("member-roles").children) button.setAttribute("aria-pressed", String(button.dataset.role === role));
   $("member-role-custom").hidden = role !== "custom";
   $("member-role-note").textContent = role === "custom" ? t("team.field.role_hint") : roleNote(role);
-  const workflow = isNew && role !== "custom" && (role === "coordinator" || teamSubmitTool()?.workflows?.length)
-    ? GoWorkerLogic.roleWorkflow(currentConfig, role) : null;
+  const workflow = isNew && role !== "custom" ? GoWorkerLogic.roleWorkflow(currentConfig, role) : null;
   $("member-workflow-row").hidden = !workflow;
   if (workflow) $("member-workflow-text").textContent = t("team.field.role_workflow", { workflow: workflow.id });
 }

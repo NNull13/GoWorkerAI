@@ -1019,11 +1019,22 @@ function isWorkflowChanged() {
   return Boolean(workflowEditorState) && draftText() !== workflowEditorState.saved;
 }
 
-// syncPublish says whether there is something to publish. A new workflow always can be.
+// syncLaunch offers to let the coordinator launch the workflow while nobody on the team launches tasks.
+// It returns the name of the coordinator that the person leaves chosen, or "".
+function syncLaunch() {
+  const name = GoWorkerLogic.workflowLauncher(currentConfig, workflowEditorState.steps);
+  $("workflow-launch-row").hidden = !name;
+  $("workflow-launch-text").textContent = name && t("workflows.drawer.launch", { name });
+  return $("workflow-launch").checked ? name : "";
+}
+
+// syncPublish says whether there is something to publish. A new workflow always can be, and so can one
+// that the coordinator is about to launch.
 function syncPublish() {
   if (!workflowEditorState || workflowEditorState.publishing) return;
+  const launcher = syncLaunch();
   const changed = isWorkflowChanged();
-  $("workflow-drawer-publish").disabled = !changed && !workflowEditorState.isNew;
+  $("workflow-drawer-publish").disabled = !changed && !workflowEditorState.isNew && !launcher;
   $("workflow-drawer-state").textContent = workflowEditorState.isNew ? "" : t(changed ? "workflows.drawer.changed" : "workflows.drawer.unchanged");
 }
 
@@ -1033,6 +1044,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   clearWorkflowDrawerErrors();
   pendingWorkflowAuthority = null;
   workflowEditorState = buildInitialEditorState(workflowName, templateKind, triggerEl);
+  $("workflow-launch").checked = true;
   renderWorkflowDrawerFromState();
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
@@ -1626,6 +1638,8 @@ async function submitWorkflowDrawer(event) {
       currentConfig,
       editorStateToEditPayload(workflowEditorState, false),
     ), workflowName);
+    const launcher = syncLaunch();
+    if (launcher) nextConfig = GoWorkerLogic.withLauncher(nextConfig, launcher, workflowName);
   } catch (err) {
     if (isNew) {
       showTopSectionError("error-workflow-name", err.message, $("workflow-name"));
