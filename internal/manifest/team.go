@@ -3,7 +3,6 @@ package manifest
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -20,9 +19,8 @@ const (
 
 var teamNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-func (c configDTO) validateTeam(errs *Errors, publishing bool) {
+func (c configDTO) validateTeam(errs *Errors) {
 	checkEntries(errs, "team", len(c.Team))
-	hasSubmitter := false
 	for _, name := range sortedKeys(c.Team) {
 		path := joinPath("team", name)
 		if !teamNamePattern.MatchString(name) {
@@ -36,17 +34,11 @@ func (c configDTO) validateTeam(errs *Errors, publishing bool) {
 		case !hasKey(c.Profiles, member.Profile):
 			errs.add(CodeUnknownProfile, profilePath, "unknown profile %q", member.Profile)
 		}
-		hasSubmitter = hasSubmitter || slices.Contains(c.Profiles[member.Profile].Tools, workflows.TaskSubmitTool)
 		checkTeamText(errs, joinPath(path, "role"), member.Role, MaxTeamRoleChars)
 		checkTeamText(errs, joinPath(path, "description"), member.Description, MaxTeamDescriptionChars)
 		if limit := member.MaxParallel; limit != nil && (*limit < 1 || *limit > 8) {
 			errs.add(CodeInvalidValue, joinPath(path, "max_parallel"), "max_parallel must be from 1 to 8")
 		}
-	}
-	if publishing && len(c.Workflows) > 0 && len(c.Team) > 0 && (!hasSubmitter || !slices.ContainsFunc(c.Tools, func(tool Tool) bool {
-		return tool.Kind == "hub" && tool.Name == workflows.TaskSubmitTool && len(tool.Workflows) > 0
-	})) {
-		errs.add(CodeRequired, "team", "team needs a member whose profile grants task.submit with workflows")
 	}
 }
 
@@ -93,6 +85,21 @@ func checkTeamText(errs *Errors, path, value string, maxChars int) {
 	if n := utf8.RuneCountInString(value); n > maxChars {
 		errs.add(CodeTooLarge, path, "%d characters exceeds the limit of %d", n, maxChars)
 	}
+}
+
+// launchWarnings says that nobody on the team can launch tasks. Without a member
+// that holds a configured task.submit grant, a goal needs a person to choose
+// its workflow.
+func launchWarnings(c workflows.Catalog) []string {
+	if len(c.Workflows) == 0 || len(c.Team) == 0 {
+		return nil
+	}
+	for _, member := range c.Team {
+		if _, ok := c.SubmitGrant(member.Profile); ok {
+			return nil
+		}
+	}
+	return []string{"nobody on the team can launch tasks, so goals go straight to a workflow: to change it, grant task.submit with workflows to the profile of a member"}
 }
 
 // memberSizingWarnings reports dispatch limits below the places of the team
