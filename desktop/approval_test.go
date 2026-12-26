@@ -4,6 +4,31 @@ import (
 	"testing"
 )
 
+func TestDecisionExplainsRevisionLimit(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+for (const [name, workflow, revisions, max, hint, canRequest] of [
+  ["one round left", "implement", 1, 2, undefined, true],
+  ["limit reached", "implement", 2, 2, 'approvals.revisions_retry{"retry":"task.retry"}', false],
+  ["branch cannot retry", "parallel · branch", 2, 2, "errors.REVISION_LIMIT", false],
+  ["revisions not offered", "implement", 0, 0, undefined, false],
+]) {
+  const { context, $ } = makeWindow();
+  context.GoWorkerLogic = logic;
+  context.request = () => new Promise(() => {});
+  Object.assign(context, { checksSignal: () => "", reviewerSignal: () => "", rulesSignal: () => "" });
+  load(context, process.argv[2], process.argv[3]);
+  context.task = { id: "t_1", workflow };
+  context.approval = { id: "ap_1", task_id: "t_1", hash: "h1", state: "pending", revisions, max_revisions: max, expires_at: "2030-01-01T00:00:00Z" };
+  vm.runInContext('let activeApproval = null, shownApprovalKey = null, currentSnapshot = {tasks: [task]}; renderApproval(approval)', context);
+  const panel = $("decision-panel");
+  assert.equal(panel.children.find((child) => child.className === "decision-why-person")?.textContent, hint, name + ": limit hint");
+  assert.equal(panel.children[0].children[2].children.some((child) => child.dataset.mode === "changes"), canRequest, name + ": request changes button");
+}
+`, "logic.js", "app/ui.js", "app/views/approval.js")
+}
+
 // A language change draws the decision panel again. The decision that the person began,
 // with its text, stays; another approval, or one that changed, starts clean.
 func TestDecisionDraftSurvivesALanguageChange(t *testing.T) {

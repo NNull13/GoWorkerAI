@@ -70,6 +70,8 @@ function renderApproval(approval) {
 // The decision panel sits at the top of the task and stays in view: whether the checks passed
 // and the three decisions the pilot can take. What the reviewer and the gate said follows it.
 function buildDecisionPanel(panel, approval) {
+  const task = currentSnapshot?.tasks.find((item) => item.id === approval.task_id);
+  const canRequestChanges = GoWorkerLogic.canRequestChanges(approval);
   const head = element("div", "decision-head");
   const title = element("h3", "decision-title", t("decision.title"));
   title.id = "decision-title";
@@ -92,7 +94,7 @@ function buildDecisionPanel(panel, approval) {
     actions.append(button);
   };
   make("approve", "approvals.approve", "action-primary", "A");
-  if (GoWorkerLogic.canRequestChanges(approval)) make("changes", "approvals.request_changes", "", "C");
+  if (canRequestChanges) make("changes", "approvals.request_changes", "", "C");
   make("reject", "approvals.reject", "action-danger", "R");
 
   const form = element("div", "decision-form");
@@ -136,6 +138,11 @@ function buildDecisionPanel(panel, approval) {
   });
   head.append(actions);
   panel.append(head);
+  if (approval.max_revisions > 0 && !canRequestChanges) {
+    const canStartOver = task && GoWorkerLogic.canRetry({ ...task, status: "rejected" });
+    const message = canStartOver ? t("approvals.revisions_retry", { retry: t("task.retry") }) : t("errors.REVISION_LIMIT");
+    panel.append(element("p", "decision-why-person", message));
+  }
   const why = approval.risk?.reasons?.length ? GoWorkerLogic.riskEntries(approval.risk)[0] : null;
   if (approval.risk?.blocked) panel.append(element("p", "decision-why-person", t("decision.risk_blocked")));
   else if (why) panel.append(element("p", "decision-why-person", GoWorkerLogic.autonomyText(why, t)));
@@ -143,7 +150,7 @@ function buildDecisionPanel(panel, approval) {
   $("decision-signals").replaceChildren(checksSignal(null), reviewerSignal(approval), rulesSignal(approval));
   $("decision-signals").hidden = false;
   const context = $("decision-context");
-  const acceptance = currentSnapshot?.tasks.find((task) => task.id === approval.task_id)?.acceptance;
+  const acceptance = task?.acceptance;
   if (acceptance) {
     // What the person asked for is next to the buttons that accept the work.
     const criteria = element("div", "decision-review");
