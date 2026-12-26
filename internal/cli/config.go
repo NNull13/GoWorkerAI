@@ -14,12 +14,14 @@ import (
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/cli/preview"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest/compare"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// ConfigCommand runs goworker config validate|apply|show.
+// ConfigCommand runs goworker config validate|try|diff|apply|show.
 func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Client, args []string) error {
 	if len(args) == 1 && args[0] == "show" {
 		rev, err := c.GetConfig(ctx)
@@ -28,7 +30,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 		}
 		return answer(ctx)(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)}, nil)
 	}
-	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate" && args[0] != "try") {
+	if len(args) < 2 || !slices.Contains([]string{"validate", "try", "diff", "apply"}, args[0]) {
 		return usage(Usage("config"))
 	}
 	payload, err := manifest.LoadSnapshot(args[1], adapters)
@@ -43,18 +45,24 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	case "try":
 		return tryDecision(ctx, catalog, args[2:])
 	case "validate":
-		return validateConfig(ctx, catalog, args[2:])
+		return validateConfig(ctx, payload, catalog, args[2:])
+	case "diff":
+		return diffConfig(ctx, c, payload, catalog, args[2:])
 	default:
 		return applyConfig(ctx, c, payload, catalog, args[2:])
 	}
 }
 
-func validateConfig(ctx context.Context, catalog workflows.Catalog, args []string) error {
+func validateConfig(ctx context.Context, payload []byte, catalog workflows.Catalog, args []string) error {
 	withRails := len(args) == 1 && args[0] == "--json"
 	if len(args) != 0 && !withRails {
 		return usage(Usage("config"))
 	}
-	warnings := manifest.Warnings(catalog)
+	repeated, err := compare.Repeated(payload)
+	if err != nil {
+		return err
+	}
+	warnings := slices.Concat(manifest.Warnings(catalog), repeated)
 	printWarnings(warnings)
 	result := map[string]any{"valid": true}
 	if len(warnings) > 0 {
@@ -76,20 +84,28 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog 
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage(Usage("config"))
 	}
-	warnings := append(manifest.Warnings(catalog), stranded(ctx, c, catalog)...)
+	warnings, err := publicationWarnings(ctx, c, payload, catalog)
+	if err != nil {
+		return err
+	}
 	printWarnings(warnings)
+	shown, err := showPreview(ctx, c, payload, *repin)
+	if err != nil {
+		return err
+	}
 	if *expect == "current" {
-		current, err := CurrentRevision(ctx, c)
-		if err != nil {
-			return err
+		// What was shown is what is published, or the daemon refuses.
+		if *expect = shown.Active; *expect == "" {
+			if *expect, err = CurrentRevision(ctx, c); err != nil {
+				return err
+			}
 		}
-		*expect = current
 		AfterCurrentRevision()
 	}
 	req := client.PublishConfigRequest{Config: payload, Expected: *expect, Confirm: *yes, Repin: *repin}
 	rev, err := c.PublishConfig(ctx, req)
 	if failure, ok := errors.AsType[*client.APIError](err); ok && failure.Code == "AUTHORITY_CONFIRMATION" && promptIsTTY() {
-		if !confirmAuthority(failure) {
+		if !confirmAuthority(failure, shown, *repin) {
 			return ExitError{Code: 1, Message: "configuration not published"}
 		}
 		req.Confirm = true
@@ -118,6 +134,38 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog 
 	return say(ctx, result, message)
 }
 
+// configDiff is what config diff answers to a program.
+type configDiff struct {
+	client.ConfigPreview
+	Warnings []string `json:"warnings"`
+}
+
+// diffConfig shows what publishing the configuration would change.
+func diffConfig(ctx context.Context, c *client.Client, payload []byte, catalog workflows.Catalog, args []string) error {
+	if len(args) != 0 {
+		return usage(Usage("config"))
+	}
+	changes, err := c.PreviewConfig(ctx, client.PreviewConfigRequest{Config: payload})
+	if errors.Is(err, client.ErrNotOffered) {
+		return errors.New("the daemon that is running cannot compare configurations: restart it with this version of goworker")
+	}
+	if err != nil {
+		return err
+	}
+	warnings, err := publicationWarnings(ctx, c, payload, catalog)
+	if err != nil {
+		return err
+	}
+	printWarnings(warnings)
+	return say(ctx, configDiff{changes, append([]string{}, warnings...)}, preview.Text(changes, false))
+}
+
+// publicationWarnings are the warnings about a configuration to publish.
+func publicationWarnings(ctx context.Context, c *client.Client, payload []byte, catalog workflows.Catalog) ([]string, error) {
+	repeated, err := compare.Repeated(payload)
+	return slices.Concat(manifest.Warnings(catalog), repeated, stranded(ctx, c, catalog)), err
+}
+
 // stranded warns about the unfinished tasks whose workflow the configuration
 // does not have: they pause, and even a repin has nothing to continue with.
 func stranded(ctx context.Context, c *client.Client, next workflows.Catalog) []string {
@@ -138,50 +186,39 @@ func stranded(ctx context.Context, c *client.Client, next workflows.Catalog) []s
 	return []string{"these tasks are not finished and cannot go on without their workflow: " + strings.Join(ids, ", ") + "; to keep them, publish it again and run goworker repin TASK when they pause"}
 }
 
-// confirmAuthority shows what a configuration lets run that the published one
-// does not, and asks the person at the terminal to accept it.
-func confirmAuthority(failure *client.APIError) bool {
-	fmt.Fprintln(promptOut, "This configuration changes what may run:")
-	for _, change := range failure.Changes {
-		fmt.Fprintln(promptOut, "  "+authorityWords(change))
+// showPreview tells the person at the terminal what the publication changes. The
+// preview is empty when the daemon is too old to give one.
+func showPreview(ctx context.Context, c *client.Client, payload []byte, repin bool) (client.ConfigPreview, error) {
+	changes, err := c.PreviewConfig(ctx, client.PreviewConfigRequest{Config: payload})
+	switch {
+	case errors.Is(err, client.ErrNotOffered):
+		printWarnings([]string{"the daemon that is running cannot show what changes: restart it with this version of goworker"})
+		return client.ConfigPreview{}, nil
+	case err != nil:
+		return client.ConfigPreview{}, err
+	case outputOf(ctx).text || promptIsTTY():
+		fmt.Fprintln(promptOut, preview.Text(changes, repin))
 	}
-	if len(failure.Stops) > 0 {
-		fmt.Fprintf(promptOut, "These tasks stop before their next changed step unless moved with --repin or goworker repin TASK: %s\n", strings.Join(failure.Stops, ", "))
+	return changes, nil
+}
+
+// confirmAuthority asks the person at the terminal to accept what a
+// configuration lets run that the published one does not. It says what that is,
+// unless the preview just did.
+func confirmAuthority(failure *client.APIError, shown client.ConfigPreview, repin bool) bool {
+	if !slices.Equal(failure.Changes, shown.Authority) {
+		fmt.Fprintln(promptOut, "This configuration changes what may run:")
+		for _, change := range failure.Changes {
+			fmt.Fprintln(promptOut, "  "+preview.Authority(change))
+		}
+	}
+	if len(failure.Stops) > 0 && !slices.Equal(failure.Stops, shown.Stops) {
+		fmt.Fprintln(promptOut, preview.Stops(failure.Stops, repin))
 	}
 	fmt.Fprint(promptOut, "Publish it? [y/N] ")
 	answer, _ := bufio.NewReader(promptIn).ReadString('\n')
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes"
-}
-
-// authorityWords says in words what a code of Changes stands for.
-func authorityWords(change string) string {
-	kind, name, _ := strings.Cut(change, "/")
-	switch kind {
-	case "dispatch":
-		if project, ok := strings.CutPrefix(name, "project/"); ok {
-			return "project " + project + ": more tasks at once (max_parallel)"
-		}
-		return "more tasks at once (max_slots)"
-	case "project":
-		return "project " + name + ": its folder or its commands"
-	case "profile":
-		return "profile " + name + ": its agent tool or what it may do"
-	case "workflow":
-		workflow, project, _ := strings.Cut(name, "/")
-		return "flow " + workflow + " in project " + project + ": its steps or who does them"
-	case "trigger":
-		return "trigger " + name + ": what starts work by itself"
-	case "rails":
-		scope := strings.SplitN(name, "/", 3)
-		if len(scope) < 3 {
-			return change
-		}
-		return "flow " + scope[0] + " in project " + scope[1] + ": the rule " + scope[2] + " allows more"
-	case "webhooks":
-		return "webhooks: who can reach them (" + name + ")"
-	}
-	return change
 }
 
 // effectiveRails maps each workflow to the effective rails on each of its

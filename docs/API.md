@@ -171,6 +171,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | --- | --- | --- |
 | `GET /config` | Active revision. 404 when none. | `operate` |
 | `POST /config` | Publish `{expected, config, confirm?, repin?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required |
+| `POST /config/preview` | Say what publishing `{config}` would change. Changes nothing. See [Configuration preview](#configuration-preview). Body limit 2 MiB. | `operate` |
 | `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | `operate` |
 | `GET /hub` | Read the hub's dispatch state and active revision. | `operate` |
 | `GET /whoami` | The `{actor, scope, expires_at?}` of the token the request carries. `scope` is `all` or `operate`. `expires_at` is set for a scoped token. | `operate` |
@@ -279,6 +280,15 @@ Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_acti
 The response is `{"accepted":true}` with `task_id` for a retry and `branch` and `commit` for keep. An unknown action or a task that is not interrupted returns `CONFLICT`. Each action is available only once. It records `recovery_discarded`, `recovery_kept` (with `branch` and `commit`), or `recovery_retried` (with `task_id`), followed by `reconciled`. Unless the task was already handled, it then records `handled`.
 
 `POST /resume` returns `CONFLICT` naming the unresolved task and its commands until every interruption that paused dispatch is reconciled. `POST /resume?force=true` overrides that check and records `resume_forced`. Neither releases a held project. The answer lists the projects still held in `held`, as `GET /hub` does.
+
+### Configuration preview
+
+`POST /config/preview` takes `{config}`, the same object as `POST /config`, and compares it with the active revision. It runs no code. The answer always has these keys:
+
+- `active`: the revision it was compared with, or `none`. Send it as `expected` to publish exactly what was compared.
+- `changes`: the differences, permissions first. Each has a `kind` (`added`, `removed` or `changed`), a `thing` (`tool`, `project`, `profile`, `member`, `workflow`, `step`, `trigger`, `skill`, `rule`, `webhooks` or `setting`) and `permission`, true when it changes what may run, what may start work, or what a rule lets through. `name` is the ID, or the path of a rule or a setting. `workflow` and `project` say where a step or a rule is, and `within` the branch or path of a step inside another one. `field` is the path of what changed; without it, the whole thing was added or removed. `old` and `new` are the values. `secret: true` says that they leave out a secret, as `(not shown)`, or that both are missing because only the secret changed.
+- `authority`: what the publication asks to confirm, as in the `changes` of `AUTHORITY_CONFIRMATION`.
+- `stops`: the unfinished tasks that the publication would hold for a repin.
 
 ### Repin
 

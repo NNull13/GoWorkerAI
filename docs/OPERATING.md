@@ -22,7 +22,7 @@ On a terminal the commands answer with text and name the command to run next. In
 
 ## The loop
 
-1. **Publish the configuration** once, and after each change: `goworker config apply goworker.yaml`. `goworker init` writes the first one. See [Configuration](CONFIGURATION.md).
+1. **Publish the configuration** once, and after each change: `goworker config apply goworker.yaml`. It shows what changes first; `goworker config diff goworker.yaml` only looks. `goworker init` writes the first one. See [Configuration](CONFIGURATION.md).
 2. **Submit.** `goworker submit WORKFLOW --project ID --input FILE` queues a task and prints it. The input is JSON of at most 64 KiB, and `--input -` reads it from stdin. Without `--input` it is `{}`. With `--key KEY`, repeating the command returns the same task. `--base TASK` starts from the work of [another task](CONFIGURATION.md#building-on-another-task). `--acceptance TEXT` says [when the work is accepted](CONFIGURATION.md#acceptance-criteria).
 3. **Follow.**
    - `goworker watch TASK` shows events until the task ends. On a terminal it leaves out what tools answered; `--json` shows every event. `goworker status TASK` shows it once.
@@ -51,7 +51,7 @@ No branch moves until you run `goworker deliver NEWTASK`, also under `rails.git.
 
 ## Paused tasks
 
-After reviewing permissions, run `goworker config apply goworker.yaml --repin` to move tasks this revision would stop and those already paused for `config_changed`. Running tasks finish their step first. Review any reopened approval under the new policy, even if you approved it before the task resumed. Tasks waiting for quota keep their reset time unless another provider or model is available sooner. The choice survives a daemon restart and applies only to this revision. The command lists moved tasks and explains any conflicts. Conflicts leave those tasks stopped but allow publication to succeed. Without `--repin`, use `goworker repin TASK` for each stopped task.
+`goworker config diff goworker.yaml` names the unfinished tasks that a publication would stop. After reviewing permissions, run `goworker config apply goworker.yaml --repin` to move tasks this revision would stop and those already paused for `config_changed`. Running tasks finish their step first. Review any reopened approval under the new policy, even if you approved it before the task resumed. Tasks waiting for quota keep their reset time unless another provider or model is available sooner. The choice survives a daemon restart and applies only to this revision. The command lists moved tasks and explains any conflicts. Conflicts leave those tasks stopped but allow publication to succeed. Without `--repin`, use `goworker repin TASK` for each stopped task.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |

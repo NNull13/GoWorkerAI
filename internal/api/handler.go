@@ -84,6 +84,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 			respond(w, wireRevision(value), err)
 		}},
 		{"POST /config", person, patiently(s.handlePublish)}, // compiles the new tools
+		{"POST /config/preview", operate, s.handlePreview},   // reads and changes nothing
 		{"POST /decisions/try", operate, handleTryDecision},  // reads and changes nothing
 		{"GET /events", operate, s.handleEvents},
 		{"GET /hub", operate, s.handleHub},
@@ -178,6 +179,15 @@ func (s *server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.hub.Apply(r.Context(), req.Config, req.Expected, req.Confirm, req.Repin)
 	respond(w, wireRevision(value), err)
+}
+
+func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
+	var req client.PreviewConfigRequest
+	if !decode(w, r, &req, client.MaxPublishConfigBytes) {
+		return
+	}
+	value, err := s.hub.Preview(r.Context(), req.Config)
+	respond(w, wirePreview(value), err)
 }
 
 func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {

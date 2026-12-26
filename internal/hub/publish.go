@@ -30,12 +30,9 @@ func (h *Hub) Apply(ctx context.Context, data []byte, expect string, confirm, re
 	if expect == "" {
 		return tasks.Revision{}, &fault.Error{Kind: fault.ExpectRequired, Err: errors.New("provide the expected active revision or none")}
 	}
-	next, data, err := manifest.ParseSnapshot(data, h.specs)
+	next, data, err := h.readConfig(data)
 	if err != nil {
-		return tasks.Revision{}, &fault.Error{Kind: fault.ConfigInvalid, Err: err}
-	}
-	if err := triggering.CheckSchedules(next, h.now()); err != nil {
-		return tasks.Revision{}, &fault.Error{Kind: fault.ConfigInvalid, Err: err}
+		return tasks.Revision{}, err
 	}
 	// This runs code, so it goes before the lock that others wait for.
 	current, err := h.ActiveCatalog(ctx)
@@ -48,7 +45,7 @@ func (h *Hub) Apply(ctx context.Context, data []byte, expect string, confirm, re
 	h.policy.Lock()
 	defer h.policy.Unlock()
 	var prior workflows.Catalog
-	var changed []string
+	first := false
 	active, err := h.db.Active(ctx)
 	switch {
 	case err == nil:
@@ -62,22 +59,16 @@ func (h *Hub) Apply(ctx context.Context, data []byte, expect string, confirm, re
 		if err != nil {
 			return tasks.Revision{}, err
 		}
-		changed = authority.Changes(prior, next)
 	case errors.Is(err, storage.ErrNotFound):
 		if expect != "none" {
 			return tasks.Revision{}, &fault.Error{Kind: fault.RevisionConflict, Err: storage.Describe(storage.ErrConflict, "no configuration is published yet, so revision %s does not exist: apply without --expect", expect)}
 		}
-		changed = authority.Changes(prior, workflows.Catalog{Triggers: next.Triggers, Webhooks: next.Webhooks})
+		first = true
 	default:
 		return tasks.Revision{}, err
 	}
 	if !confirm {
-		// Rails stay out of workflow authority, so narrowing them never fails
-		// admitted tasks; only widenings need confirmation.
-		changed = append(changed, dispatchIncreases(prior, next)...)
-		changed = append(changed, workflows.RailsWidened(prior, next)...)
-		if len(changed) > 0 {
-			slices.Sort(changed)
+		if changed := toConfirm(prior, next, first); len(changed) > 0 {
 			stops, err := h.StoppedTasks(ctx, next)
 			if err != nil {
 				return tasks.Revision{}, err
@@ -114,6 +105,34 @@ func (h *Hub) Apply(ctx context.Context, data []byte, expect string, confirm, re
 		h.notify.Signal()
 	}
 	return revision, err
+}
+
+// readConfig reads a configuration to publish, and returns its canonical bytes too.
+func (h *Hub) readConfig(data []byte) (workflows.Catalog, []byte, error) {
+	next, data, err := manifest.ParseSnapshot(data, h.specs)
+	if err == nil {
+		err = triggering.CheckSchedules(next, h.now())
+	}
+	if err != nil {
+		return workflows.Catalog{}, nil, &fault.Error{Kind: fault.ConfigInvalid, Err: err}
+	}
+	return next, data, nil
+}
+
+// toConfirm lists the authority of next that a person has to confirm. The first
+// configuration only confirms what starts work by itself.
+func toConfirm(prior, next workflows.Catalog, first bool) []string {
+	var changed []string
+	if first {
+		changed = authority.Changes(prior, workflows.Catalog{Triggers: next.Triggers, Webhooks: next.Webhooks})
+	} else {
+		changed = authority.Changes(prior, next)
+	}
+	// Rails stay out of workflow authority, so narrowing them never fails
+	// admitted tasks; only widenings need confirmation.
+	changed = slices.Concat(changed, dispatchIncreases(prior, next), workflows.RailsWidened(prior, next))
+	slices.Sort(changed)
+	return changed
 }
 
 func (h *Hub) planRepins(ctx context.Context, next workflows.Catalog) ([]storage.Repin, error) {

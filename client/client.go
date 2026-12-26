@@ -49,6 +49,9 @@ var (
 	ErrRequestTooLarge = errors.New("request exceeds the daemon's size limit")
 	// ErrResponseTooLarge indicates a response body larger than 8 MiB.
 	ErrResponseTooLarge = errors.New("response exceeds the client's size limit")
+	// ErrNotOffered reports a request that the running daemon does not know, as
+	// when it is older than this client.
+	ErrNotOffered = errors.New("the running daemon does not offer this request")
 )
 
 // Client calls the daemon at one Unix socket. It is safe for concurrent use.
@@ -196,6 +199,9 @@ func callOnce[T any](ctx context.Context, c *Client, method, path string, data a
 	if res.StatusCode != http.StatusOK {
 		var problem ErrorResponse
 		if err := json.Unmarshal(raw, &problem); err != nil || problem.Code == "" {
+			if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed {
+				return out, fmt.Errorf("%w: it returned %s", ErrNotOffered, res.Status)
+			}
 			return out, fmt.Errorf("daemon returned %s", res.Status)
 		}
 		return out, &APIError{StatusCode: res.StatusCode, Code: problem.Code, Message: problem.Message, Changes: problem.Changes, Stops: problem.Stops}

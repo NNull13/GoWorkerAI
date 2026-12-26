@@ -33,6 +33,11 @@ func TestEndpoints(t *testing.T) {
 			asAny(func(c *client.Client, ctx context.Context) (client.Revision, error) {
 				return c.PublishConfig(ctx, client.PublishConfigRequest{Expected: "none", Config: json.RawMessage("{}"), Confirm: true})
 			})},
+		{"preview config", http.MethodPost, "/config/preview", `{"config":{}}`,
+			`{"active":"rev1","changes":[{"kind":"changed","thing":"step","name":"build","workflow":"fix","field":"prompt","old":"a","new":"b","permission":false}],"authority":[],"stops":["t_0001"]}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.ConfigPreview, error) {
+				return c.PreviewConfig(ctx, client.PreviewConfigRequest{Config: json.RawMessage("{}")})
+			})},
 		{"list tasks", http.MethodGet, "/tasks", "", `{"tasks":[` + task + `]}`,
 			asAny(func(c *client.Client, ctx context.Context) (client.TaskPage, error) {
 				return c.ListTasks(ctx, client.ListTasksOptions{})

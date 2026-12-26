@@ -47,6 +47,11 @@ func (c *Client) PublishConfig(ctx context.Context, req PublishConfigRequest) (R
 	return call[Revision](ctx, c, http.MethodPost, "/config", req, MaxPublishConfigBytes)
 }
 
+// PreviewConfig compares a configuration with the active one and publishes nothing.
+func (c *Client) PreviewConfig(ctx context.Context, req PreviewConfigRequest) (ConfigPreview, error) {
+	return call[ConfigPreview](ctx, c, http.MethodPost, "/config/preview", req, MaxPublishConfigBytes)
+}
+
 // ListTasks returns every unfinished task and a page of finished ones in
 // ascending sequence order, with clipped inputs. Use GetTask for full inputs.
 func (c *Client) ListTasks(ctx context.Context, opts ListTasksOptions) (TaskPage, error) {

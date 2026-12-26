@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/reading"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -95,6 +96,21 @@ func wireUsage(report reading.UsageReport) client.UsageReport {
 
 func wireRevision(value tasks.Revision) client.Revision {
 	return client.Revision{ID: value.ID, Data: value.Data, Repinned: value.Repinned, RepinConflicts: value.RepinConflicts}
+}
+
+// wirePreview keeps an empty list as [], so a program finds every key.
+func wirePreview(value hub.Preview) client.ConfigPreview {
+	return client.ConfigPreview{
+		Active: value.Active, Authority: append([]string{}, value.Authority...), Stops: append([]string{}, value.Stops...),
+		Changes: append([]client.ConfigChange{}, wireList(value.Changes, wireConfigChange)...),
+	}
+}
+
+func wireConfigChange(value hub.PreviewChange) client.ConfigChange {
+	return client.ConfigChange{
+		Kind: value.Kind, Thing: value.Thing, Name: value.Name, Workflow: value.Workflow, Project: value.Project, Within: value.Within,
+		Field: value.Field, Old: value.Old, New: value.New, Permission: value.Permission, Secret: value.Secret,
+	}
 }
 
 func wireEvent(value tasks.Event, taskID *string) client.Event {

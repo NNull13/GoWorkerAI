@@ -391,6 +391,17 @@ func ParseSnapshot(data []byte, adapters Adapters) (workflows.Catalog, []byte, e
 	return cat, snapshot, err
 }
 
+// Normalize returns the canonical bytes that a stored snapshot has today, which
+// differ from the stored ones when a default was added since. Like Parse, it
+// leaves out the publication rules.
+func Normalize(data []byte, adapters Adapters) ([]byte, error) {
+	c, err := parse(data, adapters, false)
+	if err != nil {
+		return nil, err
+	}
+	return marshalCanonical(c)
+}
+
 func parse(data []byte, adapters Adapters, publishing bool) (configDTO, error) {
 	if len(data) > MaxSnapshotBytes {
 		return configDTO{}, newErrors(CodeTooLarge, "", "snapshot exceeds %d bytes", MaxSnapshotBytes)

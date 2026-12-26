@@ -25,6 +25,46 @@ type PublishConfigRequest struct {
 	Confirm  bool            `json:"confirm"` // Confirms reviewed authority changes.
 }
 
+// PreviewConfigRequest contains a configuration to compare with the active one.
+type PreviewConfigRequest struct {
+	Config json.RawMessage `json:"config"`
+}
+
+// ConfigPreview says what publishing a configuration would change.
+type ConfigPreview struct {
+	Active    string         `json:"active"`    // The active revision ID, or "none".
+	Changes   []ConfigChange `json:"changes"`   // Those of permissions come first.
+	Authority []string       `json:"authority"` // What the publication asks to confirm, as in [APIError.Changes].
+	Stops     []string       `json:"stops"`     // The unfinished tasks that would wait for a repin.
+}
+
+// ConfigChange is one difference between the active configuration and another.
+type ConfigChange struct {
+	Kind string `json:"kind"` // added, removed or changed.
+	// Thing is tool, project, profile, member, workflow, step, trigger, skill,
+	// rule, webhooks or setting.
+	Thing string `json:"thing"`
+	// Name is the ID of the thing, or the path of a rule or a setting.
+	Name string `json:"name,omitempty"`
+	// Workflow is where a step or a rule is, and Project where a rule is.
+	Workflow string `json:"workflow,omitempty"`
+	Project  string `json:"project,omitempty"`
+	// Within says where a step inside another one is.
+	Within string `json:"within,omitempty"`
+	// Field is the path of what changed in the thing. It is empty when the whole
+	// thing was added or removed, and for a rule or a setting.
+	Field string `json:"field,omitempty"`
+	// Old and New are the values as the configuration has them, without secrets.
+	Old json.RawMessage `json:"old,omitempty"`
+	New json.RawMessage `json:"new,omitempty"`
+	// Permission says that it changes what may run, what may start work, or what
+	// a rule lets through.
+	Permission bool `json:"permission"`
+	// Secret says that Old and New leave out a secret. Both are missing when
+	// nothing else changed.
+	Secret bool `json:"secret,omitempty"`
+}
+
 // SubmitTaskRequest identifies the workflow, project, and inputs for a new task.
 type SubmitTaskRequest struct {
 	Workflow string          `json:"workflow"`

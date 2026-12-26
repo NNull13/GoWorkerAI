@@ -1433,6 +1433,30 @@ A failed validation stores nothing.
 
 ## Publishing
 
+`goworker config diff FILE` compares the file with the active configuration and publishes nothing. `config apply` shows the same on a terminal before it publishes. It names the tools, projects, profiles, members, workflows, steps, triggers, skills, rules and limits that were added, removed or changed, with the old and the new values:
+
+```text
+Changes compared with the active configuration 5d0c…:
+
+Permissions and rules
+  profile dev, access: edit -> edit_and_run
+  rule diff.max_lines of workflow fix-issue: 400 -> 900
+  workflows affected: fix-issue (on shop)
+
+Everything else
+  step implement of workflow fix-issue, prompt: "Fix it." -> "Fix it with the smallest change."
+
+These unfinished tasks stop before their next changed step: t_0007
+To take them along, publish with --repin. Or move one later with goworker repin TASK.
+```
+
+- What may run, what starts work by itself and a rule that lets more through come first. A stricter rule is in the second part.
+- A secret is never shown, only that it changed. The names of [secrets](#secrets-of-tools) and variables are shown, because they are not the secret. Texts that look like a key, the value after a flag or a name such as `--token` or `API_KEY=`, and the user and the query of an address are left out as `(not shown)`. This is a help and not a guarantee: keep secrets out of the manifest.
+- Long values are cut on the terminal, which says how much is missing. For a program, `config diff FILE --json` has them whole: `{active, changes, authority, stops, warnings}`, always with every key. [`POST /config/preview`](API.md#configuration-preview) has the meaning of each one.
+- The comparison runs no code, so publishing can still find a problem in a new [tool made of code](#tools-made-of-code).
+
+`validate`, `diff` and `apply` also warn, without refusing, when the file has something twice, as after a bad paste: two members, two tools or two agent steps of one list that are equal except for their name, a list with the same entry again, or a command that repeats part of itself.
+
 `goworker config apply FILE [--expect REVISION|none|current]`:
 
 1. Validates the manifest.
@@ -1440,14 +1464,14 @@ A failed validation stores nothing.
 3. Computes the digest of the normalized manifest.
 4. Inside one transaction, checks that the active revision equals `--expect` (`none` means no active revision), then stores the revision, makes it active, and replaces the dispatch limits.
 
-Without `--expect` the command behaves as `--expect current`, so the first publication needs no flag. An empty `--expect ""` is a usage error. `--expect current` is resolved by the CLI: it reads the active revision and sends its ID as `expected` (or `none` when the daemon answers `NOT_FOUND` because no revision is active; any other error aborts). The daemon still compares inside the publish transaction, so a publish between the read and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
+Without `--expect` the command behaves as `--expect current`, so the first publication needs no flag. An empty `--expect ""` is a usage error. `--expect current` is resolved by the CLI: it sends as `expected` the ID of the revision that the changes were compared with, or `none` when no revision is active. The daemon still compares inside the publish transaction, so a publish between the comparison and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
 After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, role step settings and matching members, evidence references, fix attempt limits, and revision limits. [Rails](#rails), including the approval timeout, are not part of workflow authority; widening them needs `--yes` as described there. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. A running task stops only before a step whose own authority changed; the confirmation error lists those tasks in `stops` and in its message, and each one waits for `goworker repin TASK` (see [Repin](API.md#repin)). `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
-On a terminal, `config apply` lists what needs confirmation and asks. Anywhere else it fails and `--yes` confirms. It also warns about tasks that are not finished and whose workflow the new file does not have: they cannot go on, not even with a repin, until a configuration has it again.
+On a terminal, `config apply` shows what changes and asks when something needs confirmation. Anywhere else it fails and `--yes` confirms. It also warns about tasks that are not finished and whose workflow the new file does not have: they cannot go on, not even with a repin, until a configuration has it again.
 
 An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a first publication or a newly added project, the comparison starts from the default of 1. Review the reported entries `dispatch/max_slots` and `dispatch/project/<id>` before confirming.
 

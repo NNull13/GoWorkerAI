@@ -17,6 +17,7 @@ import (
 var parityRoutes = map[string][]string{
 	"GET /config":                        {"GetConfig"},
 	"POST /config":                       {"PublishConfig"},
+	"POST /config/preview":               {"PreviewConfig"},
 	"POST /decisions/try":                {"TryDecision"},
 	"GET /events":                        {"Events"},
 	"GET /hub":                           {"Hub"},
@@ -99,6 +100,7 @@ var parityGaps = map[string]map[string]string{
 		"GET /limits":                        "Subscription usage is shown to the operator in the window and CLI.",
 		"GET /config":                        "Not offered yet: an external coordinator cannot read the active configuration.",
 		"POST /config":                       humanOnly,
+		"POST /config/preview":               "An external coordinator cannot publish a configuration, so it has none to compare.",
 		"POST /decisions/try":                "An external coordinator cannot edit a workflow, so it has no decision to try.",
 		"GET /events":                        "task_wait and task_status return what a coordinator follows; the raw feed is for the CLI and the window.",
 		"GET /tasks/{id}/diff":               "Not offered yet: a coordinator reviews the delivered branch, and a diff of up to 4 MiB does not fit its context.",
@@ -142,6 +144,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"POST /config/preview":       "Not offered yet: the window asks to confirm the changed authority, without the old and new values.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",

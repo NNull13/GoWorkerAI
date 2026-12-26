@@ -131,6 +131,23 @@ type ChoosePathRequest struct
 type ChoosePathRequest.Decision string json:"decision"
 type ChoosePathRequest.Path string json:"path"
 type Client struct
+type ConfigChange struct
+type ConfigChange.Field string json:"field,omitempty"
+type ConfigChange.Kind string json:"kind"
+type ConfigChange.Name string json:"name,omitempty"
+type ConfigChange.New json.RawMessage json:"new,omitempty"
+type ConfigChange.Old json.RawMessage json:"old,omitempty"
+type ConfigChange.Permission bool json:"permission"
+type ConfigChange.Project string json:"project,omitempty"
+type ConfigChange.Secret bool json:"secret,omitempty"
+type ConfigChange.Thing string json:"thing"
+type ConfigChange.Within string json:"within,omitempty"
+type ConfigChange.Workflow string json:"workflow,omitempty"
+type ConfigPreview struct
+type ConfigPreview.Active string json:"active"
+type ConfigPreview.Authority []string json:"authority"
+type ConfigPreview.Changes []ConfigChange json:"changes"
+type ConfigPreview.Stops []string json:"stops"
 type CreateTokenRequest struct
 type CreateTokenRequest.ExpiresIn string json:"expires_in,omitempty"
 type CreateTokenRequest.Name string json:"name"
@@ -368,6 +385,8 @@ type ModelQuota.Model string json:"model"
 type ModelQuota.ProviderQuota embedded json:""
 type PauseResult struct
 type PauseResult.Paused bool json:"paused"
+type PreviewConfigRequest struct
+type PreviewConfigRequest.Config json.RawMessage json:"config"
 type Provider struct
 type Provider.Auth string json:"auth"
 type Provider.ID string json:"id"

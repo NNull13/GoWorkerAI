@@ -248,3 +248,9 @@ func Clip(text string, limit int) string {
 	}
 	return strings.ToValidUTF8(text[:limit-len(mark)], "") + mark
 }
+
+// HoldsSecret reports whether text has a secret of a kind that the builtin
+// patterns know.
+func HoldsSecret(text string) bool {
+	return slices.ContainsFunc(builtinSecrets, func(s secretPattern) bool { return s.pattern.MatchString(text) })
+}
