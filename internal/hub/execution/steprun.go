@@ -91,6 +91,9 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 		return workflows.StepEvidence{}, err
 	}
 	call.LogPath = statedir.FreshLog(logs, step.ID)
+	if call.BuildCache != "" && s.Runner.Caches != nil {
+		defer s.Runner.Caches.Use(ctx, s.task.Project)()
+	}
 	agent, err := s.Runner.NewAgent(profile.Adapter, agents.Options{Executable: profile.Executable})
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)

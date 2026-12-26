@@ -103,6 +103,8 @@ type Pruner struct {
 	Now   func() time.Time
 	// Limits returns the retention of the active configuration.
 	Limits func(ctx context.Context) (workflows.Retention, error)
+	// Caches are trimmed by the automatic prune, when set.
+	Caches *BuildCaches
 
 	mu   sync.Mutex
 	next time.Time // of the automatic prune, guarded by mu
@@ -208,6 +210,9 @@ func (p *Pruner) auto(ctx context.Context) {
 			log.Printf("automatic prune: %v", err)
 		}
 		return
+	}
+	if p.Caches != nil {
+		p.Caches.Trim(ctx)
 	}
 	if limits.MaxAge == 0 && limits.MaxBytes == 0 {
 		return

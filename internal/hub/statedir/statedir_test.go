@@ -103,7 +103,7 @@ func TestPrivateKnowsEveryPart(t *testing.T) {
 		t.Fatalf("found only the parts %q", parts)
 	}
 	for _, part := range parts {
-		if name := part[1]; name != buildCache && !slices.Contains(deny, filepath.Join(root, name)) {
+		if name := part[1]; name != BuildCacheDir && !slices.Contains(deny, filepath.Join(root, name)) {
 			t.Errorf("agents can read %s", name)
 		}
 	}

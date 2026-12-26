@@ -66,6 +66,9 @@ type Deps struct {
 	// Uncertain says that a process of the previous daemon may still run, so
 	// the tasks it left wait for a person instead of going on.
 	Uncertain bool
+	// FreeSpace reads the free bytes of the disk of a path. Without it, or when
+	// it fails, work starts whatever the room left.
+	FreeSpace func(path string) (uint64, error)
 }
 
 // Hub is every use case of a state directory. Each embedded module answers its
@@ -98,10 +101,15 @@ type Hub struct {
 	policy    *sync.Mutex
 	pruner    *retention.Pruner
 	uncertain bool // see Deps.Uncertain
-	stopping  context.Context
-	stop      context.CancelFunc // ends the deliveries and streams of requests
-	runOnce   sync.Once
-	ready     chan struct{}
+	freeSpace func(string) (uint64, error)
+	caches    *retention.BuildCaches
+	// Only the dispatcher uses these two.
+	cleanedForSpace time.Time
+	lacksSpace      bool
+	stopping        context.Context
+	stop            context.CancelFunc // ends the deliveries and streams of requests
+	runOnce         sync.Once
+	ready           chan struct{}
 	// MaintenanceEvery is the time between two maintenance passes of the dispatcher.
 	MaintenanceEvery time.Duration
 }
@@ -121,7 +129,8 @@ func New(deps Deps) *Hub {
 	db, ws, now := deps.Store, deps.Workspace, deps.Now
 	h := &Hub{
 		db: db, files: statedir.New(deps.StateDir, deps.ArtifactsDir), now: now, specs: deps.Specs, uncertain: deps.Uncertain,
-		notify: signals.NewNotifier(), policy: new(sync.Mutex), ready: make(chan struct{}), MaintenanceEvery: time.Second,
+		freeSpace: deps.FreeSpace,
+		notify:    signals.NewNotifier(), policy: new(sync.Mutex), ready: make(chan struct{}), MaintenanceEvery: time.Second,
 	}
 	h.stopping, h.stop = context.WithCancel(context.Background())
 	feed, checkSlots, git := new(signals.Feed), new(slots.Pool), new(sync.Mutex)
@@ -164,7 +173,9 @@ func New(deps Deps) *Hub {
 		Coordinator: h.Coordinator, Intake: h.Intake, Deliverer: h.Deliverer, Guard: guarded, History: h.History, Monitor: h.Monitor, Recorder: recorder,
 		Sessions: h.Sessions, Switch: h.Switch, CheckSlots: checkSlots, GitLock: git,
 	}
-	h.pruner = &retention.Pruner{Files: h.files, Store: db, Now: now, Limits: h.retentionLimits}
+	h.caches = &retention.BuildCaches{Files: h.files, Limits: h.retentionLimits, Off: deps.Uncertain}
+	h.Caches = h.caches
+	h.pruner = &retention.Pruner{Files: h.files, Store: db, Now: now, Limits: h.retentionLimits, Caches: h.caches}
 
 	if db != nil {
 		if clock, ok := db.(interface{ SetClock(func() time.Time) }); ok {

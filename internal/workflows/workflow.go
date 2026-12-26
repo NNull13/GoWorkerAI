@@ -410,6 +410,8 @@ func (w Workflow) Fresh(step Step) bool { return w.FreshSession || step.FreshSes
 const (
 	DefaultRetentionMaxAge         = 720 * time.Hour
 	DefaultRetentionMaxBytes int64 = 5 << 30
+	// DefaultBuildCacheMaxBytes is for the build cache of each project.
+	DefaultBuildCacheMaxBytes int64 = 2 << 30
 )
 
 // Retention bounds the run data the hub prunes automatically. A zero limit is
@@ -418,4 +420,6 @@ const (
 type Retention struct {
 	MaxAge   time.Duration
 	MaxBytes int64
+	// BuildCacheMaxBytes bounds the build cache of each project.
+	BuildCacheMaxBytes int64
 }

@@ -22,8 +22,21 @@ func doctor(ctx context.Context, deps Deps, c *client.Client, args []string) err
 		return err
 	}
 	probes := make(map[string]AdapterProbe, len(cfg.Profiles))
+	// Without a daemon there is nothing to tell about its disk.
+	var disk string
+	// Doctor of a named file runs without a client.
+	if c != nil {
+		if hub, err := c.Hub(ctx); err == nil && hub.Disk != nil {
+			disk = hub.Disk.Message
+		}
+	}
 	if outputOf(ctx).text {
-		return doctorTable(ctx, deps, cfg, probes)
+		return doctorTable(ctx, deps, cfg, probes, disk)
+	}
+	if disk != "" {
+		if err := printJSON(map[string]string{"warning": disk}); err != nil {
+			return err
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
 		for _, profile := range perAdapter(cfg.Profiles[name]) {
@@ -41,7 +54,7 @@ func doctor(ctx context.Context, deps Deps, c *client.Client, args []string) err
 
 // doctorTable prints what doctor found as a table. A tool that does not answer
 // is a line of it, so that one run shows everything there is to fix.
-func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes map[string]AdapterProbe) error {
+func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes map[string]AdapterProbe, disk string) error {
 	var b strings.Builder
 	var failed error
 	warnings := make(map[string]bool)
@@ -65,6 +78,9 @@ func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes m
 	_ = w.Flush()
 	for _, warning := range slices.Sorted(maps.Keys(warnings)) {
 		b.WriteString("warning: " + cell(warning) + "\n")
+	}
+	if disk != "" {
+		b.WriteString("warning: " + disk + "\n")
 	}
 	if err := printText(b.String()); err != nil {
 		return err

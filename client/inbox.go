@@ -28,6 +28,10 @@ const (
 	// InboxAutonomyPaused says that the autonomy kill switch is on; it names
 	// no task and its Reason is the one given with the pause.
 	InboxAutonomyPaused = "autonomy_paused"
+	// InboxDisk says that the disk of the state directory is running out of
+	// room; it names no task. It comes first while no task can start, and last
+	// while it is only a warning.
+	InboxDisk = "disk"
 	// InboxReady is finished work that waits on its own branch. It is only in
 	// the Ready list of an [Inbox], because nothing stops while it waits.
 	InboxReady = "ready"
@@ -36,7 +40,7 @@ const (
 // InboxItem is one thing that needs the operator, with the commands that resolve it.
 type InboxItem struct {
 	Kind string `json:"kind"` // InboxAutonomyPaused, InboxApproval, InboxFailure, InboxDelivery, InboxTrigger, InboxPaused,
-	// InboxBudget, InboxCoordinator, or InboxReady.
+	// InboxBudget, InboxCoordinator, InboxDisk, or InboxReady.
 	TaskID string `json:"task_id"`
 	// TriggerID names the trigger of an InboxTrigger item.
 	TriggerID string     `json:"trigger_id,omitempty"`
@@ -74,8 +78,8 @@ type InboxItem struct {
 	NextActions []string `json:"next_actions"`
 }
 
-// Inbox is what needs the operator: a paused autonomy first, then pending
-// approvals, open
+// Inbox is what needs the operator: a full disk and a paused autonomy first, then
+// pending approvals, open
 // failures, failed deliveries, triggers that stopped working, paused tasks, then coordinators out of wakes.
 type Inbox struct {
 	Items []InboxItem `json:"items"`

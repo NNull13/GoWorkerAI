@@ -12,6 +12,8 @@ import (
 type Retention struct {
 	MaxAge   *string `json:"max_age,omitempty" yaml:"max_age,omitempty"`
 	MaxBytes *int    `json:"max_bytes,omitempty" yaml:"max_bytes,omitempty"`
+	// BuildCacheMaxBytes is the limit of the build cache of each project.
+	BuildCacheMaxBytes *int `json:"build_cache_max_bytes,omitempty" yaml:"build_cache_max_bytes,omitempty"`
 }
 
 // normalized returns a deep copy with the age in canonical form.
@@ -28,6 +30,9 @@ func (r *Retention) normalized() *Retention {
 	}
 	if r.MaxBytes != nil {
 		n.MaxBytes = new(*r.MaxBytes)
+	}
+	if r.BuildCacheMaxBytes != nil {
+		n.BuildCacheMaxBytes = new(*r.BuildCacheMaxBytes)
 	}
 	return &n
 }
@@ -48,11 +53,17 @@ func (r *Retention) validate(errs *Errors) {
 	if r.MaxBytes != nil && *r.MaxBytes < 0 {
 		errs.add(CodeInvalidValue, "retention.max_bytes", "must not be negative")
 	}
+	if r.BuildCacheMaxBytes != nil && *r.BuildCacheMaxBytes < 0 {
+		errs.add(CodeInvalidValue, "retention.build_cache_max_bytes", "must not be negative")
+	}
 }
 
 // domain maps a level, filling the fields it leaves out with the defaults.
 func (r *Retention) domain() (workflows.Retention, error) {
-	d := workflows.Retention{MaxAge: workflows.DefaultRetentionMaxAge, MaxBytes: workflows.DefaultRetentionMaxBytes}
+	d := workflows.Retention{
+		MaxAge: workflows.DefaultRetentionMaxAge, MaxBytes: workflows.DefaultRetentionMaxBytes,
+		BuildCacheMaxBytes: workflows.DefaultBuildCacheMaxBytes,
+	}
 	if r == nil {
 		return d, nil
 	}
@@ -65,6 +76,9 @@ func (r *Retention) domain() (workflows.Retention, error) {
 	}
 	if r.MaxBytes != nil {
 		d.MaxBytes = int64(*r.MaxBytes)
+	}
+	if r.BuildCacheMaxBytes != nil {
+		d.BuildCacheMaxBytes = int64(*r.BuildCacheMaxBytes)
 	}
 	return d, nil
 }

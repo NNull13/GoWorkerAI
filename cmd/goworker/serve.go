@@ -25,6 +25,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/access"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/disk"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
@@ -64,6 +65,9 @@ type serveDeps struct {
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
 	Specs manifest.Adapters
+	// FreeSpace reads the free bytes of a disk, so that no task starts on a
+	// full one.
+	FreeSpace func(path string) (uint64, error)
 }
 
 // serve runs the daemon until ctx is cancelled.
@@ -119,6 +123,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 		ProviderProbes: deps.ProviderProbes, LimitReaders: deps.LimitReaders, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 		GitHubAPI: deps.GitHubAPI, OpenMail: deps.OpenMail, ProbeTool: deps.ProbeTool, Workshop: deps.Workshop,
 		Uncertain: leftErr != nil,
+		FreeSpace: deps.FreeSpace,
 	})
 	webhooks := webhook.NewServer(app, filepath.Join(dir, "webhooks"))
 	httpServer := &http.Server{
@@ -179,11 +184,11 @@ func explainFullDisk(err error, dir string, free uint64) error {
 // freeSpace returns the bytes that the user may still write in dir. When the
 // system does not say, it returns the largest number.
 func freeSpace(dir string) uint64 {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(dir, &stat); err != nil {
+	free, err := disk.Free(dir)
+	if err != nil {
 		return math.MaxUint64
 	}
-	return stat.Bavail * uint64(stat.Bsize)
+	return free
 }
 
 func lockStateDir(rawDir string) (string, *os.File, error) {

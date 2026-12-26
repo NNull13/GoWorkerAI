@@ -101,5 +101,9 @@ func eventQuery(rawQuery string) (after int64, opts client.EventsOptions, err er
 
 func (s *server) handleHub(w http.ResponseWriter, r *http.Request) {
 	status, err := s.hub.Status(r.Context())
-	respond(w, wireHub(status), err)
+	value := wireHub(status)
+	if d := s.hub.DiskWarning(); d != nil {
+		value.Disk = &client.DiskWarning{FreeBytes: int64(d.FreeBytes), MinimumBytes: int64(d.MinimumBytes), Blocked: d.Blocked, Message: d.Message}
+	}
+	respond(w, value, err)
 }

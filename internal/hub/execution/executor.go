@@ -23,6 +23,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/guard"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/intake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/retention"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/signals"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/slots"
@@ -59,6 +60,8 @@ type Runner struct {
 	Switch      *autonomy.Switch
 	CheckSlots  *slots.Pool
 	GitLock     *sync.Mutex
+	// Caches trims the build cache of a project before its agents work.
+	Caches *retention.BuildCaches
 }
 
 // Run runs a claimed task until it ends, waits or pauses, and stores how.

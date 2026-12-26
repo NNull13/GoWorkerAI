@@ -117,6 +117,55 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 	}
 }
 
+// A full disk comes first, and a disk that is getting full comes last.
+func TestInboxAndHubTellAboutTheDisk(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(t.Context(), "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Submit(t.Context(), rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: strings.Repeat("0", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.Claim(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Finish(t.Context(), claimed.ID, claimed.AttemptID, tasks.Failed, "boom", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		free    uint64
+		blocked bool
+		at      int
+	}{{free: 1 << 30, blocked: true, at: 0}, {free: 3 << 30, at: 1}} {
+		h := hub.New(hub.Deps{Store: db, StateDir: t.TempDir(), FreeSpace: func(string) (uint64, error) { return tt.free, nil }})
+		handler := NewHandler(h, db, testOperatorToken)
+		get := func(path string, into any) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, operatorRequest(http.MethodGet, path, nil))
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), into) != nil {
+				t.Fatalf("GET %s: %d %s", path, w.Code, w.Body.String())
+			}
+		}
+		var inbox client.Inbox
+		get("/inbox", &inbox)
+		if len(inbox.Items) != 2 || inbox.Items[tt.at].Kind != client.InboxDisk || !strings.Contains(inbox.Items[tt.at].Reason, "GiB free") {
+			t.Errorf("inbox with %d bytes free = %+v", tt.free, inbox.Items)
+		}
+		var status client.HubStatus
+		get("/hub", &status)
+		if status.Disk == nil || status.Disk.Blocked != tt.blocked || status.Disk.FreeBytes != int64(tt.free) {
+			t.Errorf("hub disk with %d bytes free = %+v", tt.free, status.Disk)
+		}
+	}
+}
+
 func TestInboxIsAnEmptyListWhenNothingNeedsTheOperator(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
 	if err != nil {

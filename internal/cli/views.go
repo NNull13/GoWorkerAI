@@ -23,6 +23,9 @@ func (o output) viewHub(b *strings.Builder, hub client.HubStatus) {
 		state = "paused" + because(hub.PausedBy, hub.PausedWhy)
 	}
 	fmt.Fprintf(b, "Daemon: %s\n", state)
+	if hub.Disk != nil {
+		b.WriteString(hub.Disk.Message + "\n")
+	}
 	if hub.Revision == nil {
 		b.WriteString("No configuration is published.\n")
 		o.next(b, "config apply goworker.yaml")

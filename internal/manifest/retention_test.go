@@ -23,6 +23,7 @@ func TestRetentionValidate(t *testing.T) {
 		{"malformed age", Retention{MaxAge: new("a month")}, CodeInvalidDuration, "retention.max_age"},
 		{"negative age", Retention{MaxAge: new("-1h")}, CodeInvalidDuration, "retention.max_age"},
 		{"negative bytes", Retention{MaxBytes: new(-1)}, CodeInvalidValue, "retention.max_bytes"},
+		{"negative build cache", Retention{BuildCacheMaxBytes: new(-1)}, CodeInvalidValue, "retention.build_cache_max_bytes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -46,11 +47,12 @@ func TestRetentionCatalog(t *testing.T) {
 		retain *Retention
 		want   workflows.Retention
 	}{
-		{"omitted takes the defaults", nil, workflows.Retention{MaxAge: 720 * time.Hour, MaxBytes: 5368709120}},
-		{"empty block takes the defaults", &Retention{}, workflows.Retention{MaxAge: 720 * time.Hour, MaxBytes: 5368709120}},
-		{"age only keeps the default budget", &Retention{MaxAge: new("24h")}, workflows.Retention{MaxAge: 24 * time.Hour, MaxBytes: 5368709120}},
-		{"bytes only keeps the default age", &Retention{MaxBytes: new(100)}, workflows.Retention{MaxAge: 720 * time.Hour, MaxBytes: 100}},
-		{"zero for both", &Retention{MaxAge: new("0s"), MaxBytes: new(0)}, workflows.Retention{}},
+		{"omitted takes the defaults", nil, workflows.Retention{MaxAge: 720 * time.Hour, MaxBytes: 5368709120, BuildCacheMaxBytes: 2 << 30}},
+		{"empty block takes the defaults", &Retention{}, workflows.Retention{MaxAge: 720 * time.Hour, MaxBytes: 5368709120, BuildCacheMaxBytes: 2 << 30}},
+		{"age only keeps the default budget", &Retention{MaxAge: new("24h")}, workflows.Retention{MaxAge: 24 * time.Hour, MaxBytes: 5368709120, BuildCacheMaxBytes: 2 << 30}},
+		{"bytes only keeps the default age", &Retention{MaxBytes: new(100)}, workflows.Retention{MaxAge: 720 * time.Hour, MaxBytes: 100, BuildCacheMaxBytes: 2 << 30}},
+		{"build cache limit", &Retention{BuildCacheMaxBytes: new(10)}, workflows.Retention{MaxAge: 720 * time.Hour, MaxBytes: 5368709120, BuildCacheMaxBytes: 10}},
+		{"zero for both", &Retention{MaxAge: new("0s"), MaxBytes: new(0), BuildCacheMaxBytes: new(0)}, workflows.Retention{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

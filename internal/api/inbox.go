@@ -17,7 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// handleInbox lists what needs the operator: a paused autonomy, pending approvals, then open
+// handleInbox lists what needs the operator: a full disk, a paused autonomy, pending approvals, then open
 // failures, then failed deliveries, then triggers that stopped working, then paused tasks. A failure that a newer identical task
 // replaced is not listed. It reads existing state only.
 func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +65,17 @@ func (s *server) inbox(ctx context.Context) (client.Inbox, error) {
 	if err != nil {
 		return client.Inbox{}, err
 	}
-	return client.Inbox{Items: append(items, stopped...), Ready: ready}, nil
+	items = append(items, stopped...)
+	if disk := s.hub.DiskWarning(); disk != nil {
+		item := client.InboxItem{Kind: client.InboxDisk, Reason: disk.Message,
+			NextActions: []string{"goworker storage prune --older-than 168h --dry-run"}}
+		if disk.Blocked {
+			items = slices.Insert(items, 0, item)
+		} else {
+			items = append(items, item)
+		}
+	}
+	return client.Inbox{Items: items, Ready: ready}, nil
 }
 
 // readyItems lists the finished work that waits for a person to deliver it.

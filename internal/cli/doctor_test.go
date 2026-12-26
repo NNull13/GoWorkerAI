@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 const doctorManifest = `apiVersion: goworker/v1
@@ -71,6 +73,54 @@ warning: ready: reads the keychain
 `
 		if got != want || err == nil || err.Error() != "profile other: missing is not installed" {
 			t.Errorf("doctor = %v\n%s\nwant\n%s", err, got, want)
+		}
+	}
+}
+
+// The disk warning of the daemon shows in doctor, status and the inbox.
+func TestDiskWarningIsShown(t *testing.T) {
+	onTerminal(t)
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(DefaultManifestName, []byte(doctorManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const message = "The disk is almost full: 1.0 GiB free, and starting work needs 2 GiB. No new task starts."
+	c, _ := startRecordingDaemon(t, map[string]canned{
+		"GET /config": errorAnswer(http.StatusNotFound, codeNotFound, "not found"),
+		"GET /hub":    {body: `{"disk":{"blocked":true,"message":"` + message + `"}}`},
+		"GET /inbox":  {body: `{"items":[{"kind":"disk","reason":"` + message + `"}]}`},
+	})
+	version := func(context.Context, string) (string, error) { return "1.0", nil }
+	deps := Deps{
+		Adapters: manifest.Adapters{{Name: "ready"}, {Name: "missing"}},
+		Registry: agents.NewRegistry(
+			agents.Entry{Spec: agents.Spec{Name: "ready"}, Version: version},
+			agents.Entry{Spec: agents.Spec{Name: "missing"}, Version: version},
+		),
+	}
+	for _, command := range []string{"doctor", "status", "inbox"} {
+		var err error
+		got := captureStdout(t, func() { err = Run(t.Context(), deps, c, []string{command}, "") })
+		if err != nil || !strings.Contains(got, message) {
+			t.Errorf("%s = %v\n%s\nwant the disk warning", command, err, got)
+		}
+	}
+}
+
+// The same, where no socket is needed: each view writes the whole message.
+func TestDiskWarningViews(t *testing.T) {
+	const message = "The disk is almost full: 1.0 GiB free, and starting work needs 2 GiB. No new task starts; running ones finish."
+	var status, inbox strings.Builder
+	output{}.viewHub(&status, client.HubStatus{Disk: &client.DiskWarning{Message: message}})
+	printInboxItem(&inbox, client.InboxItem{Kind: client.InboxDisk, Reason: message}, "")
+	var err error
+	doctor := captureStdout(t, func() { err = doctorTable(t.Context(), Deps{}, workflows.Catalog{}, nil, message) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"status": status.String(), "inbox": inbox.String(), "doctor": doctor} {
+		if !strings.Contains(got, message) {
+			t.Errorf("%s = %q, want the whole disk warning", name, got)
 		}
 	}
 }

@@ -99,7 +99,7 @@ func (h *Hub) schedule(parent context.Context, resume []string) {
 			maintain()
 		default:
 		}
-		if len(workers) < maxWorkers && ctx.Err() == nil {
+		if len(workers) < maxWorkers && ctx.Err() == nil && h.hasRoom(ctx) {
 			task, err := h.Claim(ctx, slices.Collect(maps.Keys(workers)))
 			if err == nil {
 				workerCtx, stop := context.WithCancel(ctx)

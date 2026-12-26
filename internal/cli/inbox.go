@@ -63,6 +63,9 @@ func firstMatter(inbox client.Inbox) client.Inbox {
 func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 	line := fmt.Sprintf("%s  %s  %s", item.Kind, item.TaskID, item.Workflow)
 	switch item.Kind {
+	case client.InboxDisk:
+		// The daemon wrote the whole reason, which says what to do: none is cut.
+		line, item.Reason = item.Kind+"  "+item.Reason, ""
 	case client.InboxAutonomyPaused:
 		line = item.Kind
 	case client.InboxTrigger:

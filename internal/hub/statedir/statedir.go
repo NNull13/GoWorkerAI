@@ -24,7 +24,8 @@ const (
 	webhooks   = "webhooks"
 	secrets    = "secrets"
 	tools      = "tools"
-	buildCache = "build-cache"
+	// BuildCacheDir holds what the commands of the agents compile, by project.
+	BuildCacheDir = "build-cache"
 )
 
 // PartialWork names the artifact that holds the work of a failed task, which can
@@ -82,7 +83,7 @@ func (d Dir) WebhookKeys() string { return filepath.Join(d.Root, webhooks) }
 // commands compile, and returns its real path, which is what a sandbox compares.
 // Agents write it, so the checks of the daemon must never read it.
 func (d Dir) BuildCache(projectID string) (string, error) {
-	dir := filepath.Join(d.Root, buildCache, projectID)
+	dir := filepath.Join(d.Root, BuildCacheDir, projectID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}

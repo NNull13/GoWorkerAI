@@ -393,6 +393,17 @@ type HubStatus struct {
 	// Held lists the projects whose queued tasks wait for their interrupted
 	// tasks to be reconciled. Other projects go on unless Paused is set.
 	Held []HeldProject `json:"held"`
+	// Disk is set while the disk of the state directory is running out of room.
+	Disk *DiskWarning `json:"disk,omitempty"`
+}
+
+// DiskWarning says how much room the disk of the state directory has left.
+// While Blocked, no new task starts.
+type DiskWarning struct {
+	FreeBytes    int64  `json:"free_bytes"`
+	MinimumBytes int64  `json:"minimum_bytes"`
+	Blocked      bool   `json:"blocked,omitempty"`
+	Message      string `json:"message"`
 }
 
 // HeldProject is a project whose queued tasks are not started until each of

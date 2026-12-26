@@ -17,6 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/disk"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -73,6 +74,7 @@ func daemonDeps(stateDir string) serveDeps {
 		Workshop:  workshop,
 		NewAgent:  registry.New,
 		Specs:     manifestAdapters(),
+		FreeSpace: disk.Free,
 	}
 }
 
