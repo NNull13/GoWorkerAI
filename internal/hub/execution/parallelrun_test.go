@@ -109,7 +109,7 @@ func TestParallelJoinWithGit(t *testing.T) {
 				if err := h.Cancel(ctx, parent.ID); err != nil {
 					t.Fatal(err)
 				}
-				for _, id := range sentChildren(t, db, parent.ID, 2) {
+				for _, id := range hubtest.SentChildren(t, db, parent.ID, 2) {
 					hubtest.WaitForStatus(t, db, id, tasks.Cancelled)
 				}
 				hubtest.WaitForStatus(t, db, parent.ID, tasks.Cancelled)
@@ -120,7 +120,7 @@ func TestParallelJoinWithGit(t *testing.T) {
 				if !strings.Contains(result.Reason, "branch_conflict:") || !strings.Contains(result.Reason, "collision.txt") {
 					t.Fatalf("reason = %q", result.Reason)
 				}
-				for _, id := range sentChildren(t, db, parent.ID, 2) {
+				for _, id := range hubtest.SentChildren(t, db, parent.ID, 2) {
 					child := hubtest.WaitForStatus(t, db, id, tasks.Succeeded)
 					if child.Delivery == nil || !strings.Contains(result.Reason, child.Delivery.Branch) {
 						t.Fatalf("child delivery = %+v, reason = %s", child.Delivery, result.Reason)
@@ -129,7 +129,7 @@ func TestParallelJoinWithGit(t *testing.T) {
 				return
 			}
 			hubtest.WaitForStatus(t, db, parent.ID, tasks.AwaitingApproval)
-			sentChildren(t, db, parent.ID, 2)
+			hubtest.SentChildren(t, db, parent.ID, 2)
 			if tt.cut && ws.joins.Load() != 2 {
 				t.Fatalf("combine calls = %d, want the initial call and recovery", ws.joins.Load())
 			}
@@ -143,7 +143,7 @@ func TestParallelJoinWithGit(t *testing.T) {
 					t.Fatal(err)
 				}
 				hubtest.WaitForStatus(t, db, parent.ID, tasks.AwaitingApproval)
-				sentChildren(t, db, parent.ID, 4)
+				hubtest.SentChildren(t, db, parent.ID, 4)
 				gate = hubtest.SoleApproval(t, db)
 			}
 			if _, err := h.Decide(ctx, gate.ID, gate.Hash, tasks.Approve, ""); err != nil {
@@ -390,7 +390,7 @@ func TestParallelStepSurvivesACutAtEachPoint(t *testing.T) {
 			}
 			r.approve(t)
 			ended := hubtest.WaitForStatus(t, db, r.parent.ID, tasks.Succeeded)
-			sentChildren(t, db, r.parent.ID, 3)
+			hubtest.SentChildren(t, db, r.parent.ID, 3)
 			hubtest.WaitForEvents(t, db, r.parent.ID, tasks.TasksSent, 1)
 			if got := r.git(t, "show", ended.Delivery.Branch+":shared.txt"); got != "left\n1\n2\n3\n4\n5\n6\n7\n8\n9\nright" {
 				t.Errorf("shared.txt = %q", got)
@@ -445,7 +445,7 @@ func TestParallelConflictKeepsEachWork(t *testing.T) {
 	if !strings.HasPrefix(failed.Reason, "branch_conflict: left and right changed c1, ") || !strings.Contains(failed.Reason, "and 2 more;") {
 		t.Errorf("reason = %q", failed.Reason)
 	}
-	for _, id := range sentChildren(t, db, r.parent.ID, 3) {
+	for _, id := range hubtest.SentChildren(t, db, r.parent.ID, 3) {
 		child := hubtest.WaitForStatus(t, db, id, tasks.Succeeded)
 		name, _ := child.Branch()
 		if !strings.Contains(failed.Reason, name+" in "+child.Delivery.Branch) {
@@ -478,7 +478,7 @@ func TestParallelBranchThatDoesNotSucceed(t *testing.T) {
 					branch("left", scripted("left-edit", "echo left > left.txt")), branch("right", scripted("right-edit", tt.script))),
 				approvalOf("gate", "review"))
 			hubtest.WaitForEvents(t, db, r.parent.ID, tasks.TasksSent, 1)
-			right := sentChildren(t, db, r.parent.ID, 2)[1]
+			right := hubtest.SentChildren(t, db, r.parent.ID, 2)[1]
 			if tt.cancel {
 				if err := r.Cancel(t.Context(), right); err != nil {
 					t.Fatal(err)
@@ -527,7 +527,7 @@ func TestCancelStopsTheBranchesFirst(t *testing.T) {
 			branch("left", scripted("left-edit", "sleep 60")), branch("right", scripted("right-edit", "sleep 60"))),
 		approvalOf("gate", "review"))
 	hubtest.WaitForStatus(t, db, r.parent.ID, tasks.Waiting)
-	children := sentChildren(t, db, r.parent.ID, 2)
+	children := hubtest.SentChildren(t, db, r.parent.ID, 2)
 	for _, id := range children {
 		hubtest.WaitForStatus(t, db, id, tasks.Running)
 	}
@@ -563,7 +563,7 @@ func TestBranchReadsWhatItsParentKnows(t *testing.T) {
 	hubtest.NextApproval(t, db, gate.ID)
 	r.approve(t)
 	ended := hubtest.WaitForStatus(t, db, r.parent.ID, tasks.Succeeded)
-	sentChildren(t, db, r.parent.ID, 4)
+	hubtest.SentChildren(t, db, r.parent.ID, 4)
 	prompt := r.git(t, "show", ended.Delivery.Branch+":left.prompt")
 	for _, want := range []string{"said prepared", "use fewer words", workspaces.WorkDiffFile} {
 		if !strings.Contains(prompt, want) {
@@ -616,7 +616,7 @@ func TestBranchWorkBelongsToItsParent(t *testing.T) {
 		approvalOf("gate", "review"))
 	r.git(t, "branch", "landing")
 	hubtest.WaitForStatus(t, db, r.parent.ID, tasks.AwaitingApproval)
-	children := sentChildren(t, db, r.parent.ID, 2)
+	children := hubtest.SentChildren(t, db, r.parent.ID, 2)
 	hubtest.AwaitMaintenance()
 	r.approve(t)
 	hubtest.WaitForEvents(t, db, r.parent.ID, tasks.Delivered, 1)
@@ -677,7 +677,7 @@ func TestTasksThatBranchesSendCountForTheirParent(t *testing.T) {
 	hubtest.StartHub(t, h)
 	hubtest.WaitForStatus(t, db, parent.ID, tasks.Succeeded)
 	sent, refused := 0, 0
-	for _, id := range sentChildren(t, db, parent.ID, 2) {
+	for _, id := range hubtest.SentChildren(t, db, parent.ID, 2) {
 		child, err := db.Get(t.Context(), id)
 		if err != nil {
 			t.Fatal(err)

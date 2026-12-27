@@ -3,6 +3,8 @@ package hubtest
 import (
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 )
 
 func ParallelRepo(t *testing.T) string {
@@ -40,3 +42,13 @@ const TwoProjectConfig = `{
 	},
 	"approvals":{"timeout":"1h"}
 }`
+
+// SentChildren returns the tasks that a parent started: want of them, or any number if want is negative.
+func SentChildren(t *testing.T, db storage.Reader, id string, want int) []string {
+	t.Helper()
+	children, err := db.Children(t.Context(), id)
+	if err != nil || want >= 0 && len(children) != want {
+		t.Fatalf("children of %s = %v, %v, want %d", id, children, err, want)
+	}
+	return children
+}
