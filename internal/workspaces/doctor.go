@@ -10,9 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -26,19 +25,22 @@ type ProjectDoctor struct {
 	OK      bool
 }
 
+// The access modes of access(2), which syscall does not name.
+const (
+	mayRead   = 4
+	mayWrite  = 2
+	maySearch = 1
+)
+
 // DoctorProjects checks access to each configured project without changing files.
 func DoctorProjects(ctx context.Context, projects map[string]workflows.Project) []ProjectDoctor {
 	rows := make([]ProjectDoctor, 0, len(projects))
 	for _, name := range slices.Sorted(maps.Keys(projects)) {
 		root := projects[name].Root
-		status, ok := doctorProject(ctx, root, effectiveAccess)
+		status, ok := doctorProject(ctx, root, syscall.Access)
 		rows = append(rows, ProjectDoctor{Project: name, Folder: root, Status: status, OK: ok})
 	}
 	return rows
-}
-
-func effectiveAccess(path string, mode uint32) error {
-	return unix.Faccessat(unix.AT_FDCWD, path, mode, unix.AT_EACCESS)
 }
 
 func doctorProject(ctx context.Context, root string, access func(string, uint32) error) (string, bool) {
@@ -53,9 +55,9 @@ func doctorProject(ctx context.Context, root string, access func(string, uint32)
 		return "cannot inspect folder; check its path and permissions", false
 	case !info.IsDir():
 		return "not a folder; update the project folder in the configuration", false
-	case access(root, unix.R_OK|unix.X_OK) != nil:
+	case access(root, mayRead|maySearch) != nil:
 		return "cannot read folder; check read and search permission for the user running the check", false
-	case access(root, unix.W_OK|unix.X_OK) != nil:
+	case access(root, mayWrite|maySearch) != nil:
 		return "cannot write to folder; check write and search permission for the user running the check", false
 	}
 

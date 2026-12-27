@@ -8,9 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/clitest"
 )
@@ -41,8 +40,8 @@ func TestDoctorProject(t *testing.T) {
 		{"file", file, "not a folder", 0},
 		{"not git", root, "not a readable Git working tree", 0},
 		{"inside parent repository", nested, "not a readable Git working tree", 0},
-		{"unreadable", repo, "cannot read folder", unix.R_OK},
-		{"unwritable", repo, "cannot write to folder", unix.W_OK},
+		{"unreadable", repo, "cannot read folder", mayRead},
+		{"unwritable", repo, "cannot write to folder", mayWrite},
 		{"ready", repo, "ok", 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,21 +72,21 @@ func TestDoctorProjectStopsGitAndCanCheckAgain(t *testing.T) {
 	bin := t.TempDir()
 	clitest.Write(t, filepath.Join(bin, "git"), "exec /bin/sleep 60")
 	t.Setenv("PATH", bin)
-	status, ok := doctorProject(t.Context(), root, effectiveAccess)
+	status, ok := doctorProject(t.Context(), root, syscall.Access)
 	if ok || !strings.Contains(status, "Git check timed out") {
 		t.Fatalf("slow Git diagnostic = %q, %t", status, ok)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	status, ok = doctorProject(ctx, root, effectiveAccess)
+	status, ok = doctorProject(ctx, root, syscall.Access)
 	if ok || !strings.Contains(status, "canceled") {
 		t.Fatalf("canceled diagnostic = %q, %t", status, ok)
 	}
 
 	t.Setenv("PATH", filepath.Dir(git))
 	t.Setenv("GIT_DIR", filepath.Join(root, "missing"))
-	status, ok = doctorProject(t.Context(), root, effectiveAccess)
+	status, ok = doctorProject(t.Context(), root, syscall.Access)
 	if !ok || status != "ok" {
 		t.Fatalf("diagnostic after restart = %q, %t", status, ok)
 	}
