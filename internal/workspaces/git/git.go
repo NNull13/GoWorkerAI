@@ -59,8 +59,12 @@ func (*Workspace) ensure(ctx context.Context, project, path, branch, commit, hea
 	}
 	if _, err := os.Stat(path); err == nil {
 		// Nothing uses the workspace between two attempts: a lock there is of a
-		// git that was killed, and it would stop every other one.
-		_ = os.Remove(filepath.Join(path, ".git", "index.lock"))
+		// git that was killed, and it would stop every other one. The agent may
+		// have put a link to another repository there, whose lock is in use.
+		if root, err := os.OpenRoot(path); err == nil {
+			_ = root.Remove(filepath.Join(".git", "index.lock"))
+			_ = root.Close()
+		}
 		return "", nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err

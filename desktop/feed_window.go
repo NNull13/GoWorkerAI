@@ -3,6 +3,8 @@
 package main
 
 import (
+	"net/http"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -13,3 +15,6 @@ func startFeed(desktopApp *application.App, run func()) {
 		go run()
 	})
 }
+
+// guard changes nothing: only the window reaches its page.
+func guard(page http.Handler) http.Handler { return page }

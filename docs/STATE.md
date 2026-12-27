@@ -4,7 +4,7 @@ The run store uses SQLite for configuration revisions, task admission, attempts,
 
 The baseline schema has `revisions` for configuration snapshots, `hub_state` for dispatch and active revision state, `project_dispatch_limits` for project reservation limits, `tasks` for admissions and lineage, `attempts` for execution attempts, and `slots` for execution leases. `step_usage` holds usage observations, `approvals` holds review subjects and decisions, and `events` holds ordered audit and stream events. Stream events are marked ephemeral. The `tokens` table holds the [scoped operator tokens](SECURITY.md#scoped-tokens): name, the SHA-256 of the secret, scope, and the creation, expiry, and revocation times; its rows are never deleted. The `trigger_state` table stores schedule cursors, pending slots, poll status, and runtime pauses.
 
-The store uses schema version 13. Version 8 is the baseline for upgrades. When a later build changes the schema, startup upgrades the database in place.
+The store uses schema version 14. Version 8 is the baseline for upgrades. When a later build changes the schema, startup upgrades the database in place.
 
 - It first copies the database with SQLite's `VACUUM INTO` to `state.sqlite.v<old>.bak` next to it, with mode 0600. An existing backup of that name is kept. If the copy fails, nothing changes.
 - Each upgrade step then commits in its own transaction together with the new version, so an interrupted upgrade resumes after the last finished step.

@@ -329,7 +329,7 @@ function renderStopBanner(task) {
     node.append(stack, action);
     return;
   }
-  const bannerReason = banner.reason ? (banner.kind === "failed" ? failureWords({ kind: "failed", item: { reason: banner.reason }, taskId: task.id }) : reasonText(banner.reason, task)) : t(`task.banner.no_reason.${banner.kind}`);
+  const bannerReason = banner.reason ? (banner.kind === "failed" ? failureWords({ kind: "failed", item: { reason: banner.reason }, taskId: task.id }, banner.reason) : reasonText(banner.reason, task)) : t(`task.banner.no_reason.${banner.kind}`);
   const main = element("div", "stop-banner-main");
   main.append(icon(banner.kind === "cancelled" ? "stop" : "failed"), element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
   stack.append(main);

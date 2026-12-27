@@ -1550,7 +1550,7 @@ Task and approval IDs in examples are illustrative.
 `--acceptance TEXT` (`acceptance` in the API, the operator MCP server, and `task.submit`) says what must be true for the work of a task to be accepted, one criterion per line, in at most 8000 bytes. It is optional, and works with every workflow.
 
 - An agent that edits files is told that its work is done only when it meets every criterion. A read-only agent, such as a reviewer, checks them one by one and reports each one that is not met as a problem. A coordinator hands each child the criteria that it must meet.
-- The criteria are instructions to the agents, not a check of the hub. Use a [check step](#check-steps) for what a command can prove.
+- The criteria are instructions to the agents, not a check of the hub. Use a [check step](#workflows) for what a command can prove.
 - `goworker status TASK` and the window show them. `resubmit` and `recover retry` keep them.
 
 ### Building on another task

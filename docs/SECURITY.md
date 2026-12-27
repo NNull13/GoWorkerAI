@@ -81,6 +81,12 @@ What is not isolated:
 - **Programs that you configured.** Git filters from your own or the project's configuration, such as Git LFS, run on the workspace files with your permissions, as the project check does. If such a command names a script by a path relative to the checkout, it runs the version in the workspace, which an agent may have changed.
 - **Workspaces from earlier versions.** A task that started before an upgrade from linked worktrees finishes in its worktree, which shares your repository until the task ends.
 
+## The window in a browser
+
+A build of the window with the tag `server` answers a browser on `localhost` instead of opening a window. It acts with the operator token and asks for no password, so whoever reaches its port decides as you. Keep it on the loopback interface, which is its default, and reach it from another machine through SSH.
+
+Other sites open in the same browser can send requests to that port too. The page refuses every change that another site asks for, and does not show inside another page.
+
 ## Secrets of tools
 
 A [tool](CONFIGURATION.md#tools) can sign in with a key that the configuration names as `secret:NAME`.

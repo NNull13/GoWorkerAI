@@ -37,13 +37,15 @@ var dependencyManifests = []string{
 	"Cargo.toml", "Cargo.lock", "requirements.txt", "pyproject.toml", "poetry.lock", "Gemfile", "Gemfile.lock",
 }
 
-// Facts rates a change against effective rails.
+// Facts rates a change against effective rails, the most serious facts first.
 func Facts(rails workflows.Rails, change patch.Change) []workflows.RiskFact {
-	var facts []workflows.RiskFact
+	// The bound holds for each level, so that no number of small facts leaves
+	// out one that blocks the change.
+	var levels [3][]workflows.RiskFact
 	add := func(level, rule, detail string) {
 		f := workflows.RiskFact{Level: level, Rule: rule, Detail: Clip(detail, MaxDetailBytes)}
-		if len(facts) < maxFacts && !slices.Contains(facts, f) {
-			facts = append(facts, f)
+		if same := &levels[riskRank(level)]; len(*same) < maxFacts && !slices.Contains(*same, f) {
+			*same = append(*same, f)
 		}
 	}
 	if len(change.Files) == 0 && !change.Unread {
@@ -86,8 +88,8 @@ func Facts(rails workflows.Rails, change patch.Change) []workflows.RiskFact {
 	if limit := rails.Diff.RequireApprovalOverLines; limit > 0 && lines > limit {
 		add(workflows.RiskRequire, "diff.require_approval_over_lines", fmt.Sprintf("%d changed lines, more than %d", lines, limit))
 	}
-	slices.SortStableFunc(facts, func(a, b workflows.RiskFact) int { return riskRank(a.Level) - riskRank(b.Level) })
-	return facts
+	facts := slices.Concat(levels[:]...)
+	return facts[:min(len(facts), maxFacts)]
 }
 
 // AllDenied reports whether every file of a change is on a denied path, so that

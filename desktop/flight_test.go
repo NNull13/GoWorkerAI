@@ -22,6 +22,8 @@ for (const [reason, expected] of [
 ]) {
   assert.equal(context.failureWords({kind:"failed", item:{reason}}), expected, reason);
 }
+assert.equal(context.failureWords({kind:"failed", item:{reason:"unrecognised output"}}, "raw"), "raw", "the page of the task shows it");
+assert.equal(context.GoWorkerLogic.failureReason("no changes to deliver").code, "nothing_to_deliver");
 assert.equal(context.failureWords({kind:"delivery", item:{conflicts:["server/hooks.go"]}}),
   'cockpit.why.conflict{"files":"hooks.go"}');
 assert.equal(context.failureWords({kind:"delivery", item:{conflicts:["one/a.js", "two/b.js", "c", "d", "e"]}}),

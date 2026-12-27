@@ -278,3 +278,25 @@ context.renderResolutionLinks({id:"other"});
 assert.equal(links.children.length,0);
 `, "app/views/task.js")
 }
+
+// The page of a task is the last place to say why it stopped, so it has nothing to point to.
+func TestBannerSaysWhyTheTaskEnded(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+const catalog = new Set(["task.reason_code.cancel_requested", "failure.reason.changed_after_review"]);
+for (const [status, reason, want] of [
+  ["failed", "workspace changed after the last reviewed step; submit a new run", 'failure.reason.changed_after_review{"step":"","why":""}'],
+  ["failed", "claude: unexpected end of the answer\nmore", "claude: unexpected end of the answer"],
+  ["failed", "", "task.banner.no_reason.failed"],
+  ["cancelled", "cancel_requested", "task.reason_code.cancel_requested"],
+]) {
+  const { context, $ } = makeWindow();
+  Object.assign(context, { GoWorkerLogic: logic, icon: () => context.element("span"), has: (key) => catalog.has(key), sentBatchesOf: () => [] });
+  load(context, process.argv[2], process.argv[3], process.argv[4]);
+  context.task = { id: "t_1", status, reason };
+  vm.runInContext("var quotaCountdownTimer = null, currentSnapshot = {tasks: [task]}; renderStopBanner(task)", context);
+  assert.equal($("task-stop-banner").children[0].children[0].children[1].textContent, want, reason);
+}
+`, "logic.js", "app/ui.js", "app/views/flight.js", "app/views/task.js")
+}

@@ -125,3 +125,61 @@ func TestSkillsRejectExistingAndSymlink(t *testing.T) {
 		})
 	}
 }
+
+// The daemon removes the skills after the agent, outside its sandbox. An agent that puts a link in the
+// place of their folder must not make it delete the files of another one.
+func TestSkillsCleanupStaysInTheWorkspace(t *testing.T) {
+	t.Parallel()
+	for link, below := range map[string]string{".agents": "skills", ".agents/skills": ""} {
+		t.Run(link, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			work, outside := filepath.Join(root, "work"), filepath.Join(root, "outside")
+			if err := os.Mkdir(work, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			doc := []byte("---\nname: review\ndescription: Review\n---\nReview.\n")
+			step := agents.Step{Workspace: work, Skills: []skills.Skill{{Name: "review", Description: "Review", Files: []skills.File{{Path: "SKILL.md", Data: doc}}}}}
+			cleanup, err := installSkills(step)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mine := filepath.Join(outside, below, "review", "SKILL.md")
+			if err := os.MkdirAll(filepath.Dir(mine), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(mine, doc, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(work, link)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(work, link)); err != nil {
+				t.Fatal(err)
+			}
+			if err := cleanup(); err == nil {
+				t.Error("the cleanup did not report the link")
+			}
+			if _, err := os.Stat(mine); err != nil {
+				t.Errorf("the cleanup reached outside the workspace: %v", err)
+			}
+		})
+	}
+}
+
+// An agent that already took the folder away left nothing to do.
+func TestSkillsCleanupWithoutTheFolder(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	doc := []byte("---\nname: review\ndescription: Review\n---\nReview.\n")
+	cleanup, err := installSkills(agents.Step{Workspace: work, Skills: []skills.Skill{{Name: "review", Description: "Review", Files: []skills.File{{Path: "SKILL.md", Data: doc}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(work, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(); err != nil {
+		t.Error(err)
+	}
+}

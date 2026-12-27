@@ -157,3 +157,26 @@ func TestDeniedTouchSeesBranches(t *testing.T) {
 		}
 	}
 }
+
+// A change with many small facts must not hide the one that blocks it, wherever its file comes.
+func TestFactsKeepTheMostSerious(t *testing.T) {
+	t.Parallel()
+	var change patch.Change
+	for i := range 2 * maxFacts {
+		change.Files = append(change.Files, patch.File{Path: fmt.Sprintf("apps/%02d/package.json", i), Added: []string{"{}"}})
+	}
+	change.Files = append(change.Files, patch.File{Path: "web/.env.local", Added: []string{"KEY=1"}},
+		patch.File{Path: "web/key.go", Added: []string{"-----BEGIN PRIVATE KEY-----"}})
+	change.Added = 1000
+	rails := workflows.DefaultRails()
+	rails.Diff.MaxLines = 100
+	facts := Facts(rails, change)
+	if len(facts) != maxFacts {
+		t.Errorf("%d facts, want %d", len(facts), maxFacts)
+	}
+	for i, rule := range []string{"paths.deny", "secrets", "diff.max_lines"} {
+		if facts[i].Level != workflows.RiskBlock || facts[i].Rule != rule {
+			t.Errorf("fact %d is %+v, want %s to block", i, facts[i], rule)
+		}
+	}
+}

@@ -78,6 +78,32 @@ func TestEnsureRemovesTheLockOfAKilledGit(t *testing.T) {
 	gitIn(t, path, "add", "--all")
 }
 
+// An agent can put a link to the project in the place of the repository of its workspace.
+func TestEnsureKeepsTheLockOfAnotherRepository(t *testing.T) {
+	t.Parallel()
+	project, path := repo(t), filepath.Join(t.TempDir(), "ws")
+	w := New()
+	if _, err := w.Ensure(t.Context(), project, path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(project, ".git"), filepath.Join(path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(project, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Ensure(t.Context(), project, path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("the lock of the project is gone: %v", err)
+	}
+}
+
 func TestLifecycleAndEvidence(t *testing.T) {
 	ctx := context.Background()
 	project := repo(t)

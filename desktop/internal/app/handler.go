@@ -210,6 +210,21 @@ func NewAssetHandler(assets http.Handler, data backend, native Native) http.Hand
 	return mux
 }
 
+// OwnPageOnly refuses the changes that the page of another site asks for, and keeps this one
+// out of its frames. A build for the browser needs it: any site that the person visits can send
+// requests to this computer, and the handler acts with the rights of the operator.
+func OwnPageOnly(next http.Handler) http.Handler {
+	protection := http.NewCrossOriginProtection()
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusForbidden, apiError{Code: "FORBIDDEN_ORIGIN", Message: "only the page of GoWorkerAI can do this"})
+	}))
+	own := protection.Handler(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		own.ServeHTTP(w, r)
+	})
+}
+
 // handleConfig registers the routes that read and publish the configuration.
 func handleConfig(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {

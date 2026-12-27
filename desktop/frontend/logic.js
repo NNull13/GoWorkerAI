@@ -4337,6 +4337,8 @@
   const FAILURES = [
     ["rails_left_nothing", /^no_changes: nothing is left without what the rails block; step ([^;\s]+)/],
     ["no_changes", /^no_changes: .*?; step ([^;\s]+)/],
+    ["nothing_to_deliver", /^no changes to deliver$/],
+    ["changed_after_review", /^workspace changed after the last reviewed step/],
     ["incomplete", /^incomplete: step (\S+) is still incomplete/],
     ["check_out_of_scope", /^check_failed_out_of_scope: step ([^;\s]+)/],
     ["check_failed", /^check_failed: step (\S+) failed with exit status -?\d+/],

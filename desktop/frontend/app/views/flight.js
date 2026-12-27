@@ -20,7 +20,7 @@ function instrumentOption(key, label, selected, run) {
 }
 
 // failureWords is why something failed, in one plain sentence. The raw output stays in the task.
-function failureWords({ kind, item, taskId }) {
+function failureWords({ kind, item, taskId }, unknown = t(kind === "delivery" ? "cockpit.why.delivery" : "cockpit.why.other")) {
   if (kind === "delivery") {
     const files = item.conflicts ?? [];
     if (files.length) {
@@ -37,5 +37,5 @@ function failureWords({ kind, item, taskId }) {
   if (check) return t(check.key, check.params && { tests: joinNames(check.params.tests) });
   if (code === "setup") return t("cockpit.why.setup");
   if (has(`task.reason_code.${reason}`) || code) return GoWorkerLogic.firstLine(reasonText(reason, task), 160);
-  return t(kind === "delivery" ? "cockpit.why.delivery" : "cockpit.why.other");
+  return unknown;
 }

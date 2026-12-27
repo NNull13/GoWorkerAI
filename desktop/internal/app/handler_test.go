@@ -130,3 +130,41 @@ func TestSnapshotRouteReportsAnUnreachableDaemon(t *testing.T) {
 		t.Fatalf("response %d %s", w.Code, w.Body)
 	}
 }
+
+// A page of another site can send a form or plain text to this computer without asking first.
+func TestOwnPageOnly(t *testing.T) {
+	t.Parallel()
+	const host = "localhost:8080"
+	for _, tt := range []struct {
+		name, method string
+		header       map[string]string
+		want         int
+	}{
+		{"own page", http.MethodPost, map[string]string{"Origin": "http://" + host, "Sec-Fetch-Site": "same-origin"}, http.StatusOK},
+		{"own page in a browser without fetch metadata", http.MethodPost, map[string]string{"Origin": "http://" + host}, http.StatusOK},
+		{"program of this computer", http.MethodPost, nil, http.StatusOK},
+		{"other site", http.MethodPost, map[string]string{"Origin": "https://other.example", "Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
+		{"other site in a browser without fetch metadata", http.MethodPost, map[string]string{"Origin": "https://other.example"}, http.StatusForbidden},
+		{"other port of this computer", http.MethodPost, map[string]string{"Origin": "http://localhost:3000", "Sec-Fetch-Site": "same-site"}, http.StatusForbidden},
+		{"frame without an origin", http.MethodPost, map[string]string{"Origin": "null"}, http.StatusForbidden},
+		{"link from another site", http.MethodGet, map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reached := false
+			handler := OwnPageOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+			req := httptest.NewRequest(tt.method, "http://"+host+"/pause", http.NoBody)
+			for name, value := range tt.header {
+				req.Header.Set(name, value)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.want || reached != (tt.want == http.StatusOK) {
+				t.Errorf("status %d, reached %t; want status %d", rec.Code, reached, tt.want)
+			}
+			if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+				t.Errorf("X-Frame-Options = %q, want DENY", got)
+			}
+		})
+	}
+}

@@ -55,7 +55,7 @@ func main() {
 		Name:     "GoWorkerAI",
 		Services: system.services(),
 		Assets: application.AssetOptions{
-			Handler:        notes.Wrap(app.NewAssetHandler(application.AssetFileServerFS(assets), data, native)),
+			Handler:        guard(notes.Wrap(app.NewAssetHandler(application.AssetFileServerFS(assets), data, native))),
 			DisableLogging: true,
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},

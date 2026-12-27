@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.0.0 - 2026-12-26
+## 2.0.0 - 2026-12-27
 
-A new program. Version 1 was a framework of workers that called a language model itself. Version 2 runs the agent tools you already have (Claude Code, Codex and, on macOS, Antigravity) on your Git repositories, and you decide what lands. Nothing of a version 1 configuration carries over; its code stays in the history of `master`.
+A new program. Version 1 was a framework of workers that called a language model itself. Version 2 runs the agent tools you already have (Claude Code, Codex and Antigravity) on your Git repositories, and you decide what lands. Nothing of a version 1 configuration carries over; its code stays in the history of `master`.
 
 ### What it does
 
@@ -16,7 +16,7 @@ A new program. Version 1 was a framework of workers that called a language model
 - **You decide.** Low-risk work that the reviewer approves goes on; the rest waits for you with the diff, the tests and the reason. Autonomy can be stricter, and one button or command pauses it.
 - **Delivery is yours.** Finished work is one commit on a `goworker/` branch. Another branch moves only when you deliver, after the tests run on the merged result. Nothing is pushed.
 - **Rails.** Rules for protected paths, secrets, size of a change and branches hold for every agent, and a blocked change needs a person and a reason.
-- **It carries on.** After a restart, a crash or a power cut, work continues from the step it was in. A usage limit pauses a task until it lifts, or another account or provider takes over.
+- **It carries on.** After a restart, a crash or a power cut, work continues from the step it was in. A usage limit pauses a task until it lifts, or another account, provider or member of the same role takes over, also for the changes that a review asked for.
 - **A window and a terminal**, in English and Spanish, over the same local API, plus tools for other agents (MCP).
 - **Webhooks, ready to use.** In **Tools**, **Connect a service**, **Webhook** sends to Slack, Discord, n8n, Zapier or any address of yours: paste it, say what it is for and send a test. Members and workflow steps can use it, without code.
 - **The Cockpit** is for deciding: first what waits for you, failed or is ready to deliver, each with its reason and one button; then one row per task at work, the providers, and a flight log of what happened. You can hide the free members, the providers and the log. The bell keeps decisions apart from notices: postpone a decision, dismiss a notice, or send a delivery with conflicts back to the team.
@@ -34,5 +34,5 @@ A new program. Version 1 was a framework of workers that called a language model
 - Agents run as your own user. GoWorkerAI does not contain a hostile process of that user: see [Security](docs/SECURITY.md).
 - The window is built from source. The released command for macOS is not notarized.
 - One daemon per state directory, and no network listener: another machine is reached through SSH.
-- Antigravity works on macOS only.
+- Antigravity works on macOS, and on Linux with Bubblewrap installed at `/usr/bin/bwrap`.
 - Results with real agents, with their failures and limits: [Validation of 2.0.0](docs/validation/v2.0.0.md).
