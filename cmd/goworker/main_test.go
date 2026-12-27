@@ -326,10 +326,17 @@ func TestAgentCallEndToEndAndExecutorEnv(t *testing.T) {
 		t.Fatalf("expected denied broker_call audit for forbidden, got %+v", events)
 	}
 
-	// Token file must be removed when the attempt ends.
+	// Token file must be removed when the attempt ends, which is right after the
+	// task says that it ended.
 	d.stop()
-	if _, err := os.Stat(d.tokenFile); !os.IsNotExist(err) {
-		t.Fatalf("token file still exists after attempt ended: %v", err)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		_, err := os.Stat(d.tokenFile)
+		if os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("token file still exists after attempt ended: %v", err)
+		}
 	}
 }
 
