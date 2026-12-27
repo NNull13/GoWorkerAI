@@ -141,7 +141,7 @@ function webhookPanelNode(trigger) {
   const example = GoWorkerLogic.webhookExample(addresses[0], panel.key, Boolean(status.certificate));
   const details = element("details");
   details.open = Boolean(panel.example);
-  details.ontoggle = () => { panel.example = details.open; };
+  details.ontoggle = ({ currentTarget }) => { panel.example = currentTarget.open; };
   details.append(element("summary", "", t("webhooks.example")), element("pre", "mono", example), copyButton(t("webhooks.copy"), example, t("webhooks.example")),
     element("small", "", t("webhooks.github")));
   node.append(details);
@@ -166,14 +166,14 @@ function keyRow(trigger, panel, hasKey) {
   const button = element("button", `action-button${hasKey ? "" : " action-primary"}${panel.armed ? " action-danger" : ""}`, t(name));
   button.type = "button";
   button.setAttribute("aria-label", `${t(name)}: ${trigger.id}`);
-  button.onclick = async () => {
+  button.onclick = async ({ currentTarget }) => {
     if (hasKey && !panel.armed) {
       panel.armed = true;
       renderWorkflowTriggers();
       return;
     }
     panel.armed = false;
-    button.disabled = true;
+    currentTarget.disabled = true;
     try {
       panel.key = (await request(`./triggers/${encodeURIComponent(trigger.id)}/key`, post())).key;
     } catch (error) {
@@ -189,7 +189,7 @@ function copyButton(name, value, what = "") {
   const button = element("button", "action-button", name);
   button.type = "button";
   if (what) button.setAttribute("aria-label", `${name}: ${what}`);
-  button.onclick = () => copyText(value, button);
+  button.onclick = ({ currentTarget }) => copyText(value, currentTarget);
   return button;
 }
 

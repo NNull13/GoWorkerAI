@@ -25,7 +25,7 @@ A new program. Version 1 was a framework of workers that called a language model
 - **The Providers tab** shows each provider's limits and when they renew, and the tokens by model for today, 7 or 30 days. It reads what the hub recorded and spends no tokens. `GET /usage` lists the same numbers in `models`.
 - **Quota at a glance.** For Claude Code, Codex and Antigravity, the Cockpit and `goworker limits` show how much of each usage window is used, when it renews and which members stop without it. Reading it uses no tokens.
 - **Triggers** start tasks on a schedule, when a branch gets commits, when a pull request opens, when a GitHub issue gets a label, when an email arrives, or from a script. You set them up inside each workflow.
-- **Workflows and Tools at a glance.** Workflow rows name the steps and what starts them, with the trigger overview below the list. Tool rows keep their status next to their name and show when code needs your review.
+- **Workflows and Tools at a glance.** Each workflow is a card that draws its steps, with the review that sends work back, and says what starts it; the triggers are below the cards. Tool rows keep their status next to their name and show when code needs your review.
 - **Where it runs.** macOS and Linux, amd64 and arm64: as a service of your user, on another machine through SSH, in Docker and, experimental, in Kubernetes.
 
 ### Know before you use it

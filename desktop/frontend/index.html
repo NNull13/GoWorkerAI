@@ -466,7 +466,7 @@
           <div class="queue-heading team-heading workflows-heading">
             <div>
               <div class="workflows-title"><h2 data-i18n="workflows.heading">Workflows</h2><p id="workflows-count"></p></div>
-              <p class="team-subtitle" data-i18n="workflows.subtitle">Step-by-step recipes your team follows from task start to your review.</p>
+              <p class="team-subtitle" data-i18n="workflows.subtitle">The steps your team follows, up to your review.</p>
             </div>
             <div class="workflows-heading-tools">
               <button type="button" id="workflow-new-button" class="action-button action-primary" data-i18n="workflows.new_button">+ New workflow</button>
@@ -486,14 +486,10 @@
           </div>
           <button type="button" id="workflow-add-card" class="action-button action-primary" data-i18n="workflows.new_button" hidden>+ New workflow</button>
 
-          <div id="workflows-grid" class="workflows-grid" hidden></div>
-          <section id="triggers-section" class="triggers-section" aria-labelledby="triggers-heading" hidden>
-            <div class="queue-heading">
-              <div>
-                <h2 id="triggers-heading" data-i18n="triggers.all.heading">Triggers</h2>
-              </div>
-            </div>
-            <p id="triggers-empty" class="chip-empty" data-i18n="triggers.all.empty">No triggers yet. Open a workflow and add one in its graph.</p>
+          <ul id="workflows-grid" class="wf-grid" hidden></ul>
+          <section id="triggers-section" class="wf-triggers" aria-labelledby="triggers-heading" hidden>
+            <h2 id="triggers-heading" data-i18n="triggers.all.heading">Triggers</h2>
+            <p id="triggers-empty" data-i18n="triggers.all.empty">A workflow can start by itself: on a schedule, on a signal or when another one ends. Open it to add a trigger.</p>
             <ul id="triggers-list" class="triggers-list"></ul>
           </section>
 

@@ -1285,7 +1285,7 @@ func TestLiveViewsKeepTheirElements(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{
 		"app/views/attention.js", "app/views/notices.js", "app/views/crew.js", "app/views/providers.js",
-		"app/views/flight_log.js", "app/views/board.js",
+		"app/views/flight_log.js", "app/views/board.js", "app/views/triggers.js",
 	} {
 		view := readFrontend(t, name)
 		if !strings.Contains(view, "patchChildren(") {

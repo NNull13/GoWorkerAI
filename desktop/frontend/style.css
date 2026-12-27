@@ -777,7 +777,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* Workflow and trigger lists */
 .workflows-heading-tools { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
 .workflows-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2); }
-#workflows-count { color: var(--muted); font-size: var(--t-xs); }
+#workflows-count { color: var(--muted); font-size: var(--t-s); }
+.workflows-heading.team-heading { padding-top: 20px; }
+.workflows-heading h2 { font-size: var(--t-xl); }
+.workflows-heading .action-button { white-space: nowrap; }
 .workflows-no-config {
   display: flex;
   flex-wrap: wrap;
@@ -786,57 +789,83 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   gap: 12px;
   padding: 6px 18px 20px;
 }
-.workflows-grid, .triggers-list, .tools-panel > .tool-list {
+.tools-panel > .tool-list {
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-m);
   background: var(--surface);
   list-style: none;
 }
-.workflows-grid:empty, .triggers-list:empty, .tools-panel > .tool-list:empty { display: none; }
-.workflows-grid > * + *, .triggers-list > li + li, .tools-panel > .tool-list > li + li { border-top: 1px solid var(--line-soft); }
-.workflow-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr) minmax(0, 1.2fr) auto;
-  align-items: center;
-  gap: var(--s-2) var(--s-4);
-  padding: var(--s-3) var(--s-4);
-  overflow-wrap: anywhere;
+.tools-panel > .tool-list:empty { display: none; }
+.tools-panel > .tool-list > li + li { border-top: 1px solid var(--line-soft); }
+
+/* Workflows: the flow is the hero of the card. */
+.wf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.wf-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); box-shadow: var(--edge), var(--shadow-1); transition: border-color var(--d-1), transform var(--d-2) var(--ease-out); }
+.wf-card:hover { border-color: var(--line-strong); }
+.wf-flow { --wf-pitch: 86px; position: relative; display: flex; align-items: flex-start; justify-content: center; height: 148px; padding: 46px 12px 0; border-bottom: 1px solid var(--line-soft); background: radial-gradient(var(--line-soft) 1px, transparent 1px) 0 0 / 14px 14px, var(--field); cursor: pointer; }
+.wf-step { position: relative; display: grid; justify-items: center; gap: 8px; width: 92px; flex: none; }
+.wf-step b { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--tile-line); border-radius: 12px; background: linear-gradient(180deg, var(--tile-bg), var(--surface)); color: var(--tone); box-shadow: var(--edge), var(--shadow-2); }
+.wf-step b .icon { width: 20px; height: 20px; }
+.wf-step span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 88px; color: var(--soft); font-size: var(--t-xs); line-height: 1.3; text-align: center; overflow-wrap: anywhere; }
+/* Branches share a column, and its middle is where the line meets it. */
+.wf-stack { margin-top: -18px; }
+.wf-pile { position: relative; display: grid; gap: 8px; }
+.wf-pile b { width: 36px; height: 36px; border-radius: 10px; }
+.wf-pile b .icon { width: 17px; height: 17px; }
+.wf-pile em { position: absolute; bottom: 0; left: calc(100% + 4px); color: var(--muted); font-size: var(--t-xs); font-style: normal; }
+.wf-stack > span { -webkit-line-clamp: 1; }
+.wf-link { position: relative; flex: 0 1 34px; height: 1.5px; min-width: 30px; margin: 22px -20px 0; background: var(--line-strong); }
+.wf-link::after { content: ""; position: absolute; right: 0; top: -3px; width: 6px; height: 6px; border: solid var(--line-strong); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.wf-back { position: absolute; top: -24px; right: 50%; width: var(--wf-pitch); height: 18px; border: 1.5px dashed var(--line-strong); border-bottom: 0; border-radius: 9px 9px 0 0; }
+.wf-back[data-span="2"] { width: calc(2 * var(--wf-pitch)); }
+.wf-back[data-span="3"] { width: calc(3 * var(--wf-pitch)); }
+.wf-back::after { content: ""; position: absolute; left: -4px; bottom: -2px; width: 6px; height: 6px; border: solid var(--line-strong); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.wf-back em { position: absolute; top: -19px; left: 50%; transform: translateX(-50%); color: var(--muted); font-size: var(--t-xs); font-style: normal; white-space: nowrap; }
+.wf-body { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px 8px; padding: 14px 16px; }
+.wf-body h3 { font-size: var(--t-l); }
+.wf-name { display: block; width: fit-content; max-width: 100%; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; font-weight: 650; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.wf-body p { grid-row: 2; color: var(--muted); font-size: var(--t-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-body .action-button { grid-row: 1 / 3; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.wf-body .action-button .icon { flex: none; width: 13px; height: 13px; }
+.wf-edit { grid-row: 1 / 3; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--soft); font: 600 var(--t-s) var(--sans); cursor: pointer; }
+.wf-edit:hover { background: var(--raised); color: var(--text); }
+.card-triggers small { font-size: inherit; }
+.card-triggers .is-paused, .workflow-start.is-paused .workflow-start-state { color: var(--amber); }
+.card-triggers .is-error, .workflow-start.has-error:not(.is-paused) .workflow-start-state { color: var(--red); }
+:is(.card-triggers .is-paused, .workflow-start.is-paused .workflow-start-state)::before { content: "Ⅱ" / ""; margin-inline-end: var(--s-1); }
+:is(.card-triggers .is-error, .workflow-start.has-error:not(.is-paused) .workflow-start-state)::before { content: "×" / ""; margin-inline-end: var(--s-1); }
+.t-agent { --tone: var(--blue); --tile-bg: var(--blue-bg); --tile-line: var(--blue-line); }
+.t-review { --tone: var(--violet); --tile-bg: var(--violet-bg); --tile-line: var(--violet-line); }
+.t-you { --tone: var(--amber); --tile-bg: var(--amber-bg); --tile-line: var(--amber-line); }
+.t-send { --tone: var(--green); --tile-bg: var(--green-bg); --tile-line: var(--green-line); }
+.t-more { --tone: var(--soft); --tile-bg: var(--raised); --tile-line: var(--line); }
+@media (prefers-reduced-motion: no-preference) { .wf-card:hover { transform: translateY(-2px); } }
+/* Four columns on a small phone: a little closer, so no name is cut at the edge. */
+@media (width < 400px) {
+  .wf-flow:has(> div:nth-of-type(4)) { --wf-pitch: 74px; padding-inline: 4px; }
+  .wf-flow:has(> div:nth-of-type(4)) .wf-step { width: 84px; }
+  .wf-flow:has(> div:nth-of-type(4)) .wf-link { flex-basis: 30px; }
 }
-.workflow-card-top { display: grid; gap: 2px; }
-.workflow-card-projects { color: var(--muted); font-size: var(--t-xs); }
-.workflow-card-name { font-size: var(--t-m); font-weight: 680; }
-.card-triggers { display: flex; flex-wrap: wrap; gap: var(--s-1); }
-.workflow-step { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px; border-radius: var(--r-s); background: var(--raised); color: var(--soft); font-size: var(--t-xs); }
-.workflow-step > .icon { flex: none; margin-top: 2px; width: 14px; height: 14px; color: var(--blue); }
-.card-trigger { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; max-width: 100%; min-height: 32px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--raised); color: var(--soft); font-size: var(--t-xs); text-align: left; }
-button.card-trigger { cursor: pointer; }
-button.card-trigger:hover { border-color: var(--line-strong); background: var(--overlay); }
-button.card-trigger:active { transform: translateY(1px); }
-.card-trigger .icon, .workflow-start-name .icon, .trigger-name .icon { flex: none; width: 14px; height: 14px; }
-.card-trigger > span { flex: 1 1 9ch; min-width: 0; }
-.card-trigger.is-manual { padding: 0; min-height: 0; border: 0; background: none; color: var(--muted); }
-.card-trigger.is-paused { border-color: var(--amber-line); }
-.card-trigger.is-paused small, .workflow-start.is-paused .workflow-start-state { color: var(--amber); }
-.card-trigger.has-error { border-color: var(--red-line); }
-.card-trigger.has-error small, .workflow-start.has-error:not(.is-paused) .workflow-start-state { color: var(--red); }
-:is(.card-trigger.is-paused small, .workflow-start.is-paused .workflow-start-state)::before { content: "Ⅱ" / ""; margin-inline-end: var(--s-1); }
-:is(.card-trigger.has-error small, .workflow-start.has-error:not(.is-paused) .workflow-start-state)::before { content: "×" / ""; margin-inline-end: var(--s-1); }
-.triggers-section { margin: var(--s-5) 0 0; }
-.triggers-section > .queue-heading { padding: 0 0 var(--s-2); }
-.triggers-list { margin: 0; overflow-wrap: anywhere; }
-.triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); align-items: center; gap: 2px var(--s-4); padding: var(--s-3) var(--s-4); }
-.triggers-list .workflow-start-actions { grid-area: 1 / 2 / 3 / 3; margin: 0; }
+
+@media (max-width: 360px) { .wf-flow:has(> :nth-child(7)) .wf-step > span { max-width: 64px; overflow: hidden; text-overflow: ellipsis; } }
+.wf-triggers { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 24px; padding: 14px 16px; border: 1px solid var(--line-soft); border-radius: var(--r-l); color: var(--muted); font-size: var(--t-s); }
+.wf-triggers h2 { color: var(--soft); font-size: var(--t-m); }
+.triggers-list { flex: 1 0 100%; min-width: 0; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.triggers-list:empty { display: none; }
+.triggers-list > li + li { border-top: 1px solid var(--line-soft); }
+.triggers-list > .workflow-start { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 344px; align-items: center; gap: 2px var(--s-4); padding: var(--s-2) 0; }
 .triggers-list > .workflow-start > :nth-child(n + 4) { grid-column: 1 / -1; }
+.triggers-list .workflow-start-actions { justify-content: flex-end; margin: 0; }
+.triggers-list .workflow-start-name { position: relative; padding-left: 22px; }
+.triggers-list .workflow-start-name .icon { position: absolute; top: 3px; left: 0; }
+.workflow-start-name .icon, .trigger-name .icon { flex: none; width: 14px; height: 14px; }
 .workflow-start-target { color: var(--muted); }
 .trigger-name { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
 @media (max-width: 880px) {
-  .workflow-card { grid-template-columns: minmax(0, 1fr) auto; }
-  .workflow-card-top { grid-column: 1; grid-row: 1; }
-  .workflow-card-actions { grid-column: 2; grid-row: 1; }
-  .workflow-step-list, .card-triggers { grid-column: 1 / -1; }
   .triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr); }
-  .triggers-list .workflow-start-actions { grid-area: auto; margin-top: var(--s-2); }
+  .triggers-list .workflow-start-actions { justify-content: flex-start; margin-top: var(--s-2); }
+  .triggers-list .workflow-start-state { padding-left: 22px; }
 }
 .workflow-start { display: grid; gap: 2px 0; font-size: var(--t-s); }
 .workflow-start-name { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); align-items: center; color: var(--text); }
@@ -854,15 +883,14 @@ button.card-trigger:active { transform: translateY(1px); }
 .task-origin { display: inline-flex; gap: 5px; align-items: baseline; color: var(--muted); font-size: var(--t-xs); }
 .task-origin-glyph { font-size: var(--t-xs); }
 .task-button .task-origin { display: flex; margin-top: 3px; }
-.workflow-card-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-:is(.workflow-card-actions, .triggers-list) .action-button:disabled { opacity: 1; border-color: var(--line); background: var(--raised); color: var(--muted); transform: none; }
+:is(.wf-body, .triggers-list) .action-button:disabled { opacity: 1; border-color: var(--line); background: var(--raised); color: var(--muted); transform: none; }
 .triggers-list :is(.trigger-history button, summary) { min-height: 32px; min-width: 32px; }
 @media (width < 520px) {
-  :is(.workflows-heading, .workflows-no-config, .workflows-panel > .project-notice, .workflows-grid, .triggers-list, .tools-panel > .queue-heading, .tools-empty) :is(button, summary) { min-height: 44px; min-width: 44px; }
-  .workflow-card-actions { justify-content: flex-end; }
-}
-@media (max-width: 360px) {
-  .workflow-card-actions { grid-column: 1 / -1; grid-row: auto; justify-content: flex-start; }
+  :is(.workflows-heading, .workflows-no-config, .workflows-panel > .project-notice, .wf-grid, .triggers-list, .tools-panel > .queue-heading, .tools-empty) :is(button, summary) { min-height: 44px; min-width: 44px; }
+  /* The name is easy to press without making its line taller. */
+  .wf-name { margin-block: -10px; }
+  .wf-triggers { flex-direction: column; align-items: stretch; }
+  .triggers-list { flex: none; }
 }
 
 /* Template picker & YAML dialogs */

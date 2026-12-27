@@ -663,7 +663,7 @@ assert.equal($("workflow-new-button").hidden, false);
 `, "logic.js", "app/views/workflows.js")
 }
 
-func TestWorkflowRowsKeepTheirReadingOrder(t *testing.T) {
+func TestWorkflowCards(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`
 const { context, $, calls } = makeWindow();
@@ -680,55 +680,135 @@ context.openWorkflowEditor = (name, template, opener) => calls.push([name, templ
 run();
 assert.equal($("workflows-no-config").hidden, false);
 assert.equal($("workflow-new-button").hidden, true);
+assert.equal($("workflows-count").textContent, "0");
 
 context.currentConfig = { workflows: {
-  zeta: { projects: ["docs"] },
-  alpha: { projects: ["site"], steps: [{ type: "agent", role: "Writer" }, { type: "approval" }] },
+  zeta: {},
+  alpha: { projects: ["site", "docs"], steps: [{ type: "agent", role: "Writer" }, { type: "approval" }] },
 } };
 run();
 const grid = $("workflows-grid");
-assert.deepEqual(Array.from(grid.children, (row) => row.dataset.key), ["alpha", "zeta"]);
-const [title, steps, triggers, actions] = grid.children[0].children;
-assert.equal(title.children[0].textContent, "alpha");
-assert.equal(title.children[1].textContent, "site");
-assert.equal(steps.attributes.role, "img");
-assert.deepEqual(Array.from(steps.children, (step) => [step.children[0].name, step.children[1].textContent]), [
-  ["agent", "Writer"], ["approval", "workflows.step.kind.approval"],
-]);
-assert.equal(steps.className, "workflow-step-list relay");
-assert.equal(steps.children[0].className, "workflow-step run");
-assert.equal(steps.attributes["aria-label"], "Writer, workflows.step.kind.approval");
-assert.equal(triggers.className, "card-triggers");
-let [start, edit] = actions.children;
-assert.equal(start.disabled, true);
-assert.equal(edit.disabled, undefined);
-assert.deepEqual([start.tag, edit.tag, start.type, edit.type], ["button", "button", "button", "button"]);
-assert.equal(edit.dataset.editWorkflow, "alpha");
-assert.equal(start.dataset.needsDaemon, "");
-assert.equal(start.className, "action-button workflow-run-button");
+assert.equal($("workflows-count").textContent, "2");
+assert.deepEqual(Array.from(grid.children, (card) => [card.tag, card.className, card.dataset.key]), [["li", "wf-card", "alpha"], ["li", "wf-card", "zeta"]]);
+const [flow, body] = grid.children[0].children;
+assert.deepEqual([flow.className, flow.attributes.role, flow.attributes["aria-label"]], ["wf-flow", "img", "Writer, workflows.step.kind.approval"]);
+const parts = () => body.children;
+const [title, about, edit, start] = parts();
+const [open] = title.children;
+assert.deepEqual([title.tag, open.tag, open.type, open.textContent, open.title], ["h3", "button", "button", "alpha", "alpha"]);
+assert.equal(about.tag, "p");
+assert.equal(about.children[0], "site, docs · ");
+assert.equal(about.children[1].className, "card-triggers");
+assert.deepEqual([edit.className, edit.type, edit.dataset.editWorkflow, edit.disabled], ["wf-edit workflow-edit-button", "button", "alpha", undefined]);
+assert.deepEqual([start.className, start.type, start.dataset.needsDaemon, start.disabled], ["action-button workflow-run-button", "button", "", true]);
+assert.deepEqual([start.children[0].name, start.children[1]], ["start", "workflows.card.run"]);
+
+// The flow, the name and Edit open the editor. A workflow with no steps has nothing to describe.
+for (const node of [open, edit, start]) node.onclick({ currentTarget: node });
+flow.onclick();
+assert.deepEqual(calls, [["alpha", null, open], ["alpha", null, edit], ["alpha", start], ["alpha", null, null]]);
+const [bare, noProject] = grid.children[1].children;
+assert.deepEqual([bare.children.length, bare.attributes.role], [0, undefined]);
+assert.equal(noProject.children[1].children.length, 1);
 
 context.daemonLive = () => true;
 run();
 assert.equal($("workflows-no-config").hidden, true);
 assert.equal($("workflow-new-button").hidden, false);
-[start, edit] = grid.children[0].children[3].children;
-assert.equal(start.disabled, false);
-start.onclick({ currentTarget: start });
-edit.onclick({ currentTarget: edit });
-assert.deepEqual(calls, [["alpha", start], ["alpha", null, edit]]);
+assert.equal(grid.children[0].children[1].children[3].disabled, false);
 
 const html = fs.readFileSync(process.argv[4], "utf8");
+assert.match(html, /<ul id="workflows-grid" class="wf-grid" hidden>/);
 assert.ok(html.indexOf('id="workflows-grid"') < html.indexOf('id="triggers-section"'));
-assert.doesNotMatch(html, /data-i18n="triggers.all.subtitle"/);
 assert.match(html, /id="workflow-add-card"[^>]* hidden>/);
 const css = fs.readFileSync(process.argv[5], "utf8");
-assert.match(css, /\.workflow-card-actions { grid-column: 2; grid-row: 1; }/);
-assert.match(css, /@media \(width < 520px\)\s*{[^{}]*\.workflows-grid[^{}]*{ min-height: 44px; min-width: 44px;/);
-assert.match(css, /\.card-trigger\.is-paused small,[^{}]*{ color: var\(--amber\); }/);
-assert.match(css, /\.card-trigger\.has-error small,[^{}]*{ color: var\(--red\); }/);
-assert.match(css, /\.card-trigger\.is-paused small,[^{}]*::before { content: "Ⅱ" \/ ""/);
-assert.match(css, /\.card-trigger\.has-error small,[^{}]*::before { content: "×" \/ ""/);
+assert.match(css, /@media \(width < 520px\)\s*{[^{}]*\.wf-grid[^{}]*{ min-height: 44px; min-width: 44px;/);
+assert.match(css, /@media \(prefers-reduced-motion: no-preference\) { \.wf-card:hover { transform:/);
+assert.equal(css.match(/\.wf-card:hover { [^}]*transform/g).length, 1, "a card lifts only where motion is welcome");
+for (const [state, tone, mark] of [["is-paused", "amber", "Ⅱ"], ["is-error", "red", "×"]]) {
+  assert.match(css, new RegExp("\\.card-triggers \\." + state + ",[^{}]*{ color: var\\(--" + tone + "\\); }"));
+  assert.match(css, new RegExp("\\.card-triggers \\." + state + ",[^{}]*::before { content: \"" + mark + "\" / \"\""));
+}
 `, "logic.js", "app/ui.js", "app/views/workflows.js", "index.html", "style.css")
+}
+
+func TestWorkflowFlowOfACard(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context } = makeWindow();
+const logic = require(process.argv[1]);
+Object.assign(context, { GoWorkerLogic: logic, languages: { en: "en" }, language: "en", icon: (name) => ({ name }) });
+load(context, ...process.argv.slice(2));
+context.icon = (name) => ({ name });
+context.stepKindLabel = (type) => type;
+context.currentConfig = {
+  team: { rita: { role: "Reviewer" }, ivan: { role: "Implementer", profile: "codex" }, dora: { role: "Designer" }, coco: { role: "Coordinator" },
+    wes: { role: "Writer" }, ana: { role: "Analyst" } },
+  profiles: { rita: { access: "read_only" }, codex: { access: "edit_and_run" }, dora: {}, coco: {}, wes: { access: "edit" }, ana: { access: "read_only" }, loose: {} },
+};
+// Each column as its tone, icon and name; an arc as what it spans.
+const see = (steps) => context.workflowFlow(steps).children.filter(({ tag }) => tag === "div").map((column) => {
+  const [first, name, back] = column.children;
+  const tiles = column.className.includes("wf-stack")
+    ? first.children.map((tile) => (tile.tag === "em" ? tile.textContent : tile.className + " " + tile.children[0].name)).join(" ")
+    : column.className.replace("wf-step ", "") + " " + first.children[0].name;
+  return [tiles, name.textContent, ...(back ? [back.className + " " + back.dataset.span] : [])];
+});
+const agent = (role, more) => ({ type: "agent", id: role.toLowerCase(), role, ...more });
+const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want, message);
+const back = (step) => ({ rework: { step, when: { field: "verdict", equals: "changes" }, max_rounds: 2 } });
+
+for (const [name, step, want] of [
+  ["implementer", agent("Implementer"), ["t-agent code", "onboarding.role.implementer"]],
+  ["designer", agent("Designer"), ["t-agent pen", "onboarding.role.designer"]],
+  ["coordinator", agent("Coordinator"), ["t-agent flag", "onboarding.role.coordinator"]],
+  ["reviewer", agent("Reviewer"), ["t-review search", "onboarding.role.reviewer"]],
+  ["member by its profile", { type: "agent", profile: "codex" }, ["t-agent code", "ivan"]],
+  ["reviewer by its profile", { type: "agent", profile: "rita" }, ["t-review search", "rita"]],
+  ["own role that writes", agent("Writer"), ["t-agent code", "Writer"]],
+  ["own role that only reads", agent("Analyst"), ["t-agent agent", "Analyst"]],
+  ["profile without a member", { type: "agent", profile: "loose" }, ["t-agent agent", "loose"]],
+  ["role that nobody has", agent("Ghost"), ["t-agent agent", "Ghost"]],
+  ["approval", { type: "approval" }, ["t-you you", "decision.title"]],
+  ["tests", { type: "check" }, ["t-send done", "check"]],
+  ["command", { type: "tool", tool: "deploy" }, ["t-send done", "deploy"]],
+  ["one task for each part", { type: "workflow", workflow: "implement", for_each: "plan.tasks" }, ["t-send split", "workflows.flow.each"]],
+  ["another workflow", { type: "workflow", workflow: "implement" }, ["t-send split", 'send_step.card.to{"target":"Implement"}']],
+  ["decision", { type: "decision", id: "kind_of_mail", paths: [], else: {} }, ["t-send decision", "Kind of mail"]],
+]) same(see([step]), [want], name);
+
+// The arc goes from the last review that sends work back to the step that does it again.
+const names = (steps) => see(steps).map(([, name, arc]) => [name.replace("onboarding.role.", ""), arc].filter(Boolean).join(" < "));
+const make = agent("Implementer"), draw = agent("Designer"), review = agent("Reviewer", back("implementer")), you = { type: "approval", id: "ok" };
+same(names([make, review, you]), ["implementer", "reviewer < wf-back 1", "decision.title"]);
+same(names([make, { type: "check" }, review, you]), ["implementer", "check", "reviewer < wf-back 2", "decision.title"], "four steps, over one");
+same(names([make, agent("Analyst", back("implementer")), review]), ["implementer", "Analyst", "reviewer < wf-back 2"], "several: only the last");
+same(names([make, agent("Reviewer")]), ["implementer", "reviewer"], "a review that sends nothing back");
+same(names([make, agent("Reviewer", back("gone"))]), ["implementer", "reviewer"]);
+
+// More than four: the first two, the count, the last. An arc that starts or ends in the fold is not drawn.
+const check = { type: "check" }, three = Array(3).fill(check);
+same(names([make, ...Array(6).fill(check), you]), ["implementer", "check", 'workflows.flow.more{"count":5}', "decision.title"]);
+same(see([make, ...three, you])[2], ["t-more more", 'workflows.flow.more{"count":2}']);
+same(names([make, review, draw, agent("Reviewer", back("designer")), you]), ["implementer", "reviewer < wf-back 1", 'workflows.flow.more{"count":2}', "decision.title"]);
+same(names([make, ...three, review]).at(-1), "reviewer < wf-back 3");
+const links = (steps) => context.workflowFlow(steps).children.filter(({ className }) => className === "wf-link").length;
+same([links([make]), links([make, review, you]), links([make, ...three, you])], [0, 2, 3]);
+
+// Branches share a column: two tiles, and how many more.
+const branch = (name, ...steps) => ({ name, steps });
+const angles = (...branches) => ({ type: "parallel", branches });
+same(see([make, angles(branch("a", agent("Reviewer")), branch("b", agent("Analyst"), check)), you])[1], ["t-review search t-agent agent", "onboarding.role.reviewer, Analyst"]);
+same(see([angles(branch("a", agent("Reviewer")), branch("b", agent("Reviewer")), branch("c", agent("Reviewer")), branch("d", check))]),
+  [["t-review search t-review search +2", "onboarding.role.reviewer, check"]]);
+const [pile] = context.workflowFlow([angles(branch("security", make, check))]).children[0].children;
+assert.equal(pile.children[0].title, "Security: onboarding.role.implementer, check", "a tile says what its whole branch does");
+
+// Nothing that a tile cuts or folds is lost: it is in the words of the whole flow.
+const long = context.workflowFlow([make, check, draw, { type: "tool", tool: "deploy" }, you]);
+assert.equal(long.attributes["aria-label"], "onboarding.role.implementer, check, onboarding.role.designer, deploy, approval");
+assert.equal(long.children[4].title, "onboarding.role.designer, deploy");
+`, "logic.js", "app/ui.js", "app/views/member_role.js", "app/views/decisions.js", "app/views/send_step.js", "app/views/workflows.js")
 }
 
 // Whoever starts from Empty adds members, workflows and a project in any order, and the daemon takes

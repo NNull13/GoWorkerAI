@@ -26,6 +26,7 @@ context.trigger = {id: "in", source: "webhook"};
 const all = (node) => [node, ...node.children.filter((child) => child.children).flatMap(all)];
 const panel = () => all(run("webhookPanelNode(trigger)"));
 const texts = () => panel().map((node) => node.textContent).filter(Boolean);
+const press = (node) => node.onclick({ currentTarget: node });
 const button = (name) => panel().find((node) => node.tag === "button" && node.textContent === name);
 
 (async () => {
@@ -40,7 +41,7 @@ const button = (name) => panel().find((node) => node.tag === "button" && node.te
   await run("loadWebhooks()");
   assert.ok(texts().includes("https://10.0.0.2:8765/hooks/in"));
   assert.ok(button("webhooks.certificate_copy"));
-  await button("webhooks.key_create").onclick();
+  await press(button("webhooks.key_create"));
   assert.equal(sent.at(-2), "./triggers/in/key");
   assert.ok(texts().includes("whsec_new"), "the key shows once it is made");
 
@@ -51,9 +52,9 @@ const button = (name) => panel().find((node) => node.tag === "button" && node.te
   assert.ok(texts().some((text) => text.includes("webhooks.refused.wrong_key")));
 
   sent.length = 0;
-  await button("webhooks.key_replace").onclick();
+  await press(button("webhooks.key_replace"));
   assert.deepEqual(sent, [], "the first press only asks");
-  await button("webhooks.key_replace_confirm").onclick();
+  await press(button("webhooks.key_replace_confirm"));
   assert.equal(sent[0], "./triggers/in/key");
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "app/views/webhooks.js")

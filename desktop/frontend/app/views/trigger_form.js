@@ -30,12 +30,6 @@ const maxRules = 10;
 // triggerForm is the open form: its workflow, the ID of the trigger it edits, and its inputs.
 let triggerForm = null;
 
-function openTriggerDialog(workflow, id, opener) {
-  const definition = currentConfig?.workflows?.[workflow];
-  const trigger = currentConfig?.triggers?.[id];
-  if (definition && trigger) showTriggerForm({ workflow, id, trigger, definition, opener });
-}
-
 // showTriggerForm shows the form. With a draft, what it says stays in the editor of the workflow.
 function showTriggerForm({ workflow, id, trigger, definition, opener, draft = null }) {
   triggerForm = { workflow, id, trigger, definition, opener, draft, source: trigger?.source ?? "schedule", fields: [], textField: null,

@@ -161,25 +161,22 @@ function triggerHistoryNode(trigger) {
   return list;
 }
 
-// cardTriggersNode names on the card of a workflow what starts it. Each one opens its form.
+// cardTriggersNode says on the card of a workflow what starts it: the first trigger, and how many more.
 function cardTriggersNode(workflow) {
-  const node = element("div", "card-triggers");
+  const node = element("span", "card-triggers");
   node.dataset.workflow = workflow;
-  const triggers = GoWorkerLogic.workflowTriggers(currentTriggers, workflow);
-  if (!triggers.length) node.append(element("span", "card-trigger is-manual", t("triggers.manual")));
-  for (const { id, source, paused, last_error: failure } of triggers) {
-    const config = currentConfig?.triggers?.[id];
-    const text = triggerText(id, source, config);
-    const state = paused ? t("triggers.state.paused") : failure ? t("triggers.line.failing") : "";
-    const editable = source !== "fire" && config;
-    const chip = editable ? flowButton("card-trigger", "", () => openTriggerDialog(workflow, id, chip)) : element("span", "card-trigger");
-    if (state) chip.classList.add(paused ? "is-paused" : "has-error");
-    chip.append(icon(source), element("span", "", text));
-    if (state) chip.append(element("small", "", state));
-    chip.title = text;
-    if (editable) chip.setAttribute("aria-label", [t("triggers.edit_named", { text }), state].filter(Boolean).join(". "));
-    node.append(chip);
+  const [first, ...rest] = GoWorkerLogic.workflowTriggers(currentTriggers, workflow).map(({ id, source, paused, last_error: failure }) => ({
+    text: triggerText(id, source, currentConfig?.triggers?.[id]),
+    state: paused ? "paused" : failure ? "error" : "",
+  }));
+  if (!first) {
+    node.append(t("triggers.manual"));
+    return node;
   }
+  node.title = [first, ...rest].map(({ text }) => text).join(" · ");
+  node.append(first.text);
+  if (first.state) node.append(" ", element("small", `is-${first.state}`, t(first.state === "paused" ? "triggers.state.paused" : "triggers.line.failing")));
+  if (rest.length) node.append(` +${rest.length}`);
   return node;
 }
 
@@ -189,6 +186,7 @@ function triggerItem(trigger) {
   const config = currentConfig?.triggers?.[trigger.id];
   const text = triggerText(trigger.id, trigger.source, config);
   const item = element("li", `workflow-start${trigger.paused ? " is-paused" : ""}${trigger.last_error ? " has-error" : ""}`);
+  item.dataset.key = trigger.id;
   const head = element("span", "workflow-start-name");
   head.append(icon(trigger.source), element("strong", "", text), element("span", "workflow-start-target", `→ ${workflow}`));
   const rules = config?.conditions?.rules?.length ?? 0;
@@ -197,7 +195,7 @@ function triggerItem(trigger) {
   const toggle = element("button", "action-button", t(trigger.paused ? "triggers.resume" : "triggers.pause"));
   toggle.type = "button";
   toggle.setAttribute("aria-label", t(trigger.paused ? "triggers.resume_named" : "triggers.pause_named", { text }));
-  toggle.onclick = () => triggerAction(trigger, trigger.paused ? "resume" : "pause", toggle);
+  toggle.onclick = ({ currentTarget }) => triggerAction(trigger, trigger.paused ? "resume" : "pause", currentTarget);
   const opened = openTriggerHistories.has(trigger.id);
   const history = element("button", "action-button", t("triggers.history"));
   history.type = "button";
@@ -217,10 +215,10 @@ function triggerItem(trigger) {
   run.disabled = trigger.paused;
   run.setAttribute("aria-label", t(chooses ? "triggers.start_with_named" : "triggers.fire_named", { text }));
   if (chooses) run.setAttribute("aria-expanded", String(triggerItems.has(trigger.id)));
-  run.onclick = () => {
+  run.onclick = ({ currentTarget }) => {
     if (chooses) toggleTriggerItems(trigger);
-    else if (trigger.source === "fire") void triggerAction(trigger, "fire", run);
-    else void triggerAction(trigger, "start", run, {});
+    else if (trigger.source === "fire") void triggerAction(trigger, "fire", currentTarget);
+    else void triggerAction(trigger, "start", currentTarget, {});
   };
   // Only the other program can start this one.
   if (trigger.source === "webhook") {
@@ -235,7 +233,7 @@ function triggerItem(trigger) {
     const edit = element("button", "action-button", t("triggers.edit"));
     edit.type = "button";
     edit.setAttribute("aria-label", t("triggers.edit_named", { text }));
-    edit.onclick = () => editWorkflowTrigger(workflow, trigger.id, edit);
+    edit.onclick = ({ currentTarget }) => editWorkflowTrigger(workflow, trigger.id, currentTarget);
     actions.append(edit);
   }
   item.append(head, state, actions);
@@ -247,12 +245,10 @@ function triggerItem(trigger) {
 
 // renderWorkflowTriggers redraws the triggers without rebuilding the cards.
 function renderWorkflowTriggers() {
-  const label = document.activeElement?.closest(".card-triggers, #triggers-list") ? document.activeElement.getAttribute("aria-label") : null;
-  for (const node of document.querySelectorAll(".card-triggers")) node.replaceWith(cardTriggersNode(node.dataset.workflow));
+  for (const node of document.querySelectorAll(".card-triggers")) patchNode(node, cardTriggersNode(node.dataset.workflow));
   const triggers = (currentTriggers ?? []).filter(({ workflow }) => currentConfig?.workflows?.[workflow])
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || a.id.localeCompare(b.id));
   $("triggers-section").hidden = !currentConfig;
   $("triggers-empty").hidden = triggers.length > 0;
-  $("triggers-list").replaceChildren(...triggers.map(triggerItem));
-  if (label) $("panel-workflows").querySelector(`[aria-label="${CSS.escape(label)}"]`)?.focus({ preventScroll: true });
+  patchChildren($("triggers-list"), triggers.map(triggerItem));
 }

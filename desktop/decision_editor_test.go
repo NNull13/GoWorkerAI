@@ -629,7 +629,7 @@ assert.equal(byClass("path-toggle", card(path.uid))[0].attributes["aria-expanded
 byClass("path-toggle", card(path.uid))[0].onclick();
 assert.deepEqual([path.folded, byClass("decision-path-body", card(path.uid))[0].hidden], [true, true]);
 
-// A long workflow opens with the paths that have steps folded, and its row names the paths.
+// A long workflow opens with the paths that have steps folded, and its card names the paths.
 const long = Array.from({ length: 8 }, (_, index) => agent("s" + index, "reader"));
 const folded = (more) => flowPage(config([...more, { id: "route", type: "decision", paths: [{ name: "a", rules: rules("files", "contains", "x"), steps: [agent("in", "reader")] }] }]), "mail");
 same(folded(long).state.steps.at(-1).paths.map((some) => some.folded), [true, false]);
@@ -639,8 +639,9 @@ Object.assign(home.context, { workflowsConfigLoaded: true, daemonLive: () => tru
   patchChildren: (node, rows) => { node.children = rows; } });
 home.context.renderWorkflows();
 const [cardRow] = home.$("workflows-grid").children;
-const [stepList] = home.byClass("workflow-step-list", cardRow);
-assert.match(stepList.children.at(-1).children[1].textContent, /A and Otherwise/, "the row names both paths");
+const [flow] = home.byClass("wf-flow", cardRow);
+assert.match(flow.attributes["aria-label"], /A and Otherwise$/, "the card names both paths");
+assert.match(flow.children.at(-1).title, /A and Otherwise$/);
 
 // Escape closes a menu and not the editor.
 const [menu] = byClass("card-menu", card(path.uid));

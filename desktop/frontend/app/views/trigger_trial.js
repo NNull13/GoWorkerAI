@@ -96,8 +96,8 @@ function trialActions(item, trigger) {
   start.type = "button";
   start.disabled = trigger.paused;
   start.setAttribute("aria-label", t("triggers.fire_named", { text: item.title || item.by || item.item }));
-  start.onclick = async () => {
-    const task = await triggerAction(trigger, "start", start, { item: item.item });
+  start.onclick = async ({ currentTarget }) => {
+    const task = await triggerAction(trigger, "start", currentTarget, { item: item.item });
     if (task?.id) item.task_id = task.id;
     renderWorkflowTriggers();
   };

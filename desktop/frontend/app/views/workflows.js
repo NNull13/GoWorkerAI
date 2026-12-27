@@ -180,7 +180,7 @@ function renderWorkflows() {
   if (!workflowsConfigLoaded) return;
 
   if (currentConfig === null) {
-    count.textContent = tn("workflows.count", { count: 0 });
+    count.textContent = formatNumber(0);
     noConfig.hidden = false;
     empty.hidden = true;
     grid.hidden = true;
@@ -192,53 +192,129 @@ function renderWorkflows() {
   newBtn.hidden = false;
   const workflowsMap = currentConfig.workflows ?? {};
   const names = Object.keys(workflowsMap).sort((a, b) => a.localeCompare(b));
-  count.textContent = tn("workflows.count", { count: names.length });
+  count.textContent = formatNumber(names.length);
   empty.hidden = names.length > 0;
   grid.hidden = false;
-
-  const displayMap = profileDisplayMap(currentConfig);
 
   patchChildren(grid, names.map((name) => {
     const wf = workflowsMap[name] ?? {};
     const steps = Array.isArray(wf.steps) ? wf.steps : [];
     const projects = Array.isArray(wf.projects) ? wf.projects : [];
 
-    const card = element("article", "workflow-card workflow-card-item");
+    const card = element("li", "wf-card");
     card.dataset.key = name;
-    const top = element("div", "workflow-card-top");
-    top.append(element("h3", "workflow-card-name", name));
-    if (projects.length) top.append(element("span", "workflow-card-projects", projects.join(", ")));
-    card.append(top);
-    const flow = element("div", "workflow-step-list relay");
-    if (steps.length) {
-      flow.setAttribute("role", "img");
-      flow.setAttribute("aria-label", flowSentence(steps, displayMap));
-      for (const step of steps) {
-        const label = element("span", "workflow-step run");
-        label.append(icon(step.type), element("span", "", flowSentence([step], displayMap)));
-        flow.append(label);
-      }
-    }
-    card.append(flow);
-    card.append(cardTriggersNode(name));
+    const flow = workflowFlow(steps);
+    // The closing editor gives the focus back to Edit.
+    flow.onclick = () => openWorkflowEditor(name, null, null);
 
-    const actions = element("div", "workflow-card-actions");
-    const editBtn = element("button", "action-button workflow-edit-button", t("workflows.card.edit"));
+    const body = element("div", "wf-body");
+    const title = element("h3");
+    const open = element("button", "wf-name", name);
+    open.type = "button";
+    open.title = name;
+    open.onclick = ({ currentTarget }) => openWorkflowEditor(name, null, currentTarget);
+    title.append(open);
+    const about = element("p");
+    if (projects.length) about.append(`${projects.join(", ")} · `);
+    about.append(cardTriggersNode(name));
+
+    const editBtn = element("button", "wf-edit workflow-edit-button", t("workflows.card.edit"));
     editBtn.type = "button";
     editBtn.dataset.editWorkflow = name;
     editBtn.setAttribute("aria-label", t("workflows.card.edit_workflow", { name }));
     editBtn.onclick = ({ currentTarget }) => openWorkflowEditor(name, null, currentTarget);
-    const runBtn = element("button", "action-button workflow-run-button", t("workflows.card.run"));
+    const runBtn = element("button", "action-button workflow-run-button");
     runBtn.type = "button";
     runBtn.dataset.needsDaemon = "";
     runBtn.disabled = !daemonLive();
     runBtn.setAttribute("aria-label", t("workflows.card.run_workflow", { name }));
     runBtn.onclick = ({ currentTarget }) => openNewTask(name, currentTarget);
-    actions.append(runBtn, editBtn);
-    card.append(actions);
-
+    runBtn.append(icon("start"), t("workflows.card.run"));
+    body.append(title, about, editBtn, runBtn);
+    card.append(flow, body);
     return card;
   }));
+}
+
+// Up to these columns, the flow of a card shows every step. A longer one folds its middle.
+const flowColumns = 4;
+// Of the branches that go on at the same time, a column shows these.
+const flowPile = 2;
+
+// workflowFlow draws the steps of a workflow for its card: a tile for each one, and an arc from the
+// last review that sends work back to the step that repeats it.
+function workflowFlow(steps) {
+  const flow = element("div", "wf-flow");
+  if (!steps.length) return flow;
+  const displayMap = profileDisplayMap(currentConfig);
+  flow.setAttribute("role", "img");
+  flow.setAttribute("aria-label", flowSentence(steps, displayMap));
+  const folded = steps.length > flowColumns ? steps.slice(2, -1) : [];
+  const columns = folded.length ? [steps[0], steps[1], null, steps.at(-1)] : steps;
+  const backTo = (step) => (step?.rework ? columns.findIndex((other) => other?.id === step.rework.step) : -1);
+  const from = columns.findLastIndex((step, index) => backTo(step) >= 0 && backTo(step) < index);
+  columns.forEach((step, index) => {
+    if (index) flow.append(element("i", "wf-link"));
+    const column = step ? flowColumn(step, displayMap)
+      : flowTile({ tone: "more", mark: "more", name: t("workflows.flow.more", { count: folded.length }), title: flowSentence(folded, displayMap) });
+    if (index === from) {
+      const back = element("div", "wf-back");
+      back.dataset.span = String(index - backTo(step));
+      back.append(element("em", "", t("workflows.flow.back")));
+      column.append(back);
+    }
+    flow.append(column);
+  });
+  return flow;
+}
+
+function flowTile({ tone, mark, name, title }) {
+  const column = element("div", `wf-step t-${tone}`);
+  column.title = title;
+  const tile = element("b");
+  tile.append(icon(mark));
+  column.append(tile, element("span", "", name));
+  return column;
+}
+
+// flowColumn is a step in the flow of a card. Branches share a column, each with the tile of its first step.
+function flowColumn(step, displayMap) {
+  if (step.type !== "parallel") return flowTile(stepTile(step, displayMap));
+  const column = element("div", "wf-step wf-stack");
+  column.title = flowSentence([step], displayMap);
+  const pile = element("div", "wf-pile");
+  const branches = (step.branches ?? []).filter(({ steps }) => steps?.length).map((branch) => ({ branch, ...stepTile(branch.steps[0], displayMap) }));
+  for (const { branch, tone, mark } of branches.slice(0, flowPile)) {
+    const tile = element("b", `t-${tone}`);
+    tile.title = `${pathName(branch)}: ${flowSentence(branch.steps, displayMap)}`;
+    tile.append(icon(mark));
+    pile.append(tile);
+  }
+  if (branches.length > flowPile) pile.append(element("em", "", `+${branches.length - flowPile}`));
+  column.append(pile, element("span", "", [...new Set(branches.map(({ name }) => name))].join(", ")));
+  return column;
+}
+
+// stepTile says how a step looks in the flow of a card: the colour of its kind, the icon of what it
+// does, its short name and its whole one.
+function stepTile(step, displayMap) {
+  const title = flowSentence([step], displayMap);
+  if (step.type === "approval") return { tone: "you", mark: "you", name: t("decision.title"), title };
+  if (step.type === "workflow") return { tone: "send", mark: "split", name: step.for_each ? t("workflows.flow.each") : t("send_step.card.to", { target: GoWorkerLogic.inputLabel(step.workflow) }), title };
+  if (step.type === "decision") return { tone: "send", mark: "decision", name: decisionName(step.id), title };
+  if (step.type !== "agent") return { tone: "send", mark: "done", name: title, title };
+  const mark = agentMark(step);
+  return { tone: mark === "search" ? "review" : "agent", mark, name: title, title };
+}
+
+// agentMark is the icon of what an agent does: by its usual role, or by whether it can change files.
+function agentMark(step) {
+  const members = Object.entries(currentConfig?.team ?? {}).map(([name, member]) => ({ role: member?.role, profile: member?.profile || name }));
+  const member = members.find(({ role, profile }) => (step.role ? role === step.role : profile === step.profile));
+  const usual = { reviewer: "search", implementer: "code", designer: "pen", coordinator: "flag" }[GoWorkerLogic.standardRole(step.role || member?.role)];
+  if (step.rework) return "search";
+  const access = currentConfig?.profiles?.[step.profile || member?.profile]?.access;
+  return usual ?? (access && access !== "read_only" ? "code" : "agent");
 }
 
 // flowSentence says what the workflow does in step order.
