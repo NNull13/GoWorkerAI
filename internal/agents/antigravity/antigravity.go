@@ -1,4 +1,4 @@
-// Package antigravity runs the agy CLI inside the macOS sandbox.
+// Package antigravity runs the agy CLI inside an OS sandbox.
 package antigravity
 
 import (
@@ -47,10 +47,10 @@ const reportOnlyPrompt = "Return only the final report in the originally request
 // Agent runs sandboxed agy turns.
 type Agent struct{ executable string }
 
-// New creates an adapter on macOS, where sandbox-exec is available.
+// New creates an adapter on macOS or Linux.
 func New(executable string) (*Agent, error) {
-	if runtime.GOOS != "darwin" {
-		return nil, errors.New("antigravity: adapter needs the macOS sandbox")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return nil, errors.New("antigravity: adapter needs macOS sandbox-exec or Linux bubblewrap")
 	}
 	if executable != "" && !filepath.IsAbs(executable) {
 		return nil, errors.New("antigravity: executable must be absolute")
@@ -130,7 +130,7 @@ func ValidModel(model string) bool {
 	return !strings.HasPrefix(model, "-") && !strings.ContainsAny(model, " \t\r\n")
 }
 
-func argv(s agents.Step, workspace, home, tmp, exe string) ([]string, error) {
+func cliArgs(s agents.Step, exe string) ([]string, error) {
 	if s.Prompt == "" || s.Timeout < 0 {
 		return nil, errors.New("antigravity: prompt required and timeout must not be negative")
 	}
@@ -141,12 +141,20 @@ func argv(s agents.Step, workspace, home, tmp, exe string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	args := []string{exe, "--output-format", "stream-json", "--input-format", "stream-json", "--no-server", "--disable-slash-commands", "--model", s.Model}
+	return append(args, flags...), nil
+}
+
+func argv(s agents.Step, workspace, home, tmp, exe string) ([]string, error) {
+	cli, err := cliArgs(s, exe)
+	if err != nil {
+		return nil, err
+	}
 	args := []string{"/usr/bin/sandbox-exec", "-p", profile(s.Access, exe, home, s.BuildCache != ""), "-D", "WORKSPACE=" + workspace, "-D", "HOME=" + home, "-D", "TMP=" + tmp}
 	if s.BuildCache != "" {
 		args = append(args, "-D", "CACHE="+s.BuildCache)
 	}
-	args = append(args, exe, "--output-format", "stream-json", "--input-format", "stream-json", "--no-server", "--disable-slash-commands", "--model", s.Model)
-	return append(args, flags...), nil
+	return append(args, cli...), nil
 }
 
 // Run executes a sandboxed step and reports normalized events.
@@ -183,7 +191,14 @@ func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event))
 		return res, err
 	}
 	if s.LogPath == "" {
-		return res, errors.New("antigravity: log path is required for temporary directory")
+		return res, errors.New("antigravity: log path is required")
+	}
+	if runtime.GOOS == "linux" {
+		command, err := linuxArgv(ctx, s, ws, home, exe)
+		if err != nil {
+			return res, err
+		}
+		return runLogged(ctx, s, process.Spec{Argv: command, Dir: ws, TempDir: "/tmp", GoCache: linuxCache}, sink)
 	}
 	dir, err := resolve(filepath.Dir(s.LogPath))
 	if err != nil {
@@ -205,11 +220,15 @@ func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event))
 	if err != nil {
 		return res, err
 	}
+	return runLogged(ctx, s, process.Spec{Argv: command, Dir: ws, TempDir: tmp, GoCache: s.BuildCache}, sink)
+}
+
+func runLogged(ctx context.Context, s agents.Step, spec process.Spec, sink func(agents.Event)) (agents.Result, error) {
 	log, err := process.OpenLog(s.LogPath, 0)
 	if err != nil {
-		return res, err
+		return agents.Result{ExitCode: -1}, err
 	}
-	return runTurns(ctx, s, process.Spec{Argv: command, Dir: ws, TempDir: tmp, GoCache: s.BuildCache}, log, sink)
+	return runTurns(ctx, s, spec, log, sink)
 }
 
 func runTurns(ctx context.Context, s agents.Step, spec process.Spec, log *process.Log, sink func(agents.Event)) (agents.Result, error) {

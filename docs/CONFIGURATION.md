@@ -620,7 +620,7 @@ One setting means the same thing for every adapter. Each adapter maps it to its 
 | `edit_and_run`, `false` | yes | `--sandbox workspace-write` | adds `Bash` inside Claude Code's command sandbox: writes only in the workspace, no network |
 | `edit_and_run`, `true` | yes | `--sandbox workspace-write -c sandbox_workspace_write.network_access=true` | same sandbox with network allowed, plus `WebFetch`, `WebSearch` |
 
-Antigravity requires macOS and `agy`. Its mapping is:
+Antigravity requires `agy` on macOS or Linux. Its mapping is:
 
 | Access | Network false | Network true |
 | --- | --- | --- |
@@ -628,7 +628,9 @@ Antigravity requires macOS and `agy`. Its mapping is:
 | `edit` | Workspace writes; URL fetches and commands denied | Workspace writes and web; commands denied |
 | `edit_and_run` | Rejected: command children could reach the network | Workspace writes, commands and web allowed |
 
-The macOS sandbox restricts writes to the workspace (except in `read_only`), a per-attempt temporary directory, and shared `~/.gemini/antigravity-cli` state. It permits reading the user's keychain files and `~/.gemini` for sign-in, and `~/.local` for the executable. Other paths outside the home directory remain readable. MCP tools and workflows are denied in CLI settings, so the user's own MCP servers are unreachable. Profiles for this adapter must set `network: true`: its web search tool runs through the model API and no CLI setting removes it, so `network: false` cannot be enforced and is rejected. A workspace under the system temporary directory is rejected. The per-attempt directory is created beside the log, under home and outside the workspace.
+The macOS sandbox restricts writes to the workspace (except in `read_only`), a per-attempt temporary directory, and shared `~/.gemini/antigravity-cli` state. It permits reading the user's keychain files and `~/.gemini` for sign-in, and `~/.local` for the executable. Other paths outside the home directory remain readable. MCP tools and workflows are denied in CLI settings, so the user's own MCP servers are unreachable. Profiles for this adapter must set `network: true`: its web search tool runs through the model API and no CLI setting removes it, so `network: false` cannot be enforced and is rejected. On macOS the per-attempt directory is created beside the log, under home and outside the workspace. A workspace under the system temporary directory is rejected on both platforms.
+
+On Linux, install Bubblewrap at `/usr/bin/bwrap` and sign in with `agy` as the daemon user. The sandbox shows the workspace, read-only system runtime directories, a private `/tmp`, and `~/.gemini` for sign-in and session data. Only `~/.gemini/antigravity-cli` is writable in the home directory, apart from the workspace when its access allows edits. Both Gemini paths must be real directories when present. The daemon's other state and host `/proc` are absent. The dedicated project Go build cache, when supplied, is writable at `/tmp/go-build`. Command permissions and the network requirement are the same on macOS and Linux. Before launching a task step, the adapter checks that Bubblewrap enforces the mounts. If the probe fails, check Bubblewrap and user namespace support from the daemon's own environment.
 
 `goworker doctor` prints each profile's `access` and `network`, and with `--json` the `flags` that enforce them.
 

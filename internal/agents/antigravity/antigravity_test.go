@@ -69,10 +69,9 @@ func TestPoliciesAndArgv(t *testing.T) {
 	if flags, _ := Flags(workflows.AccessEditAndRun, true); !strings.Contains(strings.Join(flags, " "), `"allow":["command(*)"]`) {
 		t.Fatal(flags)
 	}
-	if runtime.GOOS != "darwin" {
-		if _, err := New(""); err == nil {
-			t.Fatal("non-macOS accepted")
-		}
+	_, newErr := New("")
+	if (newErr == nil) != (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+		t.Fatalf("New on %s: %v", runtime.GOOS, newErr)
 	}
 	if !inside("/tmp/a", "/tmp") || inside("/tmp-other/a", "/tmp") {
 		t.Fatal("path containment")

@@ -1,6 +1,6 @@
 # GoWorkerAI
 
-GoWorkerAI runs coding agents on your Git repositories and lets you decide what lands. You use it from a window or from the terminal. It drives the agent tools you already have (Claude Code, Codex and, on macOS, Antigravity) and calls no model API itself.
+GoWorkerAI runs coding agents on your Git repositories and lets you decide what lands. You use it from a window or from the terminal. It drives the agent tools you already have (Claude Code, Codex and Antigravity), with Antigravity available on macOS and Linux. It calls no model API itself.
 
 ## How it works
 

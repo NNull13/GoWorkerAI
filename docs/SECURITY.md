@@ -138,11 +138,12 @@ The operator token stops a process from performing operator actions just because
 - What keeps `operator.token` from an agent is its provider's own limits.
   - **Claude Code.** Its file tools stay in the workspace. For `edit_and_run` the daemon tells its command sandbox to refuse reads of `operator.token`, `tokens`, `secrets`, `tools`, `mail`, `webhooks`, `deliveries`, the database and its backups, and the artifacts and workspaces of other tasks.
   - **Codex.** GoWorkerAI uses no such setting. Its commands can read any file you can, the token, the keys of the tools, the mail passwords, the webhook keys and the database included.
-  - **Antigravity.** It runs only on macOS. Its sandbox hides your home directory except for its workspace and sign-in, so keep the state directory inside your home.
+  - **Antigravity.** On macOS, keep the state directory inside your home, where the sandbox hides it apart from the workspace. On Linux, Bubblewrap exposes only the task workspace, dedicated build cache when supplied, Gemini sign-in and session data, system runtime files, and private temporary storage.
+    The Linux startup check verifies that denied workspace ancestors contain only the directories needed to reach the task workspace.
   - Keep secrets out of task inputs.
 - A scoped token still spends your quota: it can submit work and fire triggers up to the [rails](CONFIGURATION.md#admission-rails) and budgets you set, and automatic approval and delivery treat that work like any other.
 
-Real isolation needs a sandbox that denies agents access to the state directory, or agents that run as a different OS user. The daemon does not provide either today: `isolation` supports only `none`. Keep profiles that can run arbitrary commands to trusted, supervised work, and keep coordinator profiles at `access: read_only`.
+Real isolation needs a sandbox that denies agents access to the state directory, or agents that run as a different OS user. The daemon's own `isolation` setting supports only `none`. Provider sandboxes apply according to the adapter. Keep profiles that can run arbitrary commands to trusted, supervised work, and keep coordinator profiles at `access: read_only`.
 
 ## Reporting
 
