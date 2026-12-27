@@ -178,3 +178,60 @@ approval.hash = row.item.hash = "new";
 assert.equal(context.approvalFacts(row), known, "stale changes are not reused");
 `, "logic.js", "app/views/attention.js")
 }
+
+func TestCockpitDecisionStateAndAgeMatchTasks(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context} = makeWindow();
+context.document.addEventListener = () => {};
+const createElement = context.document.createElement;
+context.document.createElement = (tag) => Object.assign(createElement(tag), {classList: {add() {}}});
+const now = Date.now();
+Object.assign(context, {
+  GoWorkerLogic: require(process.argv[1]), cockpitTime: () => now, transcriptKinds: new Set(),
+  currentSnapshot: {tasks: [], approvals: [], workflows: {}},
+  icon: (name) => new context.FakeNode(name), matterReason: () => "Reason", failureWords: () => "Failure", matterMenu: () => null,
+});
+load(context, ...process.argv.slice(2));
+context.noticeAction = () => {
+  const button = new context.FakeNode("button");
+  button.classList = {add() {}};
+  return button;
+};
+const task = {id: "t", status: "awaiting_approval"};
+const since = now - 1860000;
+context.taskEvents.set(task.id, [{kind: "awaiting_approval", at: new Date(since).toISOString()}]);
+for (const [lang, word, actionWord] of [["en", "Awaiting approval", "Review"], ["es", "Por aprobar", "Revisar"]]) {
+  vm.runInContext("language = " + JSON.stringify(lang), context);
+  const item = {kind: "approval"};
+  const makeDecision = (at) => context.cockpitDecisionRow({kind: "approval", decision: true,
+    item, since: at, title: "Title", key: "t", print: "1", taskId: task.id}, true, []);
+  const [state, copy, actions] = makeDecision(since).children;
+  const fromTasks = context.boardRowState("needs", task, item, []);
+  for (const cell of [state, fromTasks]) {
+    assert.equal(cell.children[0].children[0].tag, "approval");
+    assert.equal(cell.children[0].className, state.children[0].className);
+    assert.equal(cell.children[1].textContent, "31 min");
+  }
+  assert.equal(state.children[0].children[1].textContent, word);
+  assert.equal(fromTasks.children[0].children[1].textContent, actionWord);
+  assert.equal(copy.children[0].textContent, "Title");
+  assert.equal(actions.children[0].dataset.focus, "t/1/action");
+  assert.equal(makeDecision(undefined).children[0].children.length, 1);
+  context.noticeButton = context.noticeAction;
+  for (const [kind, decision, expected, glyph] of [
+    ["failure", false, lang === "es" ? "Falló" : "Failed", "failed"],
+    ["delivery", false, lang === "es" ? "Falló la entrega" : "Delivery failed", "failed"],
+    ["ready", false, lang === "es" ? "Entrega" : "Delivery", "ship"],
+  ]) {
+    const row = {kind, decision, item: {kind}, since, title: "Title", key: "t", print: "1", taskId: task.id};
+    const cell = context.cockpitDecisionRow(row, false, [row]).children[0];
+    const taskCell = context.boardRowState("needs", task, {kind}, []);
+    assert.equal(cell.children[0].children[0].tag, glyph);
+    assert.equal(cell.children[0].className, taskCell.children[0].className);
+    assert.equal(cell.children[0].children[1].textContent, expected);
+    assert.equal(cell.children[1].textContent, "31 min");
+  }
+}
+`, "logic.js", "i18n.js", "app/ui.js", "app/views/attention.js", "app/views/board.js", "app/views/cockpit.js")
+}

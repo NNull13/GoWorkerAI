@@ -14,18 +14,18 @@ function crewMemberButton(member, className) {
 }
 
 function crewAge(ms) {
-  const [unit, length] = ms >= 3600000 ? ["hour", 3600000] : ms >= 60000 ? ["minute", 60000] : ["second", 1000];
-  return new Intl.NumberFormat(languages[language], { style: "unit", unit }).format(Math.floor(ms / length));
+  return GoWorkerLogic.formatStepDuration(ms, t, formatNumber);
 }
 
-function crewRow(member, activity, lane) {
+function crewRow(member, activity, lane, taskRecord) {
   const { state, title, taskId, elapsedMs, resumeAt } = activity;
   const time = Date.parse(resumeAt);
-  const paused = state === "paused";
-  const age = crewAge(elapsedMs ?? 0);
-  const words = paused ? Number.isFinite(time) ? t("flight.paused_until", { time: clockTime(time) }) : t("crew.paused_for", { time: age })
-    : lane?.overBudget ? t("crew.over_short") : state === "coordinating" ? t("crew.coordinates") : t("cockpit.card.working", { time: age });
-  const li = element("li", "crew-row tone-" + (paused || lane?.overBudget ? "amber" : "blue"));
+  const record = taskRecord ?? { status: { paused: "paused", coordinating: "waiting" }[state] ?? "running" };
+  const presentation = GoWorkerLogic.boardRowPresentation("working", record);
+  const tone = lane?.overBudget ? "amber" : presentation.tone;
+  const detail = state === "paused" ? (Number.isFinite(time) ? t("crew.resume_at", { time: clockTime(time) }) : taskStateWords(presentation).split(": ").slice(1).join(": "))
+    : crewAge(elapsedMs ?? 0) + (lane?.overBudget ? " · " + t("crew.over_short") : "");
+  const li = element("li", "crew-row tone-" + tone);
   li.dataset.key = taskId;
   const name = crewMemberButton(member, "text-button crew-member");
   name.textContent = member.name;
@@ -35,7 +35,11 @@ function crewRow(member, activity, lane) {
   task.dataset.key = taskId;
   task.dataset.focus = "crew-task/" + member.name + "/" + taskId;
   task.onclick = () => openTask(taskId);
-  const stateText = element("span", "crew-state numeric", words);
+  const stateText = element("span", "crew-state board-row-state");
+  const stateNode = element("span", "outcome tone-" + tone);
+  const words = state === "paused" ? t("crew.paused") : state === "working" ? t("crew.working") : taskStateWords(presentation, lane?.member);
+  stateNode.append(icon(presentation.icon), element("span", "", words));
+  stateText.append(stateNode, element("small", "numeric", detail));
   stateText.id = "crew-state-" + encodeURIComponent(taskId);
   task.setAttribute("aria-describedby", stateText.id);
   li.append(name, task, stateText);
@@ -122,7 +126,7 @@ function renderCrew(input, force) {
       const at = Date.parse(events.findLast(({ at }) => at)?.at ?? task.updated_at ?? task.created_at);
       if (Number.isFinite(at)) work.elapsedMs = Math.max(0, input.nowMs - at);
     }
-    active.push({ member, work });
+    active.push({ member, work, task });
   }
   const pending = input.tasks.filter(({ status }) => ["queued", "ready"].includes(status)).length;
   const link = $("crew-pending");
@@ -135,7 +139,7 @@ function renderCrew(input, force) {
   all.onclick = () => openBoardGroup("working", active.map(({ work }) => work.taskId));
   const list = $("crew-list");
   const shown = force ? active : heldOrder(list, active, ({ work }) => work.taskId);
-  patchChildren(list, shown.slice(0, crewLimit).map(({ member, work }) => crewRow(member, work, lanes.get(work.taskId))));
+  patchChildren(list, shown.slice(0, crewLimit).map(({ member, work, task }) => crewRow(member, work, lanes.get(work.taskId), task)));
   renderFree(members.filter(({ name }) => !active.some(({ member }) => member.name === name)), force);
   $("crew-empty").hidden = active.length > 0;
   $("crew").hidden = false;

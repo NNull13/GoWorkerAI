@@ -211,7 +211,8 @@ assert.equal(logic.taskStopBanner({ status: "paused", reason: "login_required" }
 assert.equal(logic.taskStatus({ status: "paused", reason: "config_changed" }), "paused_config_changed");
 assert.equal(logic.taskStatus({ status: "paused", reason: "login_required" }), "paused_login_required");
 assert.equal(logic.taskStatus({ status: "paused", reason: "provider_limit" }), "paused");
-assert.equal(logic.quotaCountdown("2030-01-01T01:30:00Z", Date.parse("2030-01-01T00:00:00Z")).key, "task.countdown.hm");
+assert.deepEqual(logic.quotaCountdown("2030-01-01T01:30:00Z", Date.parse("2030-01-01T00:00:00Z")),
+  {key: "task.countdown.in", ms: 5400000});
 assert.equal(logic.stepCostTable([]), null);
 const table = logic.stepCostTable([{ step: 0, step_id: "a", tokens_in: 10, tokens_out: null, duration_ms: 0 }, { step: 1, step_id: "b", tokens_in: 5 }]);
 assert.equal(table.total.tokens_in, 15);

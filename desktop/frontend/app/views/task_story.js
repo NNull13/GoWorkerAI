@@ -190,7 +190,7 @@ function changedFile(file, open) {
   const total = parsed.added + parsed.removed;
   const plus = total ? Math.round(5 * parsed.added / total) : 0;
   for (let i = 0; i < 5; i++) size.append(element("i", !total ? "" : i < plus ? "is-plus" : "is-minus"));
-  summary.append(icon("chevron"), element("span", "file-name", head ? diffLineText(head) : file.path ?? ""),
+  summary.append(element("span", "file-name", head ? diffLineText(head) : file.path ?? ""),
     element("span", "numeric change-plus", `+${formatNumber(parsed.added)}`), element("span", "numeric change-minus", `−${formatNumber(parsed.removed)}`), size);
   const pre = element("pre", "diff");
   for (const line of parsed.lines) if (line.kind !== "file") pre.append(element("span", `diff-line diff-${line.kind}`, diffLineText(line) + "\n"));

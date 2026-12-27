@@ -204,12 +204,14 @@ function cockpitDecisionRow(row, first, ready) {
     menu.firstChild.dataset.focus = li.dataset.key + "/menu";
     actions.append(menu);
   }
-  const state = element("div", "decision-state");
-  const stateKey = isReady ? "cockpit.state.ready" : failure
-    ? row.kind === "delivery" ? "cockpit.state.delivery_failed" : "cockpit.state.failure" : "cockpit.state.approval";
-  state.append(element("strong", "", t(stateKey)));
-  if (row.since != null) state.append(element("small", "numeric", t(failure ? "cockpit.decision.ago" : "cockpit.decision.waits", { age: ageText(Math.max(0, cockpitTime() - row.since)) })));
-  li.append(icon(failure ? "failed" : isReady ? "done" : "approval"), state, copy, actions);
+  const state = element("div", "board-row-state");
+  const presentation = GoWorkerLogic.boardRowPresentation("needs", {}, isReady ? { kind: "ready" } : row.item);
+  const stateNode = element("strong", "outcome tone-" + tone);
+  const stateKey = { "needs.do.review": "cockpit.state.approval", "cockpit.alert.see_failure": "outcome.failed", "needs.do.delivery": "log.state.delivery_failed", "needs.do.deliver": "cockpit.state.delivery" }[presentation.textKey];
+  stateNode.append(icon(presentation.icon), element("span", "", stateKey ? t(stateKey) : taskStateWords(presentation)));
+  state.append(stateNode);
+  if (row.since != null) state.append(element("small", "numeric", ageText(Math.max(0, cockpitTime() - row.since))));
+  li.append(state, copy, actions);
   return li;
 }
 

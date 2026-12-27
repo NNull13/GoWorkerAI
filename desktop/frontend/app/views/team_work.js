@@ -47,7 +47,7 @@ function outOf(part, total) {
 }
 
 function workTime(ms) {
-  return GoWorkerLogic.formatStepDuration(ms, formatNumber, formatDecimal);
+  return GoWorkerLogic.formatStepDuration(ms, t, formatNumber);
 }
 
 // workBar shows the parts of a total. Its words are in the label, so colour is not the only sign.

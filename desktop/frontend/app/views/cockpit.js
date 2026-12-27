@@ -62,13 +62,12 @@ function clockTime(ms) {
 }
 
 function spanText(ms) {
-  return GoWorkerLogic.formatStepDuration(ms, formatNumber, formatDecimal).replace(/(\d)m\b/g, "$1 min");
+  return GoWorkerLogic.formatStepDuration(ms, t, formatNumber);
 }
 
-// ageText is how long ago something happened, or how long it has lasted so far: whole seconds under a
-// minute, and whole minutes after it.
+// ageText formats the age of an event or work still in progress.
 function ageText(ms) {
-  return ms < 60000 ? `${formatNumber(Math.floor(ms / 1000))}s` : crewAge(Math.floor(ms / 60000) * 60000);
+  return GoWorkerLogic.formatStepDuration(ms, t, formatNumber);
 }
 
 const cockpitSectionChoices = new Map();

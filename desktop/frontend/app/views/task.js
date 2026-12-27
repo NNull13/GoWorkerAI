@@ -221,10 +221,7 @@ function stopQuotaCountdown() {
 
 function formatCountdownText(countdown) {
   if (!countdown) return "";
-  const params = {};
-  for (const [k, v] of Object.entries(countdown.params ?? {})) {
-    params[k] = typeof v === "number" ? formatNumber(v) : v;
-  }
+  const params = countdown.ms == null ? {} : { duration: GoWorkerLogic.formatStepDuration(countdown.ms, t, formatNumber) };
   return `(${t(countdown.key, params)})`;
 }
 
@@ -360,7 +357,7 @@ function renderTaskCost(steps) {
   $("cost-row").hidden = false;
   const { columns, rows, total } = model;
   $("cost-figure").textContent = [
-    columns.duration ? GoWorkerLogic.formatStepDuration(total.duration_ms, formatNumber, formatDecimal) : "",
+    columns.duration ? GoWorkerLogic.formatStepDuration(total.duration_ms, t, formatNumber) : "",
     columns.cost ? GoWorkerLogic.formatCost(total.cost_micro_usd, formatDecimal) : "",
   ].filter(Boolean).join(" · ");
   const table = element("table", "step-cost-table");
@@ -382,7 +379,7 @@ function renderTaskCost(steps) {
     tr.append(element("td", "mono", row.step));
     if (columns.profile) tr.append(element("td", "mono", row.profile ?? "—"));
     if (columns.duration) {
-      tr.append(element("td", "num numeric", GoWorkerLogic.formatStepDuration(row.duration_ms, formatNumber, formatDecimal)));
+      tr.append(element("td", "num numeric", GoWorkerLogic.formatStepDuration(row.duration_ms, t, formatNumber)));
     }
     if (columns.tokensIn) {
       tr.append(element("td", "num numeric", row.tokens_in !== null ? formatNumber(row.tokens_in) : "—"));
@@ -401,7 +398,7 @@ function renderTaskCost(steps) {
   footRow.append(element("th", "", t("task.cost.total")));
   if (columns.profile) footRow.append(element("td", "", ""));
   if (columns.duration) {
-    footRow.append(element("td", "num numeric", GoWorkerLogic.formatStepDuration(total.duration_ms, formatNumber, formatDecimal)));
+    footRow.append(element("td", "num numeric", GoWorkerLogic.formatStepDuration(total.duration_ms, t, formatNumber)));
   }
   if (columns.tokensIn) {
     footRow.append(element("td", "num numeric", formatNumber(total.tokens_in)));

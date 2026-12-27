@@ -739,16 +739,7 @@
     if (!Number.isFinite(diffMs) || diffMs <= 0) {
       return { key: "task.countdown.soon", params: {} };
     }
-    const totalMinutes = Math.max(1, Math.ceil(diffMs / 60000));
-    const hours = Math.floor(totalMinutes / 60);
-    const minutes = totalMinutes % 60;
-    if (hours > 0 && minutes > 0) {
-      return { key: "task.countdown.hm", params: { hours, minutes } };
-    }
-    if (hours > 0) {
-      return { key: "task.countdown.h", params: { hours } };
-    }
-    return { key: "task.countdown.m", params: { minutes } };
+    return { key: "task.countdown.in", ms: diffMs };
   }
 
   // taskStatus is the status to show. A paused task that waits for the
@@ -800,23 +791,19 @@
     }
   }
 
-  function formatStepDuration(durationMs, formatInt = String, formatDec = (n, d) => n.toFixed(d)) {
+  function formatStepDuration(durationMs, translate, formatInt = String) {
     if (durationMs === null || durationMs === undefined) return "—";
     const ms = Number(durationMs);
     if (!Number.isFinite(ms) || ms < 0) return "—";
-    if (ms === 0) return "0s";
-    if (ms < 1000) return `${formatInt(Math.round(ms))}ms`;
-    if (ms < 9950) return `${formatDec(ms / 1000, 1)}s`;
-    const roundedSec = Math.round(ms / 1000);
-    if (roundedSec < 60) return `${formatInt(roundedSec)}s`;
-    const totalMin = Math.floor(roundedSec / 60);
-    const sec = roundedSec % 60;
-    if (totalMin < 60) {
-      return sec > 0 ? `${formatInt(totalMin)}m ${formatInt(sec)}s` : `${formatInt(totalMin)}m`;
-    }
+    const seconds = Math.floor(ms / 1000);
+    if (seconds < 60) return translate("duration.seconds", { n: formatInt(seconds) });
+    const totalMin = Math.floor(seconds / 60);
     const hours = Math.floor(totalMin / 60);
-    const min = totalMin % 60;
-    return min > 0 ? `${formatInt(hours)}h ${formatInt(min)}m` : `${formatInt(hours)}h`;
+    const minutes = totalMin % 60;
+    const parts = [];
+    if (hours) parts.push(translate("duration.hours", { n: formatInt(hours) }));
+    if (minutes) parts.push(translate("duration.minutes", { n: formatInt(minutes) }));
+    return parts.join(" ");
   }
 
   function nullableStepNumber(value) {

@@ -49,7 +49,7 @@ function reportFactsList(totals) {
   const list = element("dl", "report-facts");
   for (const fact of GoWorkerLogic.reportFacts(totals)) {
     const value = fact.kind === "duration"
-      ? GoWorkerLogic.formatStepDuration(fact.value, formatNumber, formatDecimal)
+      ? GoWorkerLogic.formatStepDuration(fact.value, t, formatNumber)
       : formatNumber(fact.value);
     appendField(list, t(fact.key), value, "numeric");
   }

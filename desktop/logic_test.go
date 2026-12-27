@@ -4,6 +4,26 @@ import (
 	"testing"
 )
 
+func TestDurationFormat(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context} = makeWindow();
+context.document.addEventListener = () => {};
+const logic = require(process.argv[1]);
+load(context, process.argv[2]);
+for (const lang of ["en", "es"]) {
+  vm.runInContext("language = " + JSON.stringify(lang), context);
+  for (const [ms, want] of [
+    [null, "—"], [NaN, "—"], [-1, "—"], [0, "0 s"], [999, "0 s"], [59000, "59 s"],
+    [59999, "59 s"], [60000, "1 min"], [480000, "8 min"], [847000, "14 min"],
+    [3599999, "59 min"], [3600000, "1 h"], [3720000, "1 h 2 min"], [86400000, "24 h"],
+  ]) {
+    assert.equal(logic.formatStepDuration(ms, context.t, context.formatNumber), want, lang + " " + ms);
+  }
+}
+`, "logic.js", "i18n.js")
+}
+
 func TestFlightLogOutcomesAndRecovery(t *testing.T) {
 	t.Parallel()
 	runNode(t, `

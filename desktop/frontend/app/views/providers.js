@@ -30,7 +30,6 @@ async function loadLimits(refresh = false) {
 }
 
 function quotaSpan(ms) {
-  if (ms >= 86400000) return t("quota.days", { days: Math.floor(ms / 86400000), hours: Math.floor(ms / 3600000) % 24 });
   return ageText(ms);
 }
 
@@ -65,8 +64,7 @@ function quotaRow(window, now, compact = false) {
   const { group, minutes, percent, level, at, expired } = window;
   const wrap = element(compact ? "span" : "div", "quota-window tone-" + (level >= 3 ? "red" : level ? "amber" : "neutral"));
   const label = [group, minutes === 10080 ? t("quota.window.week")
-    : minutes > 0 ? minutes % 60 === 0 ? t("quota.window.hours", { n: formatNumber(minutes / 60) })
-      : t("providers.window_minutes", { n: formatNumber(minutes) }) : ""].filter(Boolean).join(" · ");
+    : minutes > 0 ? GoWorkerLogic.formatStepDuration(minutes * 60000, t, formatNumber) : ""].filter(Boolean).join(" · ");
   const reset = expired ? t("quota.renewed", { time: renewalTime(at, now) })
     : Number.isFinite(at) ? t("cockpit.quota.renews_at", { time: renewalTime(at, now) }) : t("quota.no_reset");
   const used = percent == null ? "" : providerPercent(percent);
@@ -129,18 +127,22 @@ function providerModelTable(models, showCost) {
   return table;
 }
 
-function providerDetail(row, rows, supported, only, now) {
-  const block = element("article", "provider-detail");
-  block.id = "provider-" + row.id;
-  block.tabIndex = -1;
+function providerDetail(row, rows, supported, only, now, quiet = false) {
+  const block = element(quiet ? "li" : "article", "provider-detail");
+  if (!quiet) {
+    block.id = "provider-" + row.id;
+    block.tabIndex = -1;
+  }
   block.dataset.key = row.id;
   const head = element("header", "providers-line");
   const { words, tone } = providerWords(row, now);
   head.append(element("h3", "", providerName(row.id)), element("strong", "provider-state tone-" + tone, words));
   block.append(head);
-  const age = readAge(row.read, row.old || !daemonLive(), Date.now());
-  const facts = [row.plan, age, usageWords(GoWorkerLogic.providerTokenCount(rows))].filter(Boolean);
-  block.append(element("p", "quota-note", facts.join(" · ")));
+  if (!quiet) {
+    const age = readAge(row.read, row.old || !daemonLive(), Date.now());
+    const facts = [row.plan, age, usageWords(GoWorkerLogic.providerTokenCount(rows))].filter(Boolean);
+    block.append(element("p", "quota-note", facts.join(" · ")));
+  }
   if (row.windows.length) {
     const windows = element("div", "provider-windows");
     windows.append(...row.windows.map((window) => quotaRow(window, now)));
@@ -256,13 +258,7 @@ function renderProvidersTab(gauges = currentGauges()) {
   if (chart.open && !chart.hidden) providerChart(usage, connected);
   const unused = connected.filter(({ members, signedIn }) => !members.length && signedIn);
   $("providers-unused").hidden = !unused.length;
-  patchChildren($("providers-unused-list"), unused.map((row) => {
-    const item = element("li");
-    item.dataset.key = row.id;
-    item.append(element("strong", "", providerName(row.id) + " · " + providerWords(row, statusTime).words));
-    item.append(...row.windows.map((window) => quotaRow(window, statusTime)));
-    return item;
-  }));
+  patchChildren($("providers-unused-list"), unused.map((row) => providerDetail(row, [], false, false, statusTime, true)));
   $("providers-quota-note").hidden = ![...used, ...unused].some(({ windows }) => windows.length);
 }
 

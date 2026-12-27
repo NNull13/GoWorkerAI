@@ -143,7 +143,7 @@ function boardRowState(name, task, item, members) {
   const presentation = GoWorkerLogic.boardRowPresentation(name, task, item);
   const [lane] = name === "working" && presentation.icon === "start" ? GoWorkerLogic.cockpitLanes({ tasks: [task], eventsByTask: taskEvents, workflows: currentSnapshot.workflows, members, nowMs: Date.now() }) : [];
   const state = element(name === "needs" || name === "done" ? "strong" : "span", `outcome tone-${presentation.tone}`);
-  state.append(icon(presentation.icon), lane?.member ? t("needs.works", { member: lane.member }) : presentation.textKey ? t(presentation.textKey) : label(presentation.statusKey));
+  state.append(icon(presentation.icon), element("span", "", taskStateWords(presentation, lane?.member)));
   stateCell.append(state);
   if (age) stateCell.append(age);
   return stateCell;

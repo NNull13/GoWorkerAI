@@ -82,7 +82,7 @@ for (const [group, task, word, glyph, tone] of [
   context.task = {id: "t", ...task};
   const cell = vm.runInContext('boardRowState(' + JSON.stringify(group) + ', task, null, [])', context);
   const state = cell.children[0];
-  assert.equal(state.children[1], word, word);
+  assert.equal(state.children[1].textContent, word, word);
   assert.equal(state.children[0].name, glyph, word);
   assert.ok(state.className.includes("tone-" + tone), word);
 }
