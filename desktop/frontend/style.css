@@ -1208,48 +1208,88 @@ body:has(.onboarding-card:not([hidden])) :is(#bell, #new-task-button, #hub-toggl
 
 
 
-/* Work board: one calm surface per list, one row per task, ordered by what needs the person first. */
-.work-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
-.board-column { display: grid; gap: 6px; min-width: 0; }
-.board-column:not(.has-tasks):not(.board-done) { gap: 2px; }
-.board-column:not(.has-tasks):not(.board-done) .board-heading { min-height: 28px; color: var(--muted); }
-.board-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-height: 32px; color: var(--soft); font-size: var(--t-m); font-weight: 650; }
-.board-count { color: var(--muted); font-size: var(--t-s); font-weight: 500; }
-.board-needs.has-tasks .board-heading { color: var(--text); }
-.board-needs.has-tasks .board-count { color: var(--amber); }
-.board-fold { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--soft); font: inherit; cursor: pointer; }
-.board-arrow { display: inline-grid; place-items: center; color: var(--muted); }
-.board-arrow .icon { width: 13px; height: 13px; transition: transform var(--d-1); }
-.board-fold[aria-expanded="true"] .board-arrow .icon { transform: rotate(90deg); }
-.board-fold .board-count { margin-left: auto; }
-:is(.board-cards, #attention-list, .crew-rows, #cockpit-providers) { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); }
-:is(.board-cards, .crew-rows, #cockpit-providers) { overflow: hidden; }
-:is(.board-cards, #attention-list, .crew-rows, #cockpit-providers):empty { display: none; }
-:is(.board-cards, #attention-list, .crew-rows, #cockpit-providers) > li + li { border-top: 1px solid var(--line-soft); }
-:is(.board-card, .cockpit-decision-row, .crew-row, .quota-provider) { display: grid; align-items: center; gap: 4px 16px; min-width: 0; min-height: 50px; padding: 10px 16px; border-left: 3px solid var(--tone, transparent); transition: background-color var(--d-1); }
-:is(.board-card, .cockpit-decision-row) { grid-template-columns: 176px minmax(0, 1fr) fit-content(42%); }
-.board-card { width: 100%; border-block: 0; border-right: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; text-align: left; cursor: pointer; }
-:is(.board-card, .crew-row, .cockpit-decision-row, .quota-provider):is(:hover, :focus-within) { background: var(--raised); }
-:is(.board-card, .crew-row, .cockpit-decision-row, .quota-provider):active { background: var(--overlay); }
-:is(.board-card, .quota-provider):focus-visible { outline-offset: -2px; }
-:is(.board-needs .board-card:has(.board-row-state .tone-amber), .cockpit-decision-row.is-approval) { border-left-color: var(--amber); background: var(--amber-bg); }
-:is(.board-needs .board-card:has(.board-row-state .tone-amber), .cockpit-decision-row.is-approval):is(:hover, :focus-within) { background: color-mix(in srgb, var(--amber) 14%, var(--raised)); }
-:is(.board-needs .board-card:has(.board-row-state .tone-amber), .cockpit-decision-row.is-approval):active { background: var(--overlay); }
-.board-needs .board-card:has(.board-row-state .tone-red) { border-left-color: var(--red); }
-.board-needs .board-card:has(.board-row-state .tone-green) { border-left-color: var(--green); }
-.board-working .board-card:has(.board-row-state .tone-blue) { border-left-color: var(--blue); }
-.board-working .board-card:has(.board-row-state .tone-amber) { border-left-color: var(--amber); }
+/* Tasks board. Four calm tracks; the one that waits for the person is the only one with an edge in colour. */
+.board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.board-column { position: relative; display: grid; align-content: start; gap: 8px; min-width: 0; min-height: 220px; padding: 0 8px 8px; border: 1px solid var(--line-soft); border-radius: var(--r-l); background: var(--field); }
+.board-title { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 0 6px; color: var(--soft); font-size: var(--t-m); font-weight: 600; }
+.board-count { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.board-title a, .board-title .text-button { margin-left: auto; font-size: var(--t-s); font-weight: 500; }
+.board-needs { border-color: var(--amber-line); }
+.board-needs .board-title { color: var(--amber); }
+.board-cards { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; background: none; list-style: none; overflow: visible; }
+.board-card { position: relative; display: grid; gap: 8px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); box-shadow: var(--edge), var(--shadow-1); cursor: grab; transition: background-color var(--d-1), border-color var(--d-1), opacity var(--d-1); }
+.board-card:hover { border-color: var(--line-strong); background: var(--raised); }
+.board-card-state { display: flex; align-items: center; gap: 6px; min-height: 24px; padding-right: 28px; color: var(--tone, var(--muted)); font-size: var(--t-s); font-weight: 600; }
+.board-card-state .icon { flex: none; width: 14px; height: 14px; }
+.board-card-state time { color: var(--muted); font-weight: 400; }
+.board-card-title { padding: 0; border: 0; background: none; color: var(--text); font: 600 var(--t-m)/1.4 var(--sans); text-align: left; cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.board-card-title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.board-card-steps { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--t-xs); }
+.board-pips { display: flex; gap: 3px; }
+.board-pips i { width: 18px; height: 4px; border-radius: 2px; background: var(--line); }
+.board-pips .is-done { background: var(--line-strong); }
+.board-pips .is-now { background: var(--tone, var(--blue)); }
+.board-card-menu { position: absolute; z-index: 1; top: 6px; right: 6px; width: 32px; height: 32px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); cursor: pointer; }
+.board-card-menu:hover, .board-card-menu[aria-expanded=true] { background: var(--overlay); color: var(--text); }
+.board-empty { margin: 0; padding: 12px 6px; color: var(--muted); font-size: var(--t-s); }
+.board-older { justify-self: start; }
+.board-drop { display: none; }
+.is-moving .board-drop { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 64px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: var(--r-m); color: var(--muted); font-size: var(--t-s); text-align: center; }
+.is-moving .is-target { border-color: var(--accent-line); }
+.is-moving .is-target .board-drop { border-color: var(--accent-line); color: var(--accent); font-weight: 600; }
+.is-moving .is-target.is-over { border-color: var(--accent); background: var(--accent-bg); }
+.is-moving .is-target.is-over .board-drop { border-color: var(--accent); }
+.is-moving .is-closed.is-over .board-drop { border-color: var(--line-strong); color: var(--text); }
+.is-moving .is-closed .board-cards { opacity: .45; }
+.board-card.is-held { opacity: .35; }
+.board-ghost { position: fixed; z-index: 20; width: 300px; border-color: var(--accent); background: var(--raised); box-shadow: var(--shadow-3); cursor: grabbing; transform: rotate(1.5deg); }
+.board-card.is-sending { opacity: .6; cursor: progress; }
+.board-card-error { margin: 0; color: var(--red); font-size: var(--t-xs); line-height: 1.4; overflow-wrap: anywhere; }
+.board-menu { position: fixed; z-index: 30; min-width: 220px; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--overlay); box-shadow: var(--shadow-3); }
+.board-menu small { display: block; padding: 6px 10px 4px; color: var(--muted); font-size: var(--t-xs); }
+.board-menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--text); font: inherit; font-size: var(--t-s); text-align: left; }
+.board-menu button:hover { background: var(--raised); }
+.board-menu button span { color: var(--muted); }
+.board-menu hr { margin: 6px 0; border: 0; border-top: 1px solid var(--line); }
+.board-menu .is-danger { color: var(--red); }
+/* Timeline */
+#work-timeline { margin-top: 16px; padding: 12px 16px 16px; }
+.line-head { display: flex; align-items: center; gap: 12px; }
+.line-head h3 { margin: 0; color: var(--soft); font-size: var(--t-l); font-weight: 600; }
+.line-head .section-toggle { padding: 0; border: 0; background: none; font: inherit; }
+.line-head p { margin: 0; color: var(--muted); font-size: var(--t-s); }
+.line-head .segmented { margin-left: auto; }
+.line-grid { position: relative; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0 16px; margin-top: 12px; }
+.line-axis { grid-column: 2; display: flex; justify-content: space-between; padding-bottom: 6px; color: var(--muted); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+.line-name { overflow: hidden; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--t-s); line-height: 34px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.line-track { position: relative; height: 34px; border-top: 1px solid var(--line-soft); background: linear-gradient(90deg, var(--line-soft) 1px, transparent 1px) 0 0 / 16.666% 100%; border-right: 2px solid var(--accent); }
+.line-track i { position: absolute; top: 11px; height: 12px; border-radius: 3px; background: var(--tone); }
+.line-track .is-waiting { top: 16px; height: 2px; border-radius: 0; background: var(--line-strong); }
+.line-track .is-you { background: repeating-linear-gradient(135deg, var(--amber) 0 5px, var(--amber-line) 5px 8px); }
+.line-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0; color: var(--muted); font-size: var(--t-xs); }
+.line-key i { display: inline-block; width: 14px; height: 8px; margin-right: 6px; border-radius: 2px; background: var(--tone); }
+@media (max-width: 1000px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .board-needs { order: -1; } }
+@media (max-width: 640px) { .board { grid-template-columns: minmax(0, 1fr); } .board-column { min-height: 0; } .line-grid { grid-template-columns: minmax(0, 1fr); } .line-axis { grid-column: 1; } .line-track { height: 24px; border-top: 0; } .line-track i { top: 4px; } .line-track .is-waiting { top: 9px; } .line-name { line-height: 26px; } .board-card-menu { width: 44px; height: 44px; top: 0; right: 0; } .board-menu button { min-height: 44px; } .line-head p { display: none; } }
+
+/* What Tasks, the Cockpit and the team share in their rows. */
+:is(#attention-list, .crew-rows, #cockpit-providers) { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); }
+:is(.crew-rows, #cockpit-providers) { overflow: hidden; }
+:is(#attention-list, .crew-rows, #cockpit-providers):empty { display: none; }
+:is(#attention-list, .crew-rows, #cockpit-providers) > li + li { border-top: 1px solid var(--line-soft); }
+:is(.cockpit-decision-row, .crew-row, .quota-provider) { display: grid; align-items: center; gap: 4px 16px; min-width: 0; min-height: 50px; padding: 10px 16px; border-left: 3px solid var(--tone, transparent); transition: background-color var(--d-1); }
+.cockpit-decision-row { grid-template-columns: 176px minmax(0, 1fr) fit-content(42%); }
+:is(.crew-row, .cockpit-decision-row, .quota-provider):is(:hover, :focus-within) { background: var(--raised); }
+:is(.crew-row, .cockpit-decision-row, .quota-provider):active { background: var(--overlay); }
+.quota-provider:focus-visible { outline-offset: -2px; }
+.cockpit-decision-row.is-approval { border-left-color: var(--amber); background: var(--amber-bg); }
+.cockpit-decision-row.is-approval:is(:hover, :focus-within) { background: color-mix(in srgb, var(--amber) 14%, var(--raised)); }
+.cockpit-decision-row.is-approval:active { background: var(--overlay); }
 .board-row-state { display: grid; gap: 1px; align-content: center; min-width: 0; color: var(--muted); font-size: var(--t-xs); }
 .board-row-state .outcome { min-width: 0; font-size: var(--t-s); white-space: normal; overflow-wrap: anywhere; }
 .board-row-state .outcome .icon { flex: none; align-self: flex-start; margin-top: 3px; }
 .board-row-state > .numeric { padding-left: 18px; font-size: inherit; }
-.board-card-main { display: grid; gap: 2px; min-width: 0; }
-:is(.board-card-title, .cockpit-decision-title, .crew-task) { font-size: var(--t-m); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.board-needs .board-card:has(.board-row-state .tone-amber) .board-card-title { font-weight: 660; }
-.board-card-note { color: var(--muted); font-size: var(--t-xs); overflow-wrap: anywhere; }
-.board-card > .relay { justify-self: end; justify-content: flex-end; clip-path: inset(-4px -4px -4px 0); }
-.board-none { margin: 0; color: var(--muted); font-size: var(--t-xs); }
-.board-older { justify-self: start; margin-top: 4px; }
+:is(.cockpit-decision-title, .crew-task) { font-size: var(--t-m); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+
 .board-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
 .board-tools #usage-open { margin-left: auto; color: var(--muted); white-space: normal; text-align: left; }
 .board-tools #usage-open:hover { color: var(--text); }
@@ -1273,10 +1313,9 @@ body:has(.onboarding-card:not([hidden])) :is(#bell, #new-task-button, #hub-toggl
 .back-button:hover { color: var(--text); background: var(--hover); }
 .back-button:active { transform: translateY(1px); }
 @media (max-width: 760px) {
-  :is(.board-card, .cockpit-decision-row) { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; }
+  .cockpit-decision-row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; }
   .board-row-state { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
   .board-row-state > .numeric { padding-left: 0; }
-  .board-card > .relay { justify-self: start; justify-content: flex-start; }
   .board-tools #usage-open { margin-left: 0; }
 }
 
@@ -1562,7 +1601,7 @@ button.flow-tag.is-branch:hover { border-color: var(--green); }
 .action-primary:hover { background: var(--accent-hover); border-color: transparent; }
 .action-danger { border-color: var(--red-line); background: none; color: var(--red); }
 .action-danger:hover { background: var(--red-bg); border-color: var(--red); }
-.panel, .board-card { box-shadow: var(--edge); }
+.panel { box-shadow: var(--edge); }
 .template-dialog { max-width: 1080px; }
 @media (min-width: 721px) and (max-width: 980px) { .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .input-row-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .input-row-controls { grid-column: 1 / -1; } .input-row-controls .field-more { margin-left: auto; } .step-block.is-line { grid-template-columns: minmax(0, 1fr); } }
@@ -1874,7 +1913,6 @@ span.connection-chips { display: contents; }
 #panel-work .run:has(.run-initial .icon) { padding-left: 4px; }
 #panel-work .run-initial:not(:has(.icon)) { display: none; }
 #panel-work .run-name { overflow: hidden; text-overflow: ellipsis; }
-#panel-work .board-card .run { min-height: 26px; }
 #task-page .task-link { display: inline-flex; align-items: center; min-height: 32px; }
 #panel-work summary { min-height: 32px; }
 .task-answer { display: grid; gap: 12px; padding: 0; }
@@ -1958,9 +1996,10 @@ button.run:active { transform: translateY(1px); }
 @media (max-width: 520px) {
   #panel-work :is(button, summary, select, input:not([type="checkbox"])) { min-height: 44px; }
   #panel-work .icon-button { min-width: 44px; min-height: 44px; }
+  /* The whole card opens the task, so its title needs no height of its own. */
+  #panel-work .board-card-title { min-height: 0; }
   #panel-work .start-switch { min-height: 44px; }
   #story-section .run { min-height: 44px; }
-  #panel-work .board-card .run { min-height: 26px; }
   #panel-work .change-size { display: none; }
 }
 
@@ -2465,8 +2504,8 @@ summary::-webkit-details-marker { display: none; }
 #providers-unused-title { width: fit-content; color: var(--muted); }
 #providers-unused-list { padding: 0; list-style: none; }
 #providers-unused-list h3 { color: var(--soft); }
-:is(#panel-providers summary, #quota-all, .section-toggle, .board-fold):hover { color: var(--text); background: var(--raised); text-decoration: none; }
-:is(#panel-providers summary, #quota-all, .section-toggle, .board-fold):active { background: var(--overlay); }
+:is(#panel-providers summary, #quota-all, .section-toggle):hover { color: var(--text); background: var(--raised); text-decoration: none; }
+:is(#panel-providers summary, #quota-all, .section-toggle):active { background: var(--overlay); }
 #panel-providers .instrument-option:active { background: var(--overlay); }
 .providers-line, .quota-window, .quota-note { overflow-wrap: anywhere; }
 .provider-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; }

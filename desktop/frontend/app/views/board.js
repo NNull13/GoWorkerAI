@@ -60,7 +60,7 @@ function closeTask() {
   }
   window.scrollTo(0, place?.scroll ?? 0);
   // The list may have been drawn again since then, so the same task counts as the same place.
-  const card = activeTab === "work" && !selectedTaskId ? $("work-board").querySelector(`[data-task="${CSS.escape(closed)}"]`) : null;
+  const card = activeTab === "work" && !selectedTaskId ? $("work-board").querySelector(`[data-task="${CSS.escape(closed)}"] .board-card-title`) : null;
   const target = [place?.focus, card, selectedTaskId ? $("task-back") : null].find((node) => node?.isConnected && node.offsetParent !== null && node !== document.body);
   (target ?? $("tab-" + activeTab)).focus({ preventScroll: true });
 }
@@ -78,9 +78,11 @@ function renderWorkPage() {
 $("task-back").onclick = closeTask;
 
 const boardDoneKey = "goworker.boardDone";
-// What needs the person comes first; active and pending work follow; finished tasks start folded below.
-const boardColumnOrder = ["needs", "working", "queued", "done"];
+// The columns follow the way of a task: it waits, it is worked on, it waits for the person, it ends.
+const boardColumnOrder = ["queued", "working", "needs", "done"];
 const boardDonePage = 20;
+// Closed, the finished column shows only the newest ones.
+const boardDoneNewest = 5;
 let boardDoneLimit = boardDonePage;
 let boardDoneOpen = storedChoice(boardDoneKey) === "open";
 
@@ -104,31 +106,23 @@ function openBoardGroup(name, taskIds = []) {
   setTab("work");
   const column = $("work-board").querySelector(".board-" + name);
   const target = taskIds.map((id) => column?.querySelector('[data-task="' + CSS.escape(id) + '"]')).find(Boolean);
-  (target ?? $("board-heading-" + name) ?? $("tab-work")).focus();
+  (target?.querySelector?.(".board-card-title") ?? target ?? $("board-heading-" + name) ?? $("tab-work")).focus();
 }
 
-function boardHeading(name, count) {
-  const heading = element("h3", "board-heading");
+function boardHeading(name, count, more = false) {
+  const heading = element("h3", "board-title");
   heading.tabIndex = -1;
   heading.id = `board-heading-${name}`;
-  const parts = [element("span", "", t(`work.board.${name}`)), element("span", "board-count numeric", count)];
-  if (name !== "done") {
-    heading.append(...parts);
-    return heading;
-  }
-  const toggle = element("button", "board-fold");
+  heading.append(element("span", "", t(`work.board.${name}`)), element("span", "board-count numeric", count));
+  if (name !== "done" || !more) return heading;
+  const toggle = element("button", "text-button", t(boardDoneOpen ? "work.board.show_less" : "work.board.show_all"));
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", String(boardDoneOpen));
-  toggle.title = t(boardDoneOpen ? "work.board.hide_done" : "work.board.show_done");
   toggle.onclick = () => {
     boardDoneOpen = !boardDoneOpen;
     storeChoice(boardDoneKey, boardDoneOpen ? "open" : "");
     renderBoard();
   };
-  const arrow = element("span", "board-arrow");
-  arrow.setAttribute("aria-hidden", "true");
-  arrow.append(icon("chevron"));
-  toggle.append(arrow, ...parts);
   heading.append(toggle);
   return heading;
 }
@@ -149,28 +143,79 @@ function boardRowState(name, task, item, members) {
   return stateCell;
 }
 
-// boardCard is one row of a list: state at a fixed place, what the task is, and who worked on it.
-function boardCard(name, task, family, item) {
-  const card = element("button", "board-card");
-  card.type = "button";
+// boardCardState is the first line of a card: the state with its icon, and since when.
+function boardCardState(name, task, item) {
+  const [outcome, age] = boardRowState(name, task, item, currentMembers).children;
+  const [glyph, words] = outcome.children;
+  const line = element("div", "board-card-state");
+  let time = age?.textContent;
+  if (name === "working" && task.status === "running") words.textContent = t("crew.working");
+  if (name === "working" && task.status === "paused") {
+    words.textContent = t("crew.paused");
+    const resume = Date.parse(task.resume_at);
+    if (Number.isFinite(resume)) time = t("crew.resume_at", { time: clockTime(resume) });
+  }
+  line.append(glyph, words);
+  if (time) line.append(element("time", "numeric", time));
+  return { line, tone: outcome.className.match(/tone-\w+/)?.[0] ?? "" };
+}
+
+// boardCardWho says the one thing that matters beside the pips: who has it, why it waits for the
+// person, who starts it, or who did it.
+function boardCardWho(name, task, row, runs) {
+  const turns = runs.filter((run) => run.kind === "member");
+  const done = [...new Set(turns.filter((run) => run.state !== "todo").map((run) => run.who))];
+  const names = done.length ? new Intl.ListFormat(languages[language]).format(done) : "";
+  if (name === "queued") return turns.length ? t("work.board.starts", { member: turns[0].who }) : "";
+  if (name === "done") return names;
+  if (name === "needs") {
+    if (row?.kind !== "ready") return row ? GoWorkerLogic.firstLine(waitReason(row), 240) : "";
+    const auto = (taskEvents.get(task.id) ?? []).some((event) => event.kind === "approval_auto" && event.data?.outcome === "approve");
+    return auto ? t("work.board.auto_approved") : names;
+  }
+  if (task.status === "awaiting_approval") return t("cockpit.decision.approval");
+  const [lane] = task.status === "running" ? GoWorkerLogic.cockpitLanes({ tasks: [task], eventsByTask: taskEvents, workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() }) : [];
+  const who = lane?.member ?? turns.findLast((run) => run.state !== "todo")?.who ?? "";
+  if (task.status !== "paused") return who;
+  const why = taskStateWords(GoWorkerLogic.boardRowPresentation(name, task)).split(": ").slice(1).join(": ");
+  return [who, why].filter(Boolean).join(", ");
+}
+
+// boardCard is one task: its state, its title, how far it is, and the menu of its moves.
+function boardCard(name, task, family, item, row) {
+  const { line, tone } = boardCardState(name, task, item);
+  const card = element("article", "board-card " + tone);
   card.dataset.task = task.id;
-  card.title = `${task.id} · ${taskTitle(task)}`;
   const notes = [];
   if (GoWorkerLogic.taskProjects(currentSnapshot.tasks).length > 1) notes.push(task.project);
+  const runs = GoWorkerLogic.taskRuns({ task, events: taskEvents.get(task.id), workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() });
+  const who = boardCardWho(name, task, row, runs);
+  if (who) notes.push(who);
   if (family.children.length) {
     const progress = GoWorkerLogic.childProgress(family.children);
     notes.push(tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) }));
   }
+  const title = element("button", "board-card-title", taskTitle(task));
+  title.type = "button";
+  title.title = `${task.id} · ${taskTitle(task)}`;
   // Work that an agent, a retry, or a trigger started says so; the operator's own needs no label.
-  if (family.parent) notes.push(t({ retry: "queue.retry_of", part: "queue.part_of", launched: "queue.launched_by" }[GoWorkerLogic.parentLink(task)], { title: taskTitle(family.parent) }));
-  const main = element("span", "board-card-main");
-  main.append(element("strong", "board-card-title", taskTitle(task)));
-  if (notes.length) main.append(element("span", "board-card-note", notes.join(" · ")));
-  else if (GoWorkerLogic.taskOrigin(task.source).kind !== "operator") main.append(taskOriginNode(task));
-  card.append(boardRowState(name, task, item, currentMembers), main);
-  const runs = GoWorkerLogic.taskRuns({ task, events: taskEvents.get(task.id), workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() });
-  if (runs.length) card.append(relay(runs));
-  card.onclick = () => openTask(task.id);
+  if (family.parent) title.title += " · " + t({ retry: "queue.retry_of", part: "queue.part_of", launched: "queue.launched_by" }[GoWorkerLogic.parentLink(task)], { title: taskTitle(family.parent) });
+  else if (GoWorkerLogic.taskOrigin(task.source).kind !== "operator") title.title += " · " + taskOriginNode(task).textContent;
+  title.onclick = () => openTask(task.id);
+  const steps = element("div", "board-card-steps");
+  const pips = element("span", "board-pips");
+  pips.setAttribute("aria-hidden", "true");
+  pips.append(...GoWorkerLogic.taskPips(runs, task.status, GoWorkerLogic.stepCount(currentSnapshot.workflows, task.workflow)).map((state) => element("i", state && "is-" + state)));
+  const text = element("span", "", notes.join(" · "));
+  text.title = text.textContent;
+  steps.append(pips, text);
+  const menu = element("button", "board-card-menu", "⋯");
+  menu.type = "button";
+  menu.title = t("work.board.more");
+  menu.setAttribute("aria-label", t("work.board.more"));
+  menu.setAttribute("aria-haspopup", "menu");
+  menu.setAttribute("aria-expanded", "false");
+  card.append(line, title, steps, menu);
   return card;
 }
 
@@ -189,7 +234,7 @@ function olderButton(hidden) {
   return button;
 }
 
-// renderBoard draws four groups of rows. The daemon owns each task's status; a row opens the task.
+// renderBoard draws four columns of cards. The daemon owns each task's status; a card opens its task.
 function renderBoard() {
   // Opening the tab and going back to the board draw it again.
   if (activeTab !== "work" || selectedTaskId !== null || !currentSnapshot) return;
@@ -202,7 +247,9 @@ function renderBoard() {
   renderStartApproval(GoWorkerLogic.filterTasks(tasks, filterProject));
   const board = $("work-board");
   board.hidden = tasks.length === 0;
-  const focused = board.contains(document.activeElement) ? document.activeElement.dataset.task : null;
+  const active = board.contains(document.activeElement) ? document.activeElement : null;
+  const focused = active?.closest?.("[data-task]")?.dataset.task;
+  const part = active?.className === "board-card-menu" ? ".board-card-menu" : ".board-card-title";
   const families = GoWorkerLogic.taskFamilies(tasks);
   const waits = needs();
   const items = new Map((waits?.items ?? []).map((item) => [item.task_id, item]));
@@ -210,36 +257,32 @@ function renderBoard() {
   // The order of the list in the Cockpit: what blocks first, what is only ready last.
   const rank = new Map([...items.keys()].map((id, index) => [id, index]));
   columns.needs.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || 0);
-  board.classList.toggle("is-done-open", boardDoneOpen);
+  const reasons = new Map((waits?.rows ?? []).map((row) => [row.taskId, row]));
   const sections = boardColumnOrder.map((name) => {
     const all = columns[name];
     const done = name === "done";
-    const column = element("section", `board-column board-${name}${all.length ? " has-tasks" : ""}`);
+    const column = element("section", `board-column board-${name}`);
     // Older finished tasks stay in the daemon until a person loads them.
-    const heading = boardHeading(name, formatNumber(all.length) + (done && currentSnapshot.next ? "+" : ""));
-    if (name === "needs" && waits) {
-      const ids = new Set(waits.decisions.map((row) => row.taskId));
-      const count = all.filter((task) => ids.has(task.id)).length;
-      heading.lastChild.textContent = t("notices.board", { count: formatNumber(count), rest: formatNumber(all.length - count) });
-    }
+    const more = all.length > boardDoneNewest || Boolean(currentSnapshot.next);
+    const heading = boardHeading(name, formatNumber(all.length) + (done && currentSnapshot.next ? "+" : ""), more);
     column.setAttribute("aria-labelledby", heading.id);
-    column.append(heading);
-    if (done && !boardDoneOpen) return column;
-    const shown = done ? all.slice(0, boardDoneLimit) : all;
+    column.append(heading, element("div", "board-drop"));
+    const shown = done ? all.slice(0, boardDoneOpen ? boardDoneLimit : boardDoneNewest) : all;
     const list = element("ol", "board-cards");
     for (const task of shown) {
       const item = element("li");
       item.dataset.key = task.id;
-      item.append(boardCard(name, task, families(task.id), items.get(task.id)));
+      item.append(boardCard(name, task, families(task.id), items.get(task.id), reasons.get(task.id)));
       list.append(item);
     }
     column.append(list);
-    if (!all.length) column.append(element("p", "empty board-none", t("work.board.empty")));
+    if (!all.length) column.append(element("p", "board-empty", t("work.board.empty")));
     const hidden = all.length - shown.length;
-    if (done && (hidden > 0 || currentSnapshot.next)) column.append(olderButton(hidden));
+    if (done && boardDoneOpen && (hidden > 0 || currentSnapshot.next)) column.append(olderButton(hidden));
     return column;
   });
   patchChildren(board, sections);
-  // A row that moved is a new element.
-  if (focused && !board.contains(document.activeElement)) board.querySelector(`[data-task="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  // A card that moved is a new element.
+  if (focused && !board.contains(document.activeElement)) board.querySelector(`[data-task="${CSS.escape(focused)}"] ${part}`)?.focus({ preventScroll: true });
+  if (typeof renderTimeline === "function") renderTimeline();
 }

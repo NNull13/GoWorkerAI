@@ -98,21 +98,23 @@ Object.assign(context, {storedChoice: () => choice, storeChoice: (_, value) => {
 load(context, process.argv[1], process.argv[2]);
 context.storeChoice = (_, value) => { choice = value; };
 vm.runInContext('renderBoard = () => {}', context);
-assert.deepEqual(Array.from(vm.runInContext('boardColumnOrder', context)), ["needs", "working", "queued", "done"]);
-for (const name of ["needs", "working", "queued"]) {
+assert.deepEqual(Array.from(vm.runInContext('boardColumnOrder', context)), ["queued", "working", "needs", "done"]);
+for (const name of ["queued", "working", "needs"]) {
   context.name = name;
-  const heading = vm.runInContext('boardHeading(name, 2)', context);
+  const heading = vm.runInContext('boardHeading(name, 2, true)', context);
   assert.equal(heading.children[0].textContent, "work.board." + name);
+  assert.equal(heading.children.length, 2);
 }
 
-const heading = vm.runInContext('boardHeading("done", 2)', context);
-const toggle = heading.children[0];
+assert.equal(vm.runInContext('boardHeading("done", 2)', context).children.length, 2, "nothing more to see");
+const toggle = vm.runInContext('boardHeading("done", 9, true)', context).children[2];
 assert.equal(toggle.attributes["aria-expanded"], "false");
-assert.equal(toggle.children[1].textContent, "work.board.done");
+assert.equal(toggle.textContent, "work.board.show_all");
 toggle.onclick();
 assert.equal(choice, "open");
-assert.equal(vm.runInContext('boardHeading("done", 2)', context).children[0].attributes["aria-expanded"], "true");
-toggle.onclick();
+const open = vm.runInContext('boardHeading("done", 9, true)', context).children[2];
+assert.equal(open.textContent, "work.board.show_less");
+open.onclick();
 assert.equal(choice, "");
 `, "app/ui.js", "app/views/board.js")
 }
@@ -132,12 +134,59 @@ vm.runInContext('openBoardGroup("needs", ["missing", "present"])', context);
 assert.equal(focused.at(-1), row);
 vm.runInContext('openBoardGroup("needs", ["missing"])', context);
 assert.equal(focused.at(-1), $("board-heading-needs"));
-Object.assign(context, {currentSnapshot: {tasks: []}, currentMembers: [], taskTitle: () => "Task", boardRowState: () => row,
-  GoWorkerLogic: {taskProjects: () => [], taskOrigin: () => ({kind: "operator"}), taskRuns: () => []}});
+Object.assign(context, {currentSnapshot: {tasks: []}, currentMembers: [], taskTitle: () => "Task",
+  boardCardState: () => ({line: new context.FakeNode("div"), tone: "tone-blue"}),
+  GoWorkerLogic: {taskProjects: () => [], taskOrigin: () => ({kind: "operator"}), taskRuns: () => [], taskPips: () => ["done", "now", ""], stepCount: () => 3}});
+vm.runInContext('boardCardWho = () => "ada"', context);
 const card = vm.runInContext('boardCard("queued", {id:"t"}, {children:[]}, null)', context);
-assert.equal(card.tag, "button");
-assert.equal(card.type, "button");
-card.onclick();
+assert.equal(card.tag, "article");
+assert.equal(card.dataset.task, "t");
+const [state, title, steps, menu] = card.children;
+assert.equal(title.className, "board-card-title");
+assert.deepEqual(Array.from(steps.children[0].children, (pip) => pip.className || ""), ["is-done", "is-now", ""]);
+assert.equal(steps.children[1].textContent, "ada");
+assert.equal(menu.className, "board-card-menu");
+assert.equal(menu.attributes["aria-haspopup"], "menu");
+assert.equal(menu.attributes["aria-expanded"], "false");
+title.onclick();
 assert.equal(context.opened, "t");
 `, "app/ui.js", "app/views/board.js")
+}
+
+func TestBoardPips(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const {taskPips} = require(process.argv[1]);
+const runs = (...states) => states.map((state, step) => ({step, state}));
+assert.deepEqual(taskPips(runs("live"), "running"), ["now"]);
+assert.deepEqual(taskPips(runs("done", "live", "todo"), "running"), ["done", "now", ""]);
+assert.deepEqual(taskPips(runs("done", "done", "done", "done", "done", "live", "todo", "todo"), "running"), ["done", "done", "done", "done", "done", ""]);
+assert.deepEqual(taskPips(runs("failed"), "failed", 3), ["now", "", ""]);
+assert.deepEqual(taskPips([], "succeeded", 2), ["done", "done"]);
+// A step that runs again counts once, as it is now.
+assert.deepEqual(taskPips([{step: 0, state: "back"}, {step: 1, state: "done"}, {step: 0, state: "live"}], "running"), ["now", "done"]);
+`, "logic.js")
+}
+
+func TestTimelineRows(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const {timelineRows} = require(process.argv[1]);
+const hour = 3600000, now = Date.parse("2026-12-26T12:00:00Z");
+const at = (hours) => new Date(now - hours * hour).toISOString();
+const events = new Map([
+  ["a", [{seq: 1, kind: "queued", at: at(3)}, {seq: 2, kind: "member_assigned", step: 0, at: at(2), data: {member: "ada"}}, {seq: 3, kind: "awaiting_approval", at: at(1)}]],
+  ["b", [{seq: 4, kind: "member_assigned", step: 0, at: at(5), data: {member: "bo"}}, {seq: 5, kind: "failed", at: at(4)}]],
+]);
+const tasks = [{id: "b", status: "failed"}, {id: "a", status: "awaiting_approval"}, {id: "c", status: "running"}];
+const data = timelineRows({tasks, eventsByTask: events, workflows: {}, members: [], nowMs: now, rangeMs: 6 * hour});
+assert.deepEqual(data.rows.map((row) => row.taskId), ["a", "b"], "a task without events has no row");
+assert.deepEqual(data.rows[0].spans.map((span) => [span.kind, span.who, (now - span.from) / hour, (now - span.to) / hour]), [["w", "", 3, 2], ["blue", "ada", 2, 1], ["you", "", 1, 0]]);
+assert.deepEqual(data.rows[1].spans.map((span) => span.kind), ["blue", "red"]);
+assert.equal(data.running, 0);
+assert.equal(data.partial, true);
+assert.equal(timelineRows({tasks: [tasks[0]], eventsByTask: events, nowMs: now, rangeMs: hour}).rows.length, 0);
+`, "logic.js")
 }

@@ -6,6 +6,7 @@ A new program. Version 1 was a framework of workers that called a language model
 
 ### What it does
 
+- **Tasks is a board** of four columns (pending, in progress, waiting for you, finished) with a card for each task and a timeline of what each one did. Drag a card, or use its menu or the keyboard, to deliver, approve, ask for changes or retry; a column that cannot take it says why.
 - **One task, checked and reviewed.** An agent works in a separate copy of the project, your tests run, a second agent reviews the change, and repairs go back to the first one.
 - **Bigger goals.** A coordinator splits the goal into tasks, follows them and stops when it is done, within limits of tasks and time.
 - **Workflows call workflows.** A workflow can send work to another one, as one task or one for each item of a list, and by default waits for the results. You set it up in the editor or in the configuration file.

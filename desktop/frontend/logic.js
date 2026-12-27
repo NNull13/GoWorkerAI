@@ -119,6 +119,201 @@
     return columns;
   }
 
+  // taskPips is one mark for each step of a task: "done", "now", or "" for one to come. Past six,
+  // the first five and the last one.
+  // total is how many steps the workflow has: a task that ended early never reached the rest.
+  function taskPips(runs, status, total = 0) {
+    const steps = new Map();
+    for (const run of runs ?? []) steps.set(run.step, run.state);
+    const pips = [...steps].sort((a, b) => a[0] - b[0]).map(([, state]) => status === "succeeded" || state === "done" || state === "ok" ? "done" : state === "todo" ? "" : "now");
+    while (pips.length < total) pips.push(status === "succeeded" ? "done" : "");
+    return pips.length > 6 ? [...pips.slice(0, 5), pips.at(-1)] : pips;
+  }
+
+  // stepCount is how many turns the workflow of a task has, or 0 when the window does not know it.
+  function stepCount(workflows, name) {
+    const steps = workflowSteps(workflows, name);
+    return (Array.isArray(steps) ? steps : []).filter((step) => ["agent", "approval", "tool", "workflow", "parallel"].includes(step.type)).length;
+  }
+
+  // timelineRows turns the events of each task into what it did during the last rangeMs, newest
+  // activity first. Only what the events prove is drawn; partial says that some history is missing.
+  function timelineRows({ tasks, eventsByTask, workflows, members, nowMs, rangeMs }) {
+    const from = nowMs - rangeMs;
+    const rows = [];
+    let partial = false;
+    let running = 0;
+    for (const task of tasks ?? []) {
+      const events = eventsOf(eventsByTask, task.id).filter((event) => Number.isFinite(eventTime(event))).sort((a, b) => a.seq - b.seq);
+      const steps = expandSteps(workflowSteps(workflows, task.workflow));
+      const spans = [];
+      let open = null;
+      let turn = { kind: "blue", who: "" };
+      let first = "";
+      let last = 0;
+      const close = (time) => {
+        if (open && time > open.from) spans.push({ ...open, to: time });
+        open = null;
+      };
+      const begin = (kind, time, who = "") => {
+        if (open?.kind === kind && open.who === who) return;
+        close(time);
+        open = { kind, who, from: time };
+      };
+      const end = (kind, time) => {
+        close(time);
+        if (kind) spans.push({ kind, who: "", from: time, to: time });
+      };
+      for (const event of events) {
+        const time = eventTime(event);
+        const data = event.data ?? {};
+        switch (event.kind) {
+          case "queued": case "submitted": case "ready":
+            begin("w", time);
+            break;
+          case "running":
+            begin(turn.kind, time, turn.who);
+            break;
+          case "member_assigned": {
+            const step = steps[event.step] ?? {};
+            const member = (members ?? []).find(({ name }) => name === data.member);
+            const review = /review/i.test(`${step.role ?? ""} ${step.profile ?? ""} ${member?.role ?? ""}`);
+            turn = { kind: review ? "violet" : "blue", who: data.member ?? "" };
+            begin(turn.kind, time, turn.who);
+            break;
+          }
+          case "paused":
+            begin(waitsForOperator({ status: "paused", reason: data.reason }) ? "you" : "amber", time);
+            break;
+          case "waiting":
+            begin(data.reason === "coordinator_budget_spent" ? "you" : "w", time);
+            break;
+          case "awaiting_approval":
+            begin("you", time);
+            break;
+          case "approval_approved": case "approval_changes_requested":
+            close(time);
+            break;
+          case "succeeded":
+            end("green", time);
+            break;
+          case "failed": case "interrupted": case "approval_rejected": case "approval_expired":
+            if (spans.at(-1)?.kind !== "red") end("red", time);
+            break;
+          case "cancelled":
+            end("", time);
+            break;
+          default:
+            continue;
+        }
+        first ||= event.kind;
+        last = time;
+      }
+      if (!first) {
+        const updated = Date.parse(task.updated_at);
+        if (!(updated < from)) partial = true;
+        continue;
+      }
+      if (open) {
+        if (FINISHED.includes(task.status)) {
+          partial = true;
+          close(last);
+        } else {
+          if (open.kind === "blue" || open.kind === "violet") running += 1;
+          last = open.kind === "w" ? last : nowMs;
+          close(nowMs);
+        }
+      }
+      const shown = spans.filter((span) => span.to >= from).map((span) => ({ ...span, from: Math.max(span.from, from) }));
+      if (!shown.length) continue;
+      if (!["queued", "submitted", "ready"].includes(first)) partial = true;
+      rows.push({ taskId: task.id, title: taskTitle(task), last, spans: shown });
+    }
+    rows.sort((a, b) => b.last - a.last);
+    return { rows, running, partial };
+  }
+
+  const boardNames = ["queued", "working", "needs", "done"];
+  // The daemon starts with these words what the resolution of a conflict must meet, and refuses a copy of it.
+  const resolutionStart = "The task was already done and approved";
+  const cancellable = ["queued", "ready", "running", "awaiting_approval", "paused", "waiting"];
+
+  // boardMoves says what a person does by taking the card of a task to each of the other columns: the
+  // action and whether something is asked before it, or why not. A move is a shortcut to an action that the
+  // daemon has, never a state of its own. end is how the menu can end the task, which no column does. item
+  // is what the inbox says of the task: null when it says nothing, undefined while it is not known.
+  function boardMoves(task, item) {
+    const starts = taskStatus(task) === "paused_start_approval";
+    const columns = boardColumns([task], item === undefined ? null : new Set(item ? [task.id] : []));
+    const home = starts ? "" : boardNames.find((name) => columns[name].length);
+    const moves = starts ? { queued: noMove("approve_first"), working: canMove("start"), needs: noMove("comes_alone"), done: noMove("not_started") }
+      : { queued: queuedMoves, working: workingMoves, needs: neededMoves, done: finishedMoves }[home](task, item);
+    const reject = starts || (home === "needs" && waitsForApproval(task, item));
+    return { ...moves, end: reject ? "reject" : cancellable.includes(task.status) ? "cancel" : null };
+  }
+
+  function canMove(action, asks = false) {
+    return { action, asks };
+  }
+
+  function noMove(key) {
+    return { refused: key };
+  }
+
+  function queuedMoves() {
+    return { working: noMove("starts_alone"), needs: noMove("comes_alone"), done: noMove("not_done") };
+  }
+
+  function workingMoves() {
+    return { queued: noMove("team_moves"), needs: noMove("team_moves"), done: noMove("team_ends") };
+  }
+
+  function waitsForApproval(task, item) {
+    return item ? item.kind === "approval" : task.status === "awaiting_approval";
+  }
+
+  // neededMoves are the answers to what a task waits for.
+  function neededMoves(task, item) {
+    if (waitsForApproval(task, item)) {
+      const rounds = !item || canRequestChanges({ ...item, state: "pending" });
+      return { queued: noMove("no_return"), working: rounds ? canMove("changes", true) : noMove("no_rounds"), done: canMove("approve", true) };
+    }
+    if (item?.kind === "ready") {
+      return { queued: noMove("was_done"), working: noMove("ended"), done: item.into ? canMove("deliver", true) : noMove("no_branch") };
+    }
+    if (item?.kind === "delivery") {
+      return { queued: noMove("was_done"), working: item.conflicts?.length ? canMove("resolve") : noMove("no_conflict"), done: canMove("redeliver", true) };
+    }
+    // Only the inbox tells whether an interrupted task holds its project, and then marking it handled does not free it.
+    if (task.status === "interrupted" && item?.holds) {
+      const again = againMove(task);
+      return { queued: noMove("no_return"), working: again.action === "retry" ? canMove("recover") : again.action ? noMove("decide_first") : again, done: canMove("keep", true) };
+    }
+    if (task.status === "failed" || (task.status === "interrupted" && item)) {
+      return { queued: noMove("no_return"), working: againMove(task), done: canMove("handle", true) };
+    }
+    return { queued: noMove("no_return"), working: canMove("open"), done: canMove("open") };
+  }
+
+  function finishedMoves(task) {
+    if (!["failed", "rejected", "cancelled"].includes(task.status)) return { queued: noMove("finished"), working: noMove("finished"), needs: noMove("finished") };
+    return { queued: noMove("no_return"), working: againMove(task), needs: noMove("comes_alone") };
+  }
+
+  // againMove runs a task that ended without its work once more. The one that resolved a conflict cannot
+  // run twice: the task whose delivery conflicts goes back to the team instead.
+  function againMove(task) {
+    if (branchOf(task)) return noMove("part");
+    if (task.superseded) return noMove("replaced");
+    const of = resolutionOf(task);
+    return of ? { ...canMove("resolve"), of } : canMove("retry");
+  }
+
+  // resolutionOf is the task whose conflict this one resolves, or "". A list of tasks does not carry resolves.
+  function resolutionOf(task) {
+    return task.resolves ?? (task.base_task && task.acceptance?.startsWith(resolutionStart) ? task.base_task : "");
+  }
+
   function boardRowPresentation(group, task, item) {
     if (group === "needs") {
       const kind = item?.kind === "ready" ? "ready" : item ? inboxAlertKind(item) : task.integration?.state === "failed" ? "delivery" : taskStatus(task).replace(/^paused_/, "");
@@ -4786,7 +4981,11 @@
     usedReferences,
     stuckQueue,
     boardColumns,
+    boardMoves,
     boardRowPresentation,
+    taskPips,
+    stepCount,
+    timelineRows,
     attention,
     returnTime,
     cabinStatus,

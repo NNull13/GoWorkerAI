@@ -25,6 +25,7 @@
     <script defer src="./app/views/crew.js"></script>
     <script defer src="./app/views/flight.js"></script>
     <script defer src="./app/views/flight_log.js"></script>
+    <script defer src="./app/views/timeline.js"></script>
     <script defer src="./app/views/cockpit.js"></script>
     <script defer src="./app/views/recovery.js"></script>
     <script defer src="./app/views/task_story.js"></script>
@@ -32,6 +33,7 @@
     <script defer src="./app/views/task.js"></script>
     <script defer src="./app/views/report.js"></script>
     <script defer src="./app/views/board.js"></script>
+    <script defer src="./app/views/board_moves.js"></script>
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/member_role.js"></script>
     <script defer src="./app/views/connections.js"></script>
@@ -304,7 +306,8 @@
             </div>
             <section id="start-waiting" class="start-waiting" aria-labelledby="start-waiting-title" hidden></section>
             <div class="empty-state" id="board-empty" hidden><p data-i18n="queue.empty"></p><button type="button" id="board-new-task" data-needs-daemon class="action-button action-primary" data-i18n="new.title"></button></div>
-            <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
+            <section id="work-board" class="board" data-i18n-aria-label="work.board.label" hidden></section>
+            <section id="work-timeline" class="panel" hidden></section>
           </div>
         <div id="task-page" hidden>
           <button type="button" id="task-back" class="back-button"><span aria-hidden="true">←</span> <span id="task-back-label" data-i18n="work.back.work">Back to Tasks</span></button>

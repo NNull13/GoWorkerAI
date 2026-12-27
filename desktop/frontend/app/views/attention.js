@@ -173,6 +173,13 @@ function visibleDecisions(rows, ready) {
   return shown;
 }
 
+// waitReason says why a matter waits for the person; work ready to deliver needs no reason.
+function waitReason(row) {
+  if (row.kind === "ready") return "";
+  if (!row.decision) return failureWords(row);
+  return matterReason(row) || t(row.kind === "approval" ? "cockpit.decision.approval" : "notices.verb." + row.kind);
+}
+
 function cockpitDecisionRow(row, first, ready) {
   const isReady = row.kind === "ready";
   const failure = !row.decision && !isReady;
@@ -184,7 +191,7 @@ function cockpitDecisionRow(row, first, ready) {
   const title = element("h4", "cockpit-decision-title", row.title);
   title.title = row.title;
   copy.append(title);
-  const reason = failure ? failureWords(row) : isReady ? "" : matterReason(row) || t(row.kind === "approval" ? "cockpit.decision.approval" : "notices.verb." + row.kind);
+  const reason = waitReason(row);
   if (row.kind === "delivery" && row.item.conflicts?.length) copy.title = row.item.conflicts.join("\n");
   if (reason) copy.append(element("p", "decision-reason", GoWorkerLogic.firstLine(reason, 240)));
   const facts = row.item.kind === "approval" ? approvalFacts(row) : "";

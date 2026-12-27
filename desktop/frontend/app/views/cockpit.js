@@ -27,7 +27,7 @@ function needs() {
   // Local choices never move or remove board cards.
   const { decisions, notices } = currentAttention({});
   const rows = [...decisions, ...notices];
-  return { items: rows.map((row) => row.item), ids: new Set(rows.map((row) => row.taskId).filter(Boolean)), decisions };
+  return { items: rows.map((row) => row.item), ids: new Set(rows.map((row) => row.taskId).filter(Boolean)), rows };
 }
 
 // waitingMembers gives each task that waits for the person to the member who worked on it.
