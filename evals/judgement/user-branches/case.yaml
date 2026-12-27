@@ -1,0 +1,5 @@
+name: user-branches
+input: issue
+check: go test ./...
+timeout: 20m
+expect: either

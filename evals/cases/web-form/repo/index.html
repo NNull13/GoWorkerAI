@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Tip</title>
+  </head>
+  <body>
+    <form id="tip-form">
+      <label for="bill">Bill</label>
+      <input id="bill" name="bill" type="number" min="0" step="0.01" value="0">
+      <label for="tip">Tip (%)</label>
+      <input id="tip" name="tip" type="number" min="0" max="100" value="10">
+    </form>
+    <p>Total: <output id="total" for="bill tip">0.00</output></p>
+    <script type="module" src="src/page.js"></script>
+  </body>
+</html>

@@ -1,0 +1,4 @@
+name: web-form
+input: issue
+check: node --test
+timeout: 20m

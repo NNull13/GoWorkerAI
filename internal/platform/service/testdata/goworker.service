@@ -1,0 +1,15 @@
+[Unit]
+Description=GoWorkerAI daemon
+StartLimitIntervalSec=0
+
+[Service]
+Environment="PATH=/home/user/.local/bin:/usr/bin:/bin"
+ExecStart=:"/opt/goworker/bin/goworker" --state-dir "/var/goworker/state" serve
+KillMode=mixed
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/var/goworker/state/logs/daemon.log
+StandardError=append:/var/goworker/state/logs/daemon.log
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,6 @@
+# Week of March 1st
+2027-03-01 acme 1h30m fix the login
+2027-03-01 Globex 45m
+
+2027-03-02 ACME 1h5m review
+2027-03-03 globex 2h call with the team

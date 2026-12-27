@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a29357-7d31-7690-838c-a4a21dd85455"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll create `hello.txt` with the requested line."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc \"printf '%s\\\\n' 'hello from goworker' > hello.txt\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc \"printf '%s\\\\n' 'hello from goworker' > hello.txt\"","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Created `hello.txt`."}}
+{"type":"turn.completed","usage":{"input_tokens":43819,"cached_input_tokens":29020,"cache_write_input_tokens":0,"output_tokens":64,"reasoning_output_tokens":0}}

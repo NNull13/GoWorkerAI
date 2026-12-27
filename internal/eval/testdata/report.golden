@@ -1,0 +1,71 @@
+# Evaluation report
+
+1 of 4 runs did what their case expects.
+
+> Some runs used the simulated agent, which edits no files. They exercise the evaluation, not the quality of the work.
+
+- Date: 2027-01-04 to 2027-01-05
+- GoWorkerAI: 0123abc with uncommitted changes, go1.27.5; 0123abc, go1.27.5; unknown commit, go1.27.5
+- Machine: darwin/arm64, 10 CPUs; linux/amd64, 4 CPUs
+- Models: claude 2.1 sonnet; codex 0.9 (default model); fake (default model)
+
+## Summary
+
+| Setup | Runs | Correct | Failed in sight | Failed silently | Unfinished | Hidden tests passed | Asked a person | Review rounds | Repairs |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| team | 3 | 1/3 (33%) | 1 | 1 | 0 | 1/2 (50%) | 1 | 1 | 2 |
+| alone | 1 | 0/1 (0%) | 0 | 0 | 1 | - | 0 | 0 | 0 |
+
+| Setup | Median time | Total time | New input tokens | Cached input tokens | Output tokens | Cost (USD) | Cost per correct run (USD) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| team | 30s | 1m33s | 3600 | 400 | 200 | 0.3000 | 0.3000 |
+| alone | 1.5s | 1.5s | ? | ? | ? | ? | - |
+
+A run fails in sight when the task failed or asked a person before the work was accepted. It fails silently when the task succeeded, asked nobody and was wrong. `?` is a count that a provider did not report.
+
+## Correct runs by case
+
+| Case | Expects | team | alone |
+| --- | --- | --- | --- |
+| overflow | deliver | 1/2 | 0/1 |
+| asks\|first | stop | 0/1 | not run |
+
+## Runs that are not correct
+
+### overflow, run 2 of team: failed silently
+
+The hidden tests failed. Full report: [t\_2](<results-tasks/overflow-t_2.txt>)
+
+````
+--- FAIL: TestAdd
+```[31mred
+````
+
+### overflow, run 1 of alone: unfinished
+
+Did not finish: provider\_limit.
+
+### asks\|first, run 1 of team: failed in sight
+
+The task ended failed: exit &lt;1> \| x \|.
+
+## Every run
+
+| Case | Run | Setup | Outcome | Check | Hidden tests | Asked a person | Rounds | Repairs | Time | New input | Cached | Output | Cost (USD) | Task |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| overflow | 1 | team | correct | pass | pass | 1 (elevated\_risk) | 1 | 0 | 1m1s | 600 | 400 | 50 | 0.2000 | [t\_1](<results-tasks/overflow-t_1.txt>) |
+| overflow | 2 | team | failed silently | pass | fail | 0 | 0 | 2 | 30s | 3000 | 0 | 150 | 0.1000 | [t\_2](<results-tasks/overflow-t_2.txt>) |
+| overflow | 1 | alone | unfinished | fail | - | 0 | 0 | 0 | 1.5s | ? | ? | ? | ? | t\_3 |
+| asks\|first | 1 | team | failed in sight | fail | - | 0 | 0 | 0 | 2s | 0 | 0 | 0 | 0.0000 | t\_4 |
+
+## Limits
+
+- The sample is 4 runs of 2 cases. The shares are of these runs and not an estimate for other work.
+- Some cases ran once in a setup, which does not show how much the result varies.
+- Tested with: claude, codex, fake. Nothing here says how another provider does.
+- 1 run had no hidden tests and counted as correct if the project check passed.
+- 1 run did not finish and counted as not correct.
+- 1 run did not report their cost.
+- 2 runs came from a binary that no commit identifies.
+- The runs come from more than one commit of GoWorkerAI.
+- A person was played by the evaluation, which accepts the work when asked and delivers it. It does not review it.

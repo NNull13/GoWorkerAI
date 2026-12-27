@@ -1,0 +1,8 @@
+#!/bin/sh
+# Checks the code style rules before each commit.
+# Enable once per clone: git config core.hooksPath .githooks
+set -e
+lint="go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0"
+git diff --cached --name-only --diff-filter=ACM | grep -q '\.go$' || exit 0
+$lint run --new-from-rev=HEAD ./...
+(cd desktop && $lint run --new-from-rev=HEAD ./...)

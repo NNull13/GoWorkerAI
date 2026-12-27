@@ -1,0 +1,38 @@
+# Changelog
+
+## 2.0.0 - 2026-12-27
+
+A new program. Version 1 was a framework of workers that called a language model itself. Version 2 runs the agent tools you already have (Claude Code, Codex and Antigravity) on your Git repositories, and you decide what lands. Nothing of a version 1 configuration carries over; its code stays in the history of `master`.
+
+### What it does
+
+- **Tasks is a board** of four columns (pending, in progress, waiting for you, finished) with a card for each task and a timeline of what each one did. Drag a card, or use its menu or the keyboard, to deliver, approve, ask for changes or retry; a column that cannot take it says why.
+- **One task, checked and reviewed.** An agent works in a separate copy of the project, your tests run, a second agent reviews the change, and repairs go back to the first one.
+- **Bigger goals.** A coordinator splits the goal into tasks, follows them and stops when it is done, within limits of tasks and time.
+- **Workflows call workflows.** A workflow can send work to another one, as one task or one for each item of a list, and by default waits for the results. You set it up in the editor or in the configuration file.
+- **Branches at the same time.** A workflow can run two to eight branches at once, each in its own copy, and join their changes; if two change the same lines, it stops and says where each work is. The editor draws them, and the template **Review from several angles** starts from one.
+- **Split into many.** The template **Split a task** divides a task into independent ones and sends each to the workflow you choose. The sample team comes with it, as `split-task`.
+- **First start.** Begin with a sample team or with an empty one, with your projects or without any yet. In a browser, **Choose folders…** lists the folders of the computer where GoWorkerAI runs, and **Clone from a URL…** brings a repository there with the access to Git that it has.
+- **You decide.** Low-risk work that the reviewer approves goes on; the rest waits for you with the diff, the tests and the reason. Autonomy can be stricter, and one button or command pauses it.
+- **Delivery is yours.** Finished work is one commit on a `goworker/` branch. Another branch moves only when you deliver, after the tests run on the merged result. Nothing is pushed.
+- **Rails.** Rules for protected paths, secrets, size of a change and branches hold for every agent, and a blocked change needs a person and a reason.
+- **It carries on.** After a restart, a crash or a power cut, work continues from the step it was in. A usage limit pauses a task until it lifts, or another account, provider or member of the same role takes over, also for the changes that a review asked for.
+- **A window and a terminal**, in English and Spanish, over the same local API, plus tools for other agents (MCP).
+- **Webhooks, ready to use.** In **Tools**, **Connect a service**, **Webhook** sends to Slack, Discord, n8n, Zapier or any address of yours: paste it, say what it is for and send a test. Members and workflow steps can use it, without code.
+- **The Cockpit** is for deciding: first what waits for you, failed or is ready to deliver, each with its reason and one button; then one row per task at work, the providers, and a flight log of what happened. You can hide the free members, the providers and the log. The bell keeps decisions apart from notices: postpone a decision, dismiss a notice, or send a delivery with conflicts back to the team.
+- **Tasks in lists.** The Tasks tab has four groups, with what needs you first and the finished ones folded. Each row says what to do or who works, and shows the steps by name. The page of a task puts the reason and the buttons together: your decision with the checks and the review, or why it failed with **Try again**.
+- **Settings at a glance.** The drawer puts connection and resume at the top, keeps Save with the project commands, and folds away connection details and setup sharing.
+- **The Team tab** shows a card per member with their role, what they do now, how well their work goes, provider and permissions. Select the status to open the current task or the results to see past work.
+- **The Providers tab** shows each provider's limits and when they renew, and the tokens by model for today, 7 or 30 days. It reads what the hub recorded and spends no tokens. `GET /usage` lists the same numbers in `models`.
+- **Quota at a glance.** For Claude Code, Codex and Antigravity, the Cockpit and `goworker limits` show how much of each usage window is used, when it renews and which members stop without it. Reading it uses no tokens.
+- **Triggers** start tasks on a schedule, when a branch gets commits, when a pull request opens, when a GitHub issue gets a label, when an email arrives, or from a script. You set them up inside each workflow.
+- **Workflows and Tools at a glance.** Each workflow is a card that draws its steps, with the review that sends work back, and says what starts it; the triggers are below the cards. Tool rows keep their status next to their name and show when code needs your review.
+- **Where it runs.** macOS and Linux, amd64 and arm64: as a service of your user, on another machine through SSH, in Docker and, experimental, in Kubernetes.
+
+### Know before you use it
+
+- Agents run as your own user. GoWorkerAI does not contain a hostile process of that user: see [Security](docs/SECURITY.md).
+- The window is built from source. The released command for macOS is not notarized.
+- One daemon per state directory, and no network listener: another machine is reached through SSH.
+- Antigravity works on macOS, and on Linux with Bubblewrap installed at `/usr/bin/bwrap`.
+- Results with real agents, with their failures and limits: [Validation of 2.0.0](docs/validation/v2.0.0.md).

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.nnull13.goworker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/goworker/bin/goworker</string>
+    <string>--state-dir</string>
+    <string>/var/goworker/state</string>
+    <string>serve</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/home/user/.local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/var/goworker/state/logs/daemon.log</string>
+  <key>StandardErrorPath</key>
+  <string>/var/goworker/state/logs/daemon.log</string>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>

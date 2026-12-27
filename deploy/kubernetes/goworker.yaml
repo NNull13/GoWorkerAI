@@ -1,0 +1,73 @@
+# Experimental: one goworker daemon in Kubernetes. See docs/KUBERNETES.md.
+#
+# The daemon keeps its state in SQLite behind a lock file and answers on a Unix
+# socket, so it runs as exactly one replica with one ReadWriteOnce volume, and
+# is used through `kubectl exec`. It has no network listener.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: goworker
+  labels:
+    app.kubernetes.io/name: goworker
+spec:
+  serviceName: goworker
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: goworker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: goworker
+    spec:
+      automountServiceAccountToken: false
+      # Give running steps time to stop before the pod is killed.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # fsGroup makes the volume root group-writable. The daemon refuses a
+        # state directory that others can read, so the state lives in a
+        # subdirectory that it creates with mode 0700.
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: goworker
+          image: goworker:local
+          imagePullPolicy: IfNotPresent
+          args: ["serve"]
+          env:
+            - name: GOWORKER_STATE_DIR
+              value: /data/state
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            exec:
+              command: ["goworker", "status"]
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ["goworker", "status"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi

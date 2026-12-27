@@ -7,7 +7,6 @@
 *.dll
 *.so
 *.dylib
-goworkerai
 
 # Test binary, built with `go test -c`
 *.test
@@ -20,9 +19,6 @@ goworkerai
 logs/
 generations/
 data/
-playground/
-rag_data/
-.backup/
 
 # Go workspace file
 go.work
@@ -31,12 +27,13 @@ go.work.sum
 # env file
 .env
 
-# config files
-config.yaml
+# Local development plans, agent handoffs, and audit notes
+/.dev/
 
-# mcps files
-.mcp.json
-.mcps/
+# GoReleaser output
+/dist/
 
-# npm config files
-.npmrc
+# IDE and OS files
+.idea/
+.DS_Store
+.goworker-state/

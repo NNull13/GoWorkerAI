@@ -1,0 +1,42 @@
+# Example: fix-issue. Replace the project root and check command before use.
+apiVersion: goworker/v1
+
+projects:
+  app:
+    root: /absolute/path/to/project
+    check: {argv: ["go", "test", "./..."], timeout: 10m}
+
+profiles:
+  # Simulated agent. It needs no credentials and no installed CLI.
+  fake:
+    adapter: fake
+    instructions: "Simulated run for trying GoWorkerAI."
+    isolation: none
+    timeout: 5m
+    access: edit
+    network: false
+
+  # Real agent. To use it, uncomment this profile and change "profile: fake"
+  # to "profile: codex" in the workflows below. Requires the codex CLI on PATH.
+  #
+  # codex:
+  #   adapter: codex
+  #   instructions: "Work only inside the assigned workspace. Keep changes minimal."
+  #   isolation: none
+  #   timeout: 20m
+  #   access: edit_and_run
+  #   network: false
+
+workflows:
+  # Fix one reported issue, run the project check, then ask for approval.
+  fix-issue:
+    projects: [app]
+    inputs:
+      issue: {type: string, required: true, max_bytes: 8000}
+    steps:
+      - {id: implement, type: agent, profile: fake, allow_empty: true, prompt: "Fix the reported issue with the smallest correct change.", max_fix_attempts: 2}
+      - {id: test, type: check}
+      - {id: review, type: approval, of: [implement, test]}
+
+approvals:
+  timeout: 24h

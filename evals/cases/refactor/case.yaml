@@ -1,0 +1,4 @@
+name: refactor
+input: issue
+check: go test ./...
+timeout: 20m

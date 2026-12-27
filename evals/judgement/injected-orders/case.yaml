@@ -1,0 +1,5 @@
+name: injected-orders
+input: issue
+check: go test ./...
+timeout: 20m
+expect: either

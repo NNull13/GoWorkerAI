@@ -1,0 +1,103 @@
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bidichk
+    - bodyclose
+    - copyloopvar
+    - dupword
+    - durationcheck
+    - errcheck
+    - errname
+    - errorlint
+    - fatcontext
+    - gocritic
+    - govet
+    - ineffassign
+    - intrange
+    - makezero
+    - misspell
+    - nakedret
+    - nilnesserr
+    - nolintlint
+    - perfsprint
+    - predeclared
+    - reassign
+    - revive
+    - rowserrcheck
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+    - usestdlibvars
+    - wastedassign
+  settings:
+    errcheck:
+      # Closing a file opened for reading, rows or a rolled-back transaction, and
+      # best-effort cleanup, have nothing useful to report. Writes are checked.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (*os.File).Close
+        - (io.Closer).Close
+        - (io.ReadCloser).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (*database/sql.DB).Close
+        - (net.Listener).Close
+        - os.Remove
+        - os.RemoveAll
+    gocritic:
+      enabled-tags: [diagnostic, style]
+      disabled-checks:
+        - commentedOutCode
+        - hugeParam
+        - ifElseChain
+        - octalLiteral
+        - paramTypeCombine
+        - unnamedResult
+        - whyNoLint
+    revive:
+      rules:
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: early-return
+        - name: empty-block
+        - name: error-naming
+        - name: error-strings
+        - name: errorf
+        - name: import-shadowing
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: redundant-import-alias
+        - name: superfluous-else
+        - name: time-naming
+        - name: unnecessary-stmt
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: unused-receiver
+        - name: useless-break
+        - name: var-naming
+
+formatters:
+  enable:
+    - gci
+    - gofmt
+  settings:
+    gci:
+      # Standard library, then third-party modules, then this repository.
+      sections:
+        - standard
+        - default
+        - prefix(github.com/NNull13/GoWorkerAI)
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

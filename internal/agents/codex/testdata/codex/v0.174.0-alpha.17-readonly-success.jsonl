@@ -1,0 +1,9 @@
+{"type":"thread.started","thread_id":"01a29357-9958-7ba3-bcf1-685b4304c9c1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll read the current directory."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'ls -A1'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'ls -A1'","aggregated_output":".git\nREADME.md\nhello.txt\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'ls -ld .git README.md hello.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'ls -ld .git README.md hello.txt'","aggregated_output":"drwxr-xr-x@ 12 user  staff  384 Dec 20 09:05 .git\n-rw-r--r--@  1 user  staff   10 Dec 20 09:05 README.md\n-rw-r--r--@  1 user  staff   20 Dec 20 09:05 hello.txt\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"README.md\nhello.txt"}}
+{"type":"turn.completed","usage":{"input_tokens":65159,"cached_input_tokens":43263,"cache_write_input_tokens":0,"output_tokens":128,"reasoning_output_tokens":0}}

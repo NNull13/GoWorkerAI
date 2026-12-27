@@ -1,0 +1,46 @@
+# Replace the project root before use. Any Git repository with a commit works.
+apiVersion: goworker/v1
+
+projects:
+  app:
+    root: /absolute/path/to/project
+
+profiles:
+  # Simulated agent. It needs no credentials and no installed CLI.
+  fake: {adapter: fake, access: read_only}
+
+  # codex: {adapter: codex, access: read_only}
+
+workflows:
+  split-task:
+    projects: [app]
+    inputs:
+      task: {type: string, required: true, max_bytes: 8000}
+    steps:
+      - id: split
+        type: agent
+        profile: fake
+        prompt: Split the request into as few independent, self-contained tasks as possible.
+        output:
+          fields:
+            - name: tasks
+              type: list
+              required: true
+              max_items: 20
+              fields:
+                - {name: title, type: string, required: true, max_bytes: 200}
+                - {name: task, type: string, required: true, max_bytes: 8000}
+      - id: send
+        type: workflow
+        workflow: inspect
+        for_each: split.tasks
+        with:
+          task: {from: item.task}
+          summary: {from: item.title}
+  inspect:
+    projects: [app]
+    inputs:
+      task: {type: string, required: true, max_bytes: 8000}
+      summary: {type: string, max_bytes: 200}
+    steps:
+      - {id: inspect, type: agent, profile: fake, prompt: Read the project and answer the task.}
