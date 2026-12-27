@@ -2298,7 +2298,7 @@ i.work-other { background: var(--line-strong); }
 .instrument-option { min-height: 32px; padding: 2px 10px; border: 1px solid transparent; border-radius: var(--r-full); background: none; color: var(--muted); font-size: var(--t-s); cursor: pointer; }
 .instrument-option:hover { background: var(--raised); color: var(--text); }
 .instrument-option[aria-pressed="true"] { border-color: var(--line); background: var(--raised); color: var(--text); font-weight: 600; }
-#flight-log { --log-time-width: 76px; --log-gap: 12px; gap: 0; }
+#flight-log { --log-time-width: 76px; --log-gap: 12px; gap: 0; container: log / inline-size; }
 .log-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 16px; }
 #log-heading, #log-summary { margin: 0; }
 #log-toggle { min-width: 32px; min-height: 32px; padding: 4px 0; border: 0; background: none; font: inherit; cursor: pointer; }
@@ -2315,7 +2315,7 @@ i.work-other { background: var(--line-strong); }
   width: 2px; background: var(--line); pointer-events: none;
 }
 .log-line {
-  position: relative; display: grid; grid-template-columns: var(--log-time-width) 10px minmax(96px, 12%) minmax(0, 1fr) minmax(0, 26%);
+  position: relative; display: grid; grid-template-columns: var(--log-time-width) 10px minmax(96px, 15%) minmax(0, 1fr) minmax(0, 28%);
   gap: 3px var(--log-gap); align-items: start; width: 100%; min-height: 42px; padding: 11px 6px 11px 0;
   border: 0; border-radius: var(--r-s); background: none; color: var(--text); font: inherit; font-size: var(--t-s);
   text-align: left; overflow-wrap: anywhere;
@@ -2328,13 +2328,15 @@ button.log-line:hover { background: var(--raised); box-shadow: inset 0 0 0 1px v
 .log-state { color: var(--tone); font-weight: 650; }
 .log-copy { display: grid; min-width: 0; gap: 2px; }
 .log-note { color: var(--soft); }
-.log-people { color: var(--muted); text-align: right; }
+.log-people { color: var(--muted); text-align: right; text-wrap: balance; }
 .log-line > .icon { justify-self: end; width: 14px; height: 14px; color: var(--soft); }
 .log-line[aria-expanded="true"] > .icon { transform: rotate(90deg); }
 .log-group { margin-inline-start: 12px; }
 .log-empty { margin: 0; padding: 12px 0; color: var(--soft); font-size: var(--t-s); }
 @media (max-width: 700px) {
   #flight-log { --log-gap: 10px; padding: 12px; }
+}
+@container log (max-width: 620px) {
   .log-header:has(#log-toggle[aria-expanded="true"]) { grid-template-columns: minmax(0, 1fr) auto; }
   #cockpit-window { grid-area: 1 / 2; }
   #cockpit-window button { padding-inline: 7px; }
@@ -2414,11 +2416,11 @@ button.log-line:hover { background: var(--raised); box-shadow: inset 0 0 0 1px v
 .is-calm .decision-kicker { padding: 0; }
 .is-calm #attention-heading { color: var(--text); font-size: var(--t-l); }
 
-.cockpit-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 16px; align-items: start; }
+.cockpit-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); grid-template-rows: auto 1fr; gap: 16px; align-items: start; }
 #crew, #cockpit-providers-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-#cockpit-providers-card { grid-column: 2; }
+#cockpit-providers-card { grid-area: 1 / 2 / span 2; }
 .cockpit-columns:has(#cockpit-providers-card.is-collapsed) { grid-template-columns: minmax(0, 1fr); }
-#cockpit-providers-card.is-collapsed { grid-column: 1; }
+#cockpit-providers-card.is-collapsed { grid-area: auto; }
 .col-head { display: flex; align-items: center; gap: 4px 8px; min-height: 36px; }
 .col-title, #log-heading { color: var(--soft); font-size: var(--t-l); font-weight: 600; }
 #quota-age { color: var(--muted); font-size: var(--t-xs); }
@@ -2497,9 +2499,11 @@ summary::-webkit-details-marker { display: none; }
 
 #cabin-loading .cockpit-columns { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   .cockpit-columns, #cabin-loading .cockpit-columns { grid-template-columns: minmax(0, 1fr); }
-  #cockpit-providers-card { grid-column: 1; }
+  #cockpit-providers-card { grid-area: auto; }
+}
+@media (max-width: 720px) {
   .providers-table, .providers-table tbody { display: block; }
   .providers-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .providers-table tbody tr { display: grid; gap: 2px; padding: 6px 0; border-top: 1px solid var(--line); }
