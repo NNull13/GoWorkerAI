@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,7 +21,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/prompts"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
@@ -1094,4 +1097,206 @@ func sendResult(t *testing.T, db storage.Reader, id string) string {
 	}
 	t.Fatal("no send handoff")
 	return ""
+}
+
+type timeoutBoundaryStore struct {
+	storage.Store
+	authorize func(context.Context, string, string, tasks.Event, ...storage.StepUsage) error
+}
+
+func (s timeoutBoundaryStore) RecordTimeoutContinuation(ctx context.Context, id, attempt string, event tasks.Event, usage ...storage.StepUsage) error {
+	return s.authorize(ctx, id, attempt, event, usage...)
+}
+
+func TestAgentTimeoutContinuations(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, access, reason string
+		calls                int
+		progress, success    bool
+		restart, cancel      bool
+		atAuthorization      bool
+	}{
+		{name: "finishes and runs check", access: "edit", calls: 2, progress: true, success: true},
+		{name: "limit", access: "edit", calls: 3, progress: true, reason: "used 2 of 2 automatic retries"},
+		{name: "no progress", access: "edit", calls: 2, reason: "The last continuation made no workspace changes"},
+		{name: "cancel", access: "edit", calls: 2, cancel: true},
+		{name: "cancel before authorization", access: "edit", calls: 1, cancel: true, atAuthorization: true},
+		{name: "restart preserves limit and progress", access: "edit", calls: 4, restart: true, progress: true, reason: "The continuation limit was reached"},
+		{name: "restart after authorization", access: "edit", calls: 3, restart: true, atAuthorization: true, progress: true, reason: "The continuation limit was reached"},
+		{name: "read only", access: "read_only", calls: 2, reason: "used 1 of 1 automatic retries"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db := hubtest.OpenStore(t)
+			root, stateDir := hubtest.ParallelRepo(t), t.TempDir()
+			var checked atomic.Int32
+			var probed atomic.Int32
+			entered := make(chan struct{}, 1)
+			var wrapped storage.Store = db
+			if tt.atAuthorization {
+				var reached atomic.Bool
+				wrapped = timeoutBoundaryStore{Store: db, authorize: func(ctx context.Context, id, attempt string, event tasks.Event, usage ...storage.StepUsage) error {
+					first := reached.CompareAndSwap(false, true)
+					if first {
+						rows, err := db.TaskSteps(ctx, id)
+						if err != nil {
+							return err
+						}
+						if len(rows) != 0 {
+							return fmt.Errorf("usage was committed before retry authorization: %v", rows)
+						}
+					}
+					if first && tt.cancel {
+						// Commit cancellation without notifying the runner.
+						if err := db.Cancel(ctx, id); err != nil {
+							return err
+						}
+					}
+					err := db.RecordTimeoutContinuation(ctx, id, attempt, event, usage...)
+					if first && tt.restart && err == nil {
+						entered <- struct{}{}
+						<-ctx.Done()
+					}
+					return err
+				}}
+			}
+			agent := &hubtest.ContinueAgent{Counts: map[string]int{}, Script: func(_ string, n int, step agents.Step) (fake.Config, error) {
+				if n > 0 && tt.access == "edit" {
+					if _, err := os.ReadFile(filepath.Join(step.Workspace, "progress.txt")); err != nil {
+						return fake.Config{}, fmt.Errorf("read partial work: %w", err)
+					}
+				}
+				if tt.access == "edit" && (n == 0 || tt.progress) {
+					if err := os.WriteFile(filepath.Join(step.Workspace, "progress.txt"), []byte(strconv.Itoa(n)), 0o600); err != nil {
+						return fake.Config{}, err
+					}
+				}
+				cfg := hubtest.Reply("done", "session", 1)
+				cfg.Hang = !tt.success || n == 0
+				return cfg, nil
+			}}
+			newHub := func() *hub.Hub {
+				return hub.New(hub.Deps{
+					Store: wrapped, StateDir: stateDir, Workspace: gitws.New(), Specs: hubtest.Adapters(),
+					ProviderProbes: map[string]func(context.Context) agents.Connection{
+						agents.Fake: func(context.Context) agents.Connection {
+							probed.Add(1)
+							return agents.Connection{Auth: agents.AuthSignedOut}
+						},
+					},
+					NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+						if name == checks.Adapter {
+							return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+								checked.Add(1)
+								return fake.New(fake.Config{}).Run(ctx, step, sink)
+							}), nil
+						}
+						return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+							return agent.Run(ctx, step, func(event agents.Event) {
+								sink(event)
+								if !tt.atAuthorization && (tt.restart || tt.cancel) && event.Kind == agents.EventUsage && len(agent.Steps()) == 2 {
+									entered <- struct{}{}
+								}
+							})
+						}), nil
+					},
+				})
+			}
+			var task tasks.Task
+			first := func(t *testing.T) {
+				t.Helper()
+				h := newHub()
+				hubtest.StartHub(t, h)
+				config := strings.Replace(hubtest.RunConfig, `"/repo"`, fmt.Sprintf("%q", root), 1)
+				config = strings.Replace(config, `"adapter":"fake"`, fmt.Sprintf(`"adapter":"fake","access":%q,"timeout":"1s"`, tt.access), 1)
+				if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+					t.Fatal(err)
+				}
+				task = hubtest.AcceptanceSubmit(t, h)
+				if tt.restart || (tt.cancel && !tt.atAuthorization) {
+					hubtest.ReceiveParallel(t, entered)
+				}
+				if tt.restart && tt.atAuthorization {
+					rows, err := db.TaskSteps(t.Context(), task.ID)
+					if err != nil || len(rows) != 1 {
+						t.Fatalf("usage at retry authorization = %v, %v", rows, err)
+					}
+					events, err := db.Events(t.Context(), task.ID, tasks.AgentError)
+					if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"ordinal":1`) {
+						t.Fatalf("retry authorization = %v, %v", events, err)
+					}
+				}
+				if tt.cancel && !tt.atAuthorization {
+					if err := h.Cancel(t.Context(), task.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tt.restart {
+				if !t.Run("before stop", first) {
+					return
+				}
+				hubtest.StartHub(t, newHub())
+			} else {
+				first(t)
+			}
+			want := tasks.Failed
+			switch {
+			case tt.success:
+				want = tasks.AwaitingApproval
+			case tt.cancel:
+				want = tasks.Cancelled
+			}
+			got := hubtest.WaitForStatus(t, db, task.ID, want)
+			if !strings.Contains(got.Reason, tt.reason) || (want == tasks.Failed && !strings.Contains(got.Reason, "Increase the profile timeout or split the task")) {
+				t.Errorf("reason = %q", got.Reason)
+			}
+			calls := agent.Steps()
+			if len(calls) != tt.calls {
+				t.Fatalf("ran %d invocations, want %d", len(calls), tt.calls)
+			}
+			for _, call := range calls[1:] {
+				if call.Workspace != calls[0].Workspace || call.Session != "" ||
+					strings.Contains(call.Prompt, prompts.ContinuePartial) != (tt.access == "edit") {
+					t.Errorf("unexpected continuation: %+v", call)
+				}
+			}
+			if tt.restart {
+				resumed := 2
+				if tt.atAuthorization {
+					resumed = 1
+				}
+				if !strings.HasPrefix(calls[resumed].Prompt, prompts.CutPreamble) {
+					t.Errorf("restart prompt = %q", calls[resumed].Prompt)
+				}
+			}
+			if tt.cancel && tt.atAuthorization {
+				events, err := db.Events(t.Context(), task.ID, tasks.AgentError)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, event := range events {
+					if strings.Contains(string(event.Data), "timeout_continuation") {
+						t.Errorf("retry authorized after cancellation: %s", event.Data)
+					}
+				}
+			}
+			if (checked.Load() == 1) != tt.success {
+				t.Errorf("check ran %d times", checked.Load())
+			}
+			if probed.Load() != 0 {
+				t.Errorf("agent timeout triggered %d provider probes", probed.Load())
+			}
+			rows, err := db.TaskSteps(t.Context(), task.ID)
+			if err != nil || len(rows) != tt.calls {
+				t.Fatalf("recorded %d usage rows, want %d: %v", len(rows), tt.calls, err)
+			}
+			for _, row := range rows {
+				if row.TokensIn == nil || *row.TokensIn != 1 {
+					t.Errorf("usage = %+v", row)
+				}
+			}
+		})
+	}
 }

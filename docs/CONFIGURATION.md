@@ -521,7 +521,7 @@ Claude Code receives a temporary mode-0600 configuration in the attempt artifact
 | `instructions` | no | Inline text of at most 64 KiB. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
 | `isolation` | no | `none`, the default and the only value, for manual, trusted runs. |
-| `timeout` | no | Duration for the agent process, from `1s` to `24h`. Defaults to `30m`. |
+| `timeout` | no | Time allowed for each agent invocation, from `1s` to `24h`. Defaults to `30m`. After a timeout, an editing step can continue up to twice in the same workspace. A read-only step can retry once. |
 | `max_turns` | no | Maximum turns for one agent step (`1` to `500`). Part of the workflow authority hash. Supported only on `claude` (passes `--max-turns N` and fails the step with `turn limit reached (N)` when exceeded); rejected on `codex`, `antigravity`, and `fake` with `UNSUPPORTED` at `profiles.ID.max_turns`. |
 | `max_continues` | no | Additional invocations allowed for an unfinished agent step, from `0` to `4`. Default: `0`. Supported by `fake`, `codex`, `claude`, and `antigravity`. A positive value is part of the workflow authority hash. See [Step continuation](#step-continuation). |
 | `max_output_bytes` | no | Agent output one step may produce, from `1024` to `16777216` bytes. Default: 4 MiB. Part of the workflow authority hash. Enforced by the hub for every adapter: past the limit the step fails with `output limit reached (N bytes)` and its process group is stopped; nothing is truncated silently. |
@@ -1094,6 +1094,8 @@ workflows:
 ```
 
 ### Step continuation
+
+A timeout starts a fresh conversation on the same provider and model. Editing steps get the original instructions and a reminder to continue from the workspace changes. If a continuation also times out and has left the workspace unchanged since the previous timeout, the step fails without another try. The timeout budget is separate from `max_continues` and survives a daemon restart. Usage from every invocation counts toward task budgets. If the step runs out of retries, increase the profile's `timeout` or split the task into smaller steps.
 
 A positive `max_continues` opts the profile into same-session continuation. Every agent step using the profile needs a typed handoff with this field:
 

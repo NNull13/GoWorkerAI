@@ -40,6 +40,40 @@ func (s *Store) RecordStepUsage(ctx context.Context, id, attempt string, usage s
 	})
 }
 
+// RecordTimeoutContinuation records a timeout retry and its usage atomically.
+func (s *Store) RecordTimeoutContinuation(ctx context.Context, id, attempt string, event tasks.Event, usage ...storage.StepUsage) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	attemptNum, err := parseID(attemptPrefix, attempt)
+	if err != nil {
+		return fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+	}
+	if event.Kind != tasks.AgentError || len(event.Data) > storage.MaxAgentEventBytes || !json.Valid(event.Data) {
+		return errors.New("invalid timeout continuation event")
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := ownedTask(ctx, tx, taskNum, attemptNum)
+		if err != nil {
+			return err
+		}
+		switch task.Status {
+		case tasks.Cancelling:
+			return storage.ErrCancelRequested
+		case tasks.Running:
+		default:
+			return fmt.Errorf("%w: task %s is %s", storage.ErrConflict, id, task.Status)
+		}
+		for _, row := range usage {
+			if err := insertStepUsage(ctx, tx, taskNum, attemptNum, row); err != nil {
+				return err
+			}
+		}
+		return record(ctx, tx, taskNum, attemptNum, event.Step, event.Kind, event.Data, s.nowMillis())
+	})
+}
+
 func insertStepUsage(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64, usage storage.StepUsage) error {
 	if usage.Profile == "" || usage.Provider == "" {
 		return nil

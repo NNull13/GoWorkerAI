@@ -155,6 +155,9 @@ type Attempts interface {
 	// prior invocation's usage and the event. It returns ErrContinueLimit when the
 	// budget is spent and ErrCancelRequested when the task is cancelling.
 	RecordContinuation(ctx context.Context, taskID, attemptID string, step, limit int, record Continuation, usage StepUsage) error
+	// RecordTimeoutContinuation commits retry authorization and pending usage
+	// together, rejecting a cancelling or stale attempt.
+	RecordTimeoutContinuation(ctx context.Context, id, attempt string, event tasks.Event, usage ...StepUsage) error
 	// RecordStepUsage stores what one agent step consumed. It works after the attempt closed.
 	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
 	// RecordAgentEvents appends observations under the owning attempt without changing task state.

@@ -3,12 +3,14 @@ package execution
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
@@ -21,6 +23,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -98,10 +101,18 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
+	timeouts, err := s.restoreTimeouts(ctx)
+	if err != nil {
+		return workflows.StepEvidence{}, err
+	}
+	original := call
+	if timeouts.active && timeouts.FixAttempt == s.fixAttempt {
+		s.freshAfterTimeout(&call, profile, false)
+	}
 	var data workflows.StepEvidence
 	asked := false
 	for continuation := 0; ; continuation++ {
-		done, err := s.invoke(ctx, agent, call, continuation)
+		done, err := s.invokeWithTimeouts(ctx, agent, &call, original, continuation, &timeouts)
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
@@ -119,7 +130,7 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 			again.Env, again.PathPrepend = nil, nil
 			again.LogPath = statedir.FreshLog(logs, step.ID)
 			worked := done.session
-			if done, err = s.invoke(ctx, agent, again, continuation); err != nil {
+			if done, err = s.invokeWithTimeouts(ctx, agent, &again, again, continuation, &timeouts); err != nil {
 				return workflows.StepEvidence{}, err
 			}
 			done.session = worked // the one that knows the work
@@ -139,7 +150,7 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 		if session == "" {
 			return workflows.StepEvidence{}, fmt.Errorf("continuation_session_unavailable: step %s reported no usable provider session; see %s", step.ID, data.Log)
 		}
-		if err := s.recordContinuation(ctx, done, profile); err != nil {
+		if err := s.recordContinuation(ctx, done, profile, nil); err != nil {
 			return workflows.StepEvidence{}, err
 		}
 		call.Prompt, call.Session = prompts.Continuation, session
@@ -310,6 +321,13 @@ func (s *StepRun) invoke(ctx context.Context, agent agents.Agent, call agents.St
 		PromptBytes: len(call.Prompt), FixAttempt: s.fixAttempt, Continuation: continuation}
 	attempt.FlushUsage(ctx)
 	if err != nil {
+		if invocationTimedOut(ctx, err) {
+			logRel, relErr := h.Files.Relative(call.LogPath)
+			if relErr != nil {
+				return invocation{}, relErr
+			}
+			return invocation{evidence: workflows.StepEvidence{Log: logRel}, usage: usage}, err
+		}
 		return invocation{}, fmt.Errorf("step %s: %w", step.ID, h.classifyFailure(ctx, attempt, provider, call.Model, err))
 	}
 	logRel, err := h.Files.Relative(call.LogPath)
@@ -364,9 +382,23 @@ func (s *StepRun) incomplete(ctx context.Context, profile workflows.Profile, log
 
 // recordContinuation stores that the agent goes on with unfinished work. It
 // fails when the authority of the step changed or its continuations are spent.
-func (s *StepRun) recordContinuation(ctx context.Context, done invocation, profile workflows.Profile) error {
+func (s *StepRun) recordContinuation(ctx context.Context, done invocation, profile workflows.Profile, timeout *timeoutContinuation) error {
 	if err := s.Runner.Guard.ContinueStep(ctx, s.task, s.Cfg, s.Step.ID); err != nil {
 		return err
+	}
+	if timeout != nil {
+		payload, err := json.Marshal(timeout)
+		if err != nil {
+			return err
+		}
+		// Include usage buffered by an earlier handoff repair.
+		attempt := s.Stream.Attempt
+		event := tasks.Event{Kind: tasks.AgentError, Step: s.Stream.Index, Data: payload}
+		if err := s.Runner.Store.RecordTimeoutContinuation(ctx, s.task.ID, s.task.AttemptID, event, attempt.Pending...); err != nil {
+			return err
+		}
+		attempt.Pending = nil
+		return nil
 	}
 	next := storage.Continuation{StepID: s.Step.ID, Profile: s.Step.Profile, Provider: profile.Adapter, PreviousLog: done.evidence.Log, FixAttempt: s.fixAttempt}
 	err := s.Runner.Store.RecordContinuation(ctx, s.task.ID, s.task.AttemptID, s.Stream.Index, profile.MaxContinues, next, done.usage)
@@ -431,4 +463,117 @@ func (h *Runner) withChangedFiles(step workflows.Step, prior map[string]workflow
 		return withChanges
 	}
 	return prior
+}
+
+const timeoutReason = "timeout_continuation"
+const timeoutPreamble = "A previous invocation ran out of time. "
+
+type timeoutContinuation struct {
+	Reason      string        `json:"reason"`
+	StepID      string        `json:"step_id"`
+	Ordinal     int           `json:"ordinal"`
+	FixAttempt  int           `json:"fix_attempt"`
+	PreviousLog string        `json:"previous_log"`
+	Snapshot    string        `json:"snapshot,omitempty"`
+	Worked      time.Duration `json:"worked_ns"`
+
+	active bool
+}
+
+func (s *StepRun) restoreTimeouts(ctx context.Context) (timeoutContinuation, error) {
+	var latest timeoutContinuation
+	if s.task.ID == "" {
+		return latest, nil
+	}
+	events, err := s.Runner.Store.Events(ctx, s.task.ID, tasks.AgentError, tasks.StepCompleted, tasks.FixAttemptCompleted)
+	if err != nil {
+		return latest, err
+	}
+	for _, event := range events {
+		if event.Step != s.Stream.Index {
+			continue
+		}
+		if event.Kind != tasks.AgentError {
+			latest.active = false
+			latest.Snapshot = ""
+			continue
+		}
+		var next timeoutContinuation
+		if json.Unmarshal(event.Data, &next) != nil {
+			continue // An error that the agent reported, in a form of its own.
+		}
+		if next.Reason == timeoutReason && next.StepID == s.Step.ID {
+			next.active = true
+			latest = next
+		}
+	}
+	return latest, nil
+}
+
+func invocationTimedOut(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, agents.ErrUncertain)
+}
+
+func (s *StepRun) freshAfterTimeout(call *agents.Step, profile workflows.Profile, timedOut bool) {
+	s.Stream.Attempt.DiscardProfileSessions(s.Step.Profile)
+	call.Session = ""
+	editing := workflows.CanEdit(profile.Access)
+	if timedOut || (!s.Stream.ModelFallback && (s.Stream.Cut == "" || !editing)) {
+		preamble := timeoutPreamble
+		if editing {
+			preamble += prompts.ContinuePartial
+		}
+		call.Prompt = preamble + call.Prompt
+	}
+}
+
+func (s *StepRun) invokeWithTimeouts(ctx context.Context, agent agents.Agent, call *agents.Step, original agents.Step, continuation int, previous *timeoutContinuation) (invocation, error) {
+	profile := s.profile()
+	editing := workflows.CanEdit(profile.Access)
+	limit := 1
+	if editing {
+		limit = 2
+	}
+	for {
+		if ctx.Err() != nil {
+			return invocation{}, context.Cause(ctx)
+		}
+		done, err := s.invoke(ctx, agent, *call, continuation+previous.Ordinal)
+		if ctx.Err() != nil && !errors.Is(err, agents.ErrUncertain) {
+			return invocation{}, context.Cause(ctx)
+		}
+		if !invocationTimedOut(ctx, err) || done.evidence.Log == "" {
+			return done, err
+		}
+
+		worked := previous.Worked + max(done.usage.Duration, call.Timeout)
+		reason := "The continuation limit was reached"
+		if previous.Ordinal < limit {
+			var snapshot string
+			if editing {
+				snapshot, _, err = s.Tree.Snapshot(ctx)
+				if err != nil {
+					return invocation{}, fmt.Errorf("capture workspace: %w", err)
+				}
+			}
+			if !editing || !previous.active || previous.FixAttempt != s.fixAttempt || snapshot != previous.Snapshot {
+				next := timeoutContinuation{
+					Reason: timeoutReason, StepID: s.Step.ID, Ordinal: previous.Ordinal + 1,
+					FixAttempt: s.fixAttempt, PreviousLog: done.evidence.Log, Snapshot: snapshot, Worked: worked, active: true,
+				}
+				if err := s.recordContinuation(ctx, done, profile, &next); err != nil {
+					return invocation{}, err
+				}
+				*previous = next
+				logDir := filepath.Dir(call.LogPath)
+				*call = original
+				s.freshAfterTimeout(call, profile, true)
+				call.LogPath = statedir.FreshLog(logDir, s.Step.ID)
+				continue
+			}
+			reason = "The last continuation made no workspace changes"
+		}
+		return invocation{}, fmt.Errorf("step %s ran out of time after %s and used %d of %d automatic retries. %s. Increase the profile timeout or split the task",
+			s.Step.ID, worked.Round(time.Millisecond), previous.Ordinal, limit, reason)
+	}
 }
