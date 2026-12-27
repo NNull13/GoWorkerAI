@@ -68,6 +68,15 @@ func (h *Monitor) Providers(ctx context.Context, refresh bool) (ProviderReport, 
 	}
 }
 
+// IsSignedOut reports whether the last check found the provider signed out. It
+// says no when it cannot tell.
+func (h *Monitor) IsSignedOut(ctx context.Context, adapter string) bool {
+	report, err := h.Providers(ctx, false)
+	return err == nil && slices.ContainsFunc(report.Providers, func(provider client.Provider) bool {
+		return provider.ID == adapter && provider.Auth == string(agents.AuthSignedOut)
+	})
+}
+
 func (h *Monitor) projectProviderQuotas(ctx context.Context, now time.Time, providers []client.Provider) error {
 	catalog, err := h.Catalogs.ActiveCatalog(ctx)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/budget"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/members"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/models"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/output"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/guard"
@@ -134,8 +135,10 @@ func (h *Runner) ResumeQuota(ctx context.Context) {
 	}
 }
 
-// CheckQuotaRecovery checks for early renewals without changing the timed resume path.
+// CheckQuotaRecovery checks for early renewals, and for members that can take over
+// from one without quota, without changing the timed resume path.
 func (h *Runner) CheckQuotaRecovery(ctx context.Context) {
+	h.handOver(ctx)
 	released, _, err := h.Monitor.RecoverQuota(ctx, "")
 	if released {
 		h.Notify.Signal()
@@ -145,17 +148,109 @@ func (h *Runner) CheckQuotaRecovery(ctx context.Context) {
 	}
 }
 
+// handOver queues the tasks that wait for the limit of a member while another one
+// can take the step over. It counts on each member once in a pass, and a task
+// that finds the member busy when it runs waits for its limit again.
+func (h *Runner) handOver(ctx context.Context) {
+	waits, err := h.Store.QuotaWaits(ctx, h.Now(), "")
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("list the tasks that wait for a limit: %v", err)
+		}
+		return
+	}
+	if len(waits) == 0 {
+		return
+	}
+	windows, err := h.Monitor.QuotaWindows(ctx, h.Now())
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("list the limits of the providers: %v", err)
+		}
+		return
+	}
+	expected := make(map[string]bool)
+	for _, wait := range waits {
+		member, err := h.relief(ctx, wait.Task, windows, expected)
+		if err == nil && member != "" {
+			expected[member] = true
+			// The other tasks still have to know of the limit that this pause tells.
+			if err = h.Monitor.KeepQuotas(ctx); err == nil {
+				err = h.Store.ReadyPaused(ctx, wait.Task)
+			}
+			h.Notify.Signal()
+		}
+		// Someone can cancel or move the task meanwhile.
+		if err != nil && ctx.Err() == nil && !errors.Is(err, storage.ErrConflict) {
+			log.Printf("find who can go on with task %s: %v", wait.Task, err)
+		}
+	}
+}
+
+// relief returns a member that can take over the step of a paused task, except
+// those in expected, or "" if the task has to wait.
+func (h *Runner) relief(ctx context.Context, id string, windows map[providers.QuotaKey]providers.QuotaWindow, expected map[string]bool) (string, error) {
+	task, err := h.Store.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := h.catalogOf(ctx, task.Revision)
+	if err != nil {
+		return "", err
+	}
+	workflow := cfg.TaskWorkflow(task.Project, task.Workflow)
+	index := agentStep(workflow, task.Step)
+	// Reading what the task did costs more, and most waits have nobody free.
+	if index < 0 || workflow.Steps[index].Role == "" || !members.CanRun(cfg, workflow.Steps[index].Role, windows) {
+		return "", nil
+	}
+	past, err := h.restore(ctx, id, workflow)
+	if err != nil {
+		return "", err
+	}
+	run := TaskRun{Runner: h, task: task, Cfg: cfg, workflow: workflow, evidence: past.evidence}
+	if err := run.models.Restore(ctx, h.Store, task); err != nil {
+		return "", err
+	}
+	if run.members, err = h.Assigner.NewRun(ctx, task, cfg, workflow, past.evidence.Taken, &run.models); err != nil {
+		return "", err
+	}
+	if err := run.loadBranch(ctx); err != nil {
+		return "", err
+	}
+	if err := run.inherit(ctx); err != nil {
+		return "", err
+	}
+	free, _ := run.members.Relief(ctx, workflow.Steps[index], index)
+	for _, candidate := range free {
+		if !expected[candidate.Name] {
+			return candidate.Name, nil
+		}
+	}
+	return "", nil
+}
+
+// agentStep returns the position of the agent step that a task at position index
+// runs: that one, or the one that repairs the work when its check fails. It is
+// negative if there is none.
+func agentStep(workflow workflows.Workflow, index int) int {
+	if index < len(workflow.Steps) && workflow.Steps[index].Kind == workflows.StepCheck && index > 0 && workflow.Steps[index-1].MaxFixAttempts > 0 && workflow.Steps[index-1].In == workflow.Steps[index].In {
+		index--
+	}
+	if index >= len(workflow.Steps) || workflow.Steps[index].Kind != workflows.StepAgent {
+		return -1
+	}
+	return index
+}
+
 // PlanQuotaMove says whether next can run the current step of a task now, and
 // which limits stay closed for it. It considers only choices execution can
 // actually assign. closeSpent adds the limits that only the caller knows.
 func (h *Runner) PlanQuotaMove(ctx context.Context, move *storage.Repin, next workflows.Catalog, taken workflows.Taken, closeSpent func(map[providers.QuotaKey]providers.QuotaWindow, int, string) error) error {
 	task := move.Task
 	workflow := next.TaskWorkflow(task.Project, task.Workflow)
-	index := task.Step
-	if index < len(workflow.Steps) && workflow.Steps[index].Kind == workflows.StepCheck && index > 0 && workflow.Steps[index-1].MaxFixAttempts > 0 && workflow.Steps[index-1].In == workflow.Steps[index].In {
-		index--
-	}
-	if index >= len(workflow.Steps) || workflow.Steps[index].Kind != workflows.StepAgent {
+	index := agentStep(workflow, task.Step)
+	if index < 0 {
 		move.Wake = true
 		return nil
 	}

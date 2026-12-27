@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -44,6 +45,7 @@ type Run struct {
 	// Assigned maps a workflow step index to the member that last ran it in
 	// this task, across attempts.
 	Assigned map[int]string
+	turns    []turn
 	// Taken are the paths of the task, which the execution updates.
 	Taken workflows.Taken
 	// Models knows the adapter that ran each step, which the execution updates.
@@ -53,6 +55,18 @@ type Run struct {
 	// ParentStep. It is nil for a task that is not a branch.
 	Parent     *Run
 	ParentStep int
+}
+
+// turn is a member that a step was given to.
+type turn struct {
+	step   int
+	member string
+}
+
+// give notes that the member has the step at index.
+func (r *Run) give(index int, member string) {
+	r.Assigned[index] = member
+	r.turns = append(r.turns, turn{index, member})
 }
 
 // NewRun restores which member ran each step of the task.
@@ -70,7 +84,7 @@ func (h *Assigner) NewRun(ctx context.Context, task tasks.Task, cfg workflows.Ca
 		if err := json.Unmarshal(event.Data, &data); err != nil {
 			return nil, err
 		}
-		run.Assigned[event.Step] = data.Member
+		run.give(event.Step, data.Member)
 	}
 	return run, nil
 }
@@ -110,8 +124,12 @@ func (r *Run) Release() {
 	}
 }
 
+// errNoPlace abandons the wait for a member that would take over.
+var errNoPlace = errors.New("no member has a free place")
+
 // Hold returns the member that runs the role step at index, waiting for a
-// free place when every eligible member is busy.
+// free place when every eligible member is busy. A member without quota hands
+// the step over only to one that is free at once.
 func (r *Run) Hold(ctx context.Context, step workflows.Step, index int) (string, error) {
 	if r.lease != nil {
 		if r.lease.index == index {
@@ -119,23 +137,29 @@ func (r *Run) Hold(ctx context.Context, step workflows.Step, index int) (string,
 		}
 		r.Release()
 	}
-	candidates, err := r.Candidates(step, index)
-	if err != nil {
-		return "", err
-	}
-	candidates, skipped := r.SkipExhausted(ctx, candidates)
 	started := r.Assigner.Now()
-	member, err := r.Assigner.load.Acquire(ctx, r.task.Seq, r.task.ID, step.Role, candidates, func(position int) error {
-		return r.Assigner.Recorder.RecordStep(ctx, r.task, tasks.MemberQueued, index, struct {
-			Role     string `json:"role"`
-			Position int    `json:"position"`
-		}{step.Role, position})
-	})
+	candidates, skipped := r.Relief(ctx, step, index)
+	member, err := "", errNoPlace
+	if len(candidates) > 0 {
+		member, err = r.Assigner.load.Acquire(ctx, r.task.Seq, r.task.ID, step.Role, candidates, func(int) error { return errNoPlace })
+	}
+	if errors.Is(err, errNoPlace) {
+		if candidates, err = r.Candidates(step, index); err != nil {
+			return "", err
+		}
+		candidates, skipped = r.SkipExhausted(ctx, candidates)
+		member, err = r.Assigner.load.Acquire(ctx, r.task.Seq, r.task.ID, step.Role, candidates, func(position int) error {
+			return r.Assigner.Recorder.RecordStep(ctx, r.task, tasks.MemberQueued, index, struct {
+				Role     string `json:"role"`
+				Position int    `json:"position"`
+			}{step.Role, position})
+		})
+	}
 	if err != nil {
 		return "", fmt.Errorf("step %s: wait for a %q member: %w", step.ID, step.Role, err)
 	}
 	r.lease = &memberLease{member: member, index: index}
-	r.Assigned[index] = member
+	r.give(index, member)
 	profile := r.Cfg.Profiles[r.Cfg.Team[member].Profile]
 	assignment := Assignment{Member: member, Profile: r.Cfg.Team[member].Profile, WaitedMS: r.Assigner.Now().Sub(started).Milliseconds(), Skipped: skipped}
 	if len(profile.Alternates) == 0 {
@@ -166,7 +190,7 @@ func (r *Run) SkipExhausted(ctx context.Context, candidates []slots.Candidate) (
 	var open []slots.Candidate
 	var skipped []Skip
 	for _, candidate := range candidates {
-		if window := r.exhaustion(windows, candidate.Name); !window.End.IsZero() {
+		if window := r.exhaustion(windows, candidate.Name, ""); !window.End.IsZero() {
 			skipped = append(skipped, Skip{Member: candidate.Name, Reason: window.Reason})
 			continue
 		}
@@ -180,10 +204,14 @@ func (r *Run) SkipExhausted(ctx context.Context, candidates []slots.Candidate) (
 
 // exhaustion returns the quota window that stops the member, or the zero
 // window when one of its choices can still run. When every one is exhausted
-// it returns the window that ends first.
-func (r *Run) exhaustion(windows map[providers.QuotaKey]providers.QuotaWindow, name string) providers.QuotaWindow {
+// it returns the window that ends first. Choices on the excluded adapter do not
+// count.
+func (r *Run) exhaustion(windows map[providers.QuotaKey]providers.QuotaWindow, name, excluded string) providers.QuotaWindow {
 	var earliest providers.QuotaWindow
 	for _, choice := range r.Cfg.Profiles[r.Cfg.Team[name].Profile].Choices() {
+		if choice.Adapter == excluded {
+			continue
+		}
 		window := providers.QuotaFor(windows, choice.Adapter, choice.Model)
 		if window.End.IsZero() {
 			return providers.QuotaWindow{}
@@ -199,43 +227,37 @@ func (r *Run) exhaustion(windows map[providers.QuotaKey]providers.QuotaWindow, n
 // member that ran it before in this task, else every member of the role that
 // passes the cross-provider rule.
 func (r *Run) Candidates(step workflows.Step, index int) ([]slots.Candidate, error) {
-	excluded := ""
-	if step.CrossProvider {
-		adapter, err := r.EditorAdapter(index)
-		if err != nil {
-			return nil, fmt.Errorf("step %s: %w", step.ID, err)
-		}
-		excluded = adapter
+	pool, _, err := r.pool(step, index)
+	if err != nil {
+		return nil, err
 	}
-	eligible := func(name string) (slots.Candidate, bool) {
-		member, ok := r.Cfg.Team[name]
-		if !ok || member.Role != step.Role {
-			return slots.Candidate{}, false
-		}
-		profile, ok := r.Cfg.Profiles[member.Profile]
-		if !ok || !slices.ContainsFunc(profile.Choices(), func(choice workflows.Choice) bool { return choice.Adapter != excluded }) {
-			return slots.Candidate{}, false
-		}
-		return slots.Candidate{Name: name, Limit: member.MaxParallel}, true
-	}
-	if sticky, ok := eligible(r.Assigned[index]); ok {
-		return []slots.Candidate{sticky}, nil
-	}
-	names := make([]string, 0, len(r.Cfg.Team))
-	for name := range r.Cfg.Team {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	var out []slots.Candidate
-	for _, name := range names {
-		if candidate, ok := eligible(name); ok {
-			out = append(out, candidate)
+	for _, candidate := range pool {
+		if candidate.Name == r.Assigned[index] {
+			return []slots.Candidate{candidate}, nil
 		}
 	}
-	if len(out) == 0 {
+	if len(pool) == 0 {
 		return nil, fmt.Errorf("step %s: no member of role %q is eligible", step.ID, step.Role)
 	}
-	return out, nil
+	return pool, nil
+}
+
+// pool lists by name the members of the role that pass the cross-provider rule,
+// and the adapter that the rule excludes, if any.
+func (r *Run) pool(step workflows.Step, index int) (pool []slots.Candidate, excluded string, err error) {
+	if step.CrossProvider {
+		if excluded, err = r.EditorAdapter(index); err != nil {
+			return nil, "", fmt.Errorf("step %s: %w", step.ID, err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.Cfg.Team)) {
+		member := r.Cfg.Team[name]
+		profile, ok := r.Cfg.Profiles[member.Profile]
+		if ok && member.Role == step.Role && slices.ContainsFunc(profile.Choices(), func(choice workflows.Choice) bool { return choice.Adapter != excluded }) {
+			pool = append(pool, slots.Candidate{Name: name, Limit: member.MaxParallel})
+		}
+	}
+	return pool, excluded, nil
 }
 
 // EditorAdapter returns the adapter that ran the nearest earlier agent step

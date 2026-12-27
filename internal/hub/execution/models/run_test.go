@@ -74,3 +74,39 @@ func TestModelRunDiscardsOnlyRecoveredProviderLimits(t *testing.T) {
 		t.Fatalf("alternate limit = %+v, want %v", limit, claude.RenewsAt)
 	}
 }
+
+func TestModelRunKeepsTheLimitsThatPausedTheTask(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	paused := func(data string) tasks.Event {
+		return tasks.Event{Kind: tasks.EventKind(tasks.Paused), Data: []byte(data)}
+	}
+	ready := func(data string) tasks.Event {
+		return tasks.Event{Kind: tasks.EventKind(tasks.Ready), Data: []byte(data)}
+	}
+	limit := paused(`{"reason":"provider_limit","quota_reason":"provider_limit","provider":"codex","model":"a","resume_at":"2026-12-26T13:00:00.0009Z"}`)
+	profile := workflows.Profile{Adapter: "codex", Model: "a"}
+	for _, tt := range []struct {
+		name   string
+		events []tasks.Event
+		want   time.Time
+	}{
+		{"one limit", []tasks.Event{limit, ready(`{"reason":"quota_elapsed"}`)}, now.Add(time.Hour)},
+		{"every model", []tasks.Event{paused(`{"reason":"provider_limit","provider":"codex","resume_at":"2026-12-26T13:00:00Z","exhausted":["a","b"],
+			"limits":[{"Provider":"codex","Model":"a","RenewsAt":"2026-12-26T14:00:00Z"},{"Provider":"codex","Model":"b","RenewsAt":"2026-12-26T13:00:00Z"}]}`)}, now.Add(2 * time.Hour)},
+		{"over", []tasks.Event{paused(`{"reason":"retry_window","provider":"codex","model":"a","resume_at":"2026-12-26T11:59:00Z"}`)}, time.Time{}},
+		{"the provider had room early", []tasks.Event{limit, ready(`{"reason":"quota_recovered","provider":"codex"}`)}, time.Time{}},
+		{"another configuration", []tasks.Event{limit, {Kind: tasks.TaskRepinned, Data: []byte(`{"from":"a","to":"b"}`)}}, time.Time{}},
+		{"a budget is no limit", []tasks.Event{paused(`{"reason":"budget","resume_at":"2026-12-26T13:00:00Z"}`)}, time.Time{}},
+		{"a login is no limit", []tasks.Event{paused(`{"reason":"login_required","provider":"codex","quota_reason":"login_required"}`)}, time.Time{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var run Run
+			if err := run.Restore(t.Context(), eventStore{events: tt.events}, tasks.Task{ID: "t"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := run.SavedLimit(profile, now).End; !got.Equal(tt.want) {
+				t.Fatalf("closed until %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

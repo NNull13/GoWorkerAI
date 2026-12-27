@@ -3,6 +3,8 @@ package execution_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +18,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/prompts"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
@@ -461,4 +465,440 @@ func TestQuotaResetInThePastWaitsFifteenMinutes(t *testing.T) {
 	if want := clock.Now().Add(providers.DefaultQuotaPause); !paused.ResumeAt.Equal(want) {
 		t.Fatalf("resume at %v, want %v", paused.ResumeAt, want)
 	}
+}
+
+// handoverConfig has two implementers and a reviewer that sends work back. The
+// model of a profile names its member, so the test agent can tell them apart.
+const handoverConfig = `{
+	"apiVersion":"goworker/v1","max_slots":4,
+	"projects":{"repo":{"root":"/repo","max_parallel":4,"check":{"argv":["fake-check"]}}},
+	"tools":[{"name":"task.submit","kind":"hub","workflows":["demo"]}],
+	"profiles":{
+		"coord":{"adapter":"fake","tools":["task.submit"]},
+		"impl-a":{"adapter":"fake","model":"ada","access":"edit"},
+		"impl-b":{"adapter":"fake-b","model":"bob","access":"edit"},
+		"rev":{"adapter":"fake","model":"lin"}
+	},
+	"team":{
+		"pilot":{"profile":"coord","role":"coordinator","description":"Queues work."},
+		"ada":{"profile":"impl-a","role":"implementer","description":"Implements."},
+		"bob":{"profile":"impl-b","role":"implementer","description":"Implements."},
+		"lin":{"profile":"rev","role":"reviewer","description":"Reviews."}
+	},
+	"workflows":{"demo":{"projects":["repo"],"steps":[
+		{"id":"implement","type":"agent","role":"implementer","prompt":"Implement.","check":true,"max_fix_attempts":1},
+		{"id":"review","type":"agent","role":"reviewer","prompt":"Review.","output":{"fields":[
+			{"name":"verdict","type":"string","required":true,"max_bytes":10,"enum":["approve","changes"]},
+			{"name":"findings","type":"string","max_bytes":200}]},
+			"rework":{"step":"implement","when":{"field":"verdict","equals":"changes"},"max_rounds":2}},
+		{"id":"gate","type":"approval","of":["implement","review"],"revise":"implement"}
+	]}},
+	"approvals":{"timeout":"1h"}
+}`
+
+// quotaTeam plays every member of the team. A member with a limit refuses to work
+// until the clock reaches it.
+type quotaTeam struct {
+	clock *hubtest.Clock
+
+	mu         sync.Mutex
+	limits     map[string]time.Time
+	reviews    []string // the findings of the next reviews; one without any approves
+	failChecks int
+	held       map[string]chan struct{} // a member waits here before it answers
+	calls      []hubtest.MemberCall
+}
+
+func newQuotaTeam(reviews ...string) *quotaTeam {
+	return &quotaTeam{clock: &hubtest.Clock{At: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}, limits: map[string]time.Time{}, held: map[string]chan struct{}{}, reviews: reviews}
+}
+
+func (q *quotaTeam) spend(member string, hours int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.limits[member] = q.clock.Now().Add(time.Duration(hours) * time.Hour)
+}
+
+func (q *quotaTeam) hold(member string) (release func()) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	gate := make(chan struct{})
+	q.held[member] = gate
+	return sync.OnceFunc(func() { close(gate) })
+}
+
+func (q *quotaTeam) factory(name string, _ agents.Options) (agents.Agent, error) {
+	if name == checks.Adapter {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.failChecks > 0 {
+			q.failChecks--
+			return fake.New(fake.Config{Message: "check failed", ExitCode: 1}), nil
+		}
+		return fake.New(fake.Config{Message: "check ok"}), nil
+	}
+	return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+		member := step.Model
+		q.mu.Lock()
+		q.calls = append(q.calls, hubtest.MemberCall{Task: filepath.Base(step.Workspace), Member: member, Step: step})
+		gate, until := q.held[member], q.limits[member]
+		q.mu.Unlock()
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return agents.Result{ExitCode: -1}, ctx.Err()
+			}
+		}
+		if until.After(q.clock.Now()) {
+			return agents.Result{ExitCode: -1}, &agents.QuotaError{ResumeAt: until}
+		}
+		if step.Output == nil {
+			return fake.New(hubtest.Implemented()).Run(ctx, step, sink)
+		}
+		q.mu.Lock()
+		verdict, findings := "approve", ""
+		if len(q.reviews) > 0 {
+			verdict, findings, q.reviews = "changes", q.reviews[0], q.reviews[1:]
+		}
+		q.mu.Unlock()
+		return fake.New(hubtest.Verdict(verdict, findings)).Run(ctx, step, sink)
+	}), nil
+}
+
+// ran lists who the task ran on, in order.
+func (q *quotaTeam) ran(task string) (members []string) {
+	for _, call := range q.of(task) {
+		members = append(members, call.Member)
+	}
+	return members
+}
+
+func (q *quotaTeam) of(task string) []hubtest.MemberCall {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(q.calls), func(call hubtest.MemberCall) bool { return call.Task != task })
+}
+
+func (q *quotaTeam) wantRan(t *testing.T, task string, want ...string) {
+	t.Helper()
+	if got := q.ran(task); !slices.Equal(got, want) {
+		t.Fatalf("the task ran on %v, want %v", got, want)
+	}
+}
+
+func (q *quotaTeam) waitForCall(t *testing.T, task string, n int) hubtest.MemberCall {
+	t.Helper()
+	deadline := time.Now().Add(hubtest.Wait)
+	for {
+		if calls := q.of(task); len(calls) >= n {
+			return calls[n-1]
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("calls = %v, want %d", q.ran(task), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// open starts a hub on the state in dir until stop is called.
+func (q *quotaTeam) open(t *testing.T, dir string) (h *hub.Hub, db *sqlite.Store, stop func()) {
+	t.Helper()
+	db, err := sqlite.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = hub.New(hub.Deps{Store: db, Workspace: &hubtest.AcceptanceWorkspace{Diff: []byte("changed")}, StateDir: dir, Now: q.clock.Now,
+		Specs: append(hubtest.Adapters(), manifest.Adapter{Name: "fake-b"}), NewAgent: q.factory})
+	hubtest.Quicken(h)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	<-h.Ready()
+	stop = sync.OnceFunc(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run hub: %v", err)
+		}
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(stop)
+	return h, db, stop
+}
+
+func (q *quotaTeam) start(t *testing.T, config string) (*hub.Hub, *sqlite.Store) {
+	t.Helper()
+	h, db, _ := q.open(t, t.TempDir())
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	return h, db
+}
+
+// waitForPause waits until the task is paused and stays so while the hub looks
+// for someone to go on.
+func waitForPause(t *testing.T, db storage.Reader, id string) tasks.Task {
+	t.Helper()
+	hubtest.WaitForStatus(t, db, id, tasks.Paused)
+	hubtest.AwaitMaintenance()
+	return hubtest.WaitForStatus(t, db, id, tasks.Paused)
+}
+
+func TestChangesGoToAnotherMemberWhenTheQuotaEnds(t *testing.T) {
+	q := newQuotaTeam("Rename the helper.", "Add a test.")
+	h, db := q.start(t, handoverConfig)
+	release := q.hold("lin")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 2)
+	q.spend("ada", 3) // found out only when the changes reach ada
+	release()
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	// Ada starts the changes and runs out. Bob does them, and the next ones too.
+	q.wantRan(t, task.ID, "ada", "lin", "ada", "bob", "lin", "bob", "lin")
+	calls := q.of(task.ID)
+	if !strings.HasPrefix(calls[3].Step.Prompt, prompts.ModelFallbackPreamble) || !strings.Contains(calls[3].Step.Prompt, "Rename the helper.") {
+		t.Errorf("prompt of who takes over = %q", calls[3].Step.Prompt)
+	}
+	if calls[3].Step.Workspace != calls[0].Step.Workspace || calls[3].Step.Session != "" {
+		t.Errorf("who takes over runs in %q with the session %q", calls[3].Step.Workspace, calls[3].Step.Session)
+	}
+	if rounds := reviewRounds(t, db, task.ID); len(rounds) != 2 {
+		t.Errorf("review rounds = %+v, want 2", rounds)
+	}
+	assigned := hubtest.Assignments(t, db, task.ID)[0]
+	if len(assigned) != 4 || assigned[2].Member != "bob" || len(assigned[2].Skipped) != 1 || assigned[2].Skipped[0].Member != "ada" {
+		t.Errorf("assignments = %+v", assigned)
+	}
+}
+
+func TestChangesSkipAMemberKnownToHaveNoQuota(t *testing.T) {
+	q := newQuotaTeam("Rename the helper.")
+	h, db := q.start(t, handoverConfig)
+	release := q.hold("lin")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 2)
+	q.spend("ada", 3)
+	h.MarkQuota("fake", "ada", &agents.QuotaError{ResumeAt: q.clock.Now().Add(3 * time.Hour)})
+	release()
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "lin", "bob", "lin")
+	prompt := q.of(task.ID)[2].Step.Prompt
+	if !strings.HasPrefix(prompt, prompts.HandoverPreamble) || !strings.Contains(prompt, "Rename the helper.") {
+		t.Errorf("prompt of who takes over = %q", prompt)
+	}
+}
+
+func TestQuotaThatEndsInTheMiddleOfAFirstRun(t *testing.T) {
+	q := newQuotaTeam()
+	q.spend("ada", 3)
+	h, db := q.start(t, handoverConfig)
+	task := hubtest.SubmitDemo(t, h)
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "bob", "lin")
+}
+
+func TestChangesWaitWhenNobodyIsFree(t *testing.T) {
+	q := newQuotaTeam("Rename the helper.")
+	h, db := q.start(t, handoverConfig)
+	release := q.hold("lin")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 2)
+	// Another task fills the only place of bob.
+	leave := q.hold("bob")
+	releaseAda := q.hold("ada")
+	other := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, other.ID, 1)
+	third := hubtest.SubmitDemo(t, h)
+	if call := q.waitForCall(t, third.ID, 1); call.Member != "bob" {
+		t.Fatalf("the third task runs on %s, want bob", call.Member)
+	}
+	q.spend("ada", 3) // counts from the next call
+	releaseAda()
+	release()
+	paused := waitForPause(t, db, task.ID)
+	if want := q.clock.Now().Add(3 * time.Hour); paused.Reason != tasks.PauseProviderLimit || !paused.ResumeAt.Equal(want) {
+		t.Fatalf("paused task = %+v, want it to wait until %v", paused, want)
+	}
+	q.wantRan(t, task.ID, "ada", "lin", "ada")
+	// Bob ends the other task, so there is someone now.
+	leave()
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "lin", "ada", "bob", "lin")
+}
+
+func TestChangesStayWhenTheQuotaIsBackBeforeAnyoneIsFree(t *testing.T) {
+	q := newQuotaTeam("Rename the helper.")
+	h, db := q.start(t, handoverConfig)
+	release := q.hold("lin")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 2)
+	q.spend("ada", 1)
+	q.spend("bob", 5)
+	release()
+	waitForPause(t, db, task.ID)
+	q.clock.Advance(time.Hour)
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "lin", "ada", "bob", "ada", "lin")
+}
+
+// Bob keeps the changes although the quota of ada is back while bob works.
+func TestChangesDoNotBounceBack(t *testing.T) {
+	q := newQuotaTeam("Rename the helper.", "Add a test.")
+	h, db := q.start(t, handoverConfig)
+	release := q.hold("lin")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 2)
+	q.spend("ada", 1)
+	leave := q.hold("bob")
+	release()
+	q.waitForCall(t, task.ID, 4)
+	q.clock.Advance(2 * time.Hour)
+	hubtest.AwaitMaintenance()
+	leave()
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "lin", "ada", "bob", "lin", "bob", "lin")
+}
+
+func TestReviewerNeverGetsTheChanges(t *testing.T) {
+	// Both have the same role and may edit. Bob reviews because the work is from ada.
+	config := strings.Replace(handoverConfig, `"role":"reviewer","prompt":"Review."`, `"role":"implementer","cross_provider":true,"prompt":"Review."`, 1)
+	q := newQuotaTeam("Rename the helper.")
+	h, db := q.start(t, config)
+	release := q.hold("bob")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 2)
+	q.spend("ada", 1)
+	release()
+	waitForPause(t, db, task.ID)
+	q.wantRan(t, task.ID, "ada", "bob", "ada")
+	q.clock.Advance(time.Hour)
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "bob", "ada", "ada", "bob")
+}
+
+func TestCancelAroundAHandover(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		free bool // bob takes the changes before the cancel
+	}{{"while it waits", false}, {"while someone else has the changes", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			q := newQuotaTeam("Rename the helper.")
+			h, db := q.start(t, handoverConfig)
+			release := q.hold("lin")
+			task := hubtest.SubmitDemo(t, h)
+			q.waitForCall(t, task.ID, 2)
+			q.spend("ada", 1)
+			want := []string{"ada", "lin", "ada", "bob"}
+			if tt.free {
+				defer q.hold("bob")()
+			} else {
+				q.spend("bob", 1)
+			}
+			release()
+			q.waitForCall(t, task.ID, 4)
+			if !tt.free {
+				waitForPause(t, db, task.ID)
+			}
+			if err := h.Cancel(t.Context(), task.ID); err != nil {
+				t.Fatal(err)
+			}
+			hubtest.WaitForStatus(t, db, task.ID, tasks.Cancelled)
+			q.clock.Advance(2 * time.Hour)
+			hubtest.AwaitMaintenance()
+			q.wantRan(t, task.ID, want...)
+			if load := h.MemberLoad(); len(load) != 0 {
+				t.Errorf("places held after the cancel = %+v", load)
+			}
+		})
+	}
+}
+
+func TestHandoverSurvivesARestart(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// down changes the state while no daemon runs.
+		down func(*testing.T, *quotaTeam, *sqlite.Store, string)
+		want []string
+	}{
+		{"someone is free after the start", func(_ *testing.T, q *quotaTeam, _ *sqlite.Store, _ string) {
+			q.clock.Advance(2 * time.Hour) // the limit of bob ends
+		}, []string{"ada", "lin", "ada", "bob", "bob", "lin"}},
+		{"the task was already queued for someone else", func(t *testing.T, q *quotaTeam, db *sqlite.Store, id string) {
+			q.clock.Advance(2 * time.Hour)
+			if err := db.ReadyPaused(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"ada", "lin", "ada", "bob", "bob", "lin"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			q := newQuotaTeam("Rename the helper.")
+			dir := t.TempDir()
+			h, db, stop := q.open(t, dir)
+			if _, err := h.Publish(t.Context(), []byte(handoverConfig), "none", true); err != nil {
+				t.Fatal(err)
+			}
+			release := q.hold("lin")
+			task := hubtest.SubmitDemo(t, h)
+			q.waitForCall(t, task.ID, 2)
+			q.spend("ada", 5)
+			q.spend("bob", 2)
+			release()
+			waitForPause(t, db, task.ID)
+			q.wantRan(t, task.ID, "ada", "lin", "ada", "bob")
+			stop()
+
+			cold, err := sqlite.Open(filepath.Join(dir, "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.down(t, q, cold, task.ID)
+			if err := cold.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, db, _ = q.open(t, dir)
+			hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+			q.wantRan(t, task.ID, tt.want...)
+		})
+	}
+}
+
+// The first member has quota again before the last one that worked.
+func TestAnyMemberWithQuotaBackGoesOn(t *testing.T) {
+	q := newQuotaTeam("Rename the helper.")
+	dir := t.TempDir()
+	h, db, stop := q.open(t, dir)
+	if _, err := h.Publish(t.Context(), []byte(handoverConfig), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	release := q.hold("lin")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 2)
+	q.spend("ada", 2)
+	q.spend("bob", 5)
+	release()
+	waitForPause(t, db, task.ID)
+	q.clock.Advance(time.Hour)
+	waitForPause(t, db, task.ID)
+	q.wantRan(t, task.ID, "ada", "lin", "ada", "bob")
+	stop() // the limits come from the events of the task
+	_, db, _ = q.open(t, dir)
+	waitForPause(t, db, task.ID)
+	q.clock.Advance(time.Hour)
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "lin", "ada", "bob", "ada", "lin")
+}
+
+func TestRepairGoesToAnotherMember(t *testing.T) {
+	q := newQuotaTeam()
+	q.failChecks = 2 // the check runs again before the repair that another one does
+	h, db := q.start(t, handoverConfig)
+	release := q.hold("ada")
+	task := hubtest.SubmitDemo(t, h)
+	q.waitForCall(t, task.ID, 1)
+	q.spend("ada", 3) // counts from the next call, which is the repair
+	release()
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	q.wantRan(t, task.ID, "ada", "ada", "bob", "lin")
 }

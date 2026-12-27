@@ -241,11 +241,20 @@ func TestRoleStepAvoidsMemberPausedByAnEarlierTask(t *testing.T) {
 	}
 	hubtest.StartHub(t, h)
 	reviewers := strings.Replace(hubtest.TeamConfig, `,"cross_provider":true`, "", 1)
-	if _, err := h.Publish(t.Context(), []byte(reviewers), "none", true); err != nil {
+	// Sam joins the team after the first task, so sam never takes over from lin.
+	alone := strings.Replace(reviewers, `"sam":{"profile":"rev-b","role":"reviewer"`, `"sam":{"profile":"rev-b","role":"later"`, 1)
+	if alone == reviewers {
+		t.Fatal("sam is not in the team")
+	}
+	revision, err := h.Publish(t.Context(), []byte(alone), "none", true)
+	if err != nil {
 		t.Fatal(err)
 	}
 	first := hubtest.SubmitRoute(t, h)
 	hubtest.WaitForStatus(t, db, first.ID, tasks.Paused)
+	if _, err := h.Publish(t.Context(), []byte(reviewers), revision.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	second := hubtest.SubmitRoute(t, h)
 	hubtest.WaitForApprovals(t, db, 1)
 	want := []members.Skip{{Member: "lin", Reason: "provider_limit"}}

@@ -14,6 +14,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/members"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/models"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/output"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/prompts"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -292,9 +293,13 @@ func (r *TaskRun) runStep(ctx context.Context, step workflows.Step, index, fixAt
 	r.checked = output.CheckTiming{}
 	member := step.Profile
 	if step.Kind == workflows.StepAgent && step.Role != "" {
+		last := r.members.Assigned[index]
 		held, err := r.members.Hold(ctx, step, index)
 		if err != nil {
 			return workflows.StepEvidence{}, "", err
+		}
+		if last != "" && held != last && r.evidence.Cut == "" {
+			r.evidence.Cut = prompts.HandoverPreamble
 		}
 		member, step.Profile = held, r.Cfg.Team[held].Profile
 		step.CompletionStatus = r.Cfg.Profiles[step.Profile].MaxContinues > 0

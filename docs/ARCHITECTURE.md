@@ -194,6 +194,7 @@ When an agent reports that the provider usage limit is reached, the attempt ends
 
 - The task keeps its workspace and the provider session ID. It releases the slot, and the next queued task runs.
 - On each tick the dispatcher moves due quota-paused tasks to ready. They keep their original FIFO position and project reservation.
+- It also moves a paused task to ready before its time when another member of the role can take the step over. See [When a member runs out of quota](CONFIGURATION.md#when-a-member-runs-out-of-quota).
 - The retried attempt restarts the interrupted step on the changes already in the workspace, and tells an agent that can edit that they are there. It passes the stored session ID to an agent that keeps its conversations.
 - The resume time is stored and compared with the clock every second, so a pause outlives a restart, a sleep or a power cut.
 - Cancel works on a paused task.

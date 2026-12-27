@@ -19,6 +19,9 @@ const CutPreamble = "A previous run of this step was cut when the computer or th
 // LoginPreamble starts the prompt of a step that stopped because the provider asked for a login.
 const LoginPreamble = "A previous run of this step stopped because the provider asked for a login. " + ContinuePartial
 
+// HandoverPreamble starts the prompt of a step that another member of the team takes over.
+const HandoverPreamble = "Another member of your team worked on this step before, and you take it over. " + ContinuePartial
+
 // ContinuePartial tells an agent that part of the work is there.
 const ContinuePartial = "Continue the task from the partial changes already in this workspace. Inspect what has been done, preserve useful work, and follow the original instructions below.\n\n"
 
