@@ -233,5 +233,15 @@ for (const [lang, word, actionWord] of [["en", "Awaiting approval", "Review"], [
     assert.equal(cell.children[1].textContent, "31 min");
   }
 }
+const opened = [];
+Object.assign(context, {
+  openTask: (id) => opened.push(id), openBoardGroup: (group, ids) => opened.push([group, ...ids]),
+  noticeButton: (_key, act) => Object.assign(context.noticeAction(), {act}),
+});
+for (const ids of [["a"], ["a", "b"]]) {
+  const ready = ids.map((taskId) => ({kind: "ready", item: {kind: "ready"}, title: "Title", key: taskId, print: "1", taskId}));
+  context.cockpitDecisionRow(ready[0], false, ready).children[2].children[0].act();
+}
+assert.deepEqual(opened, ["a", ["needs", "a", "b"]]);
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/attention.js", "app/views/board.js", "app/views/cockpit.js")
 }

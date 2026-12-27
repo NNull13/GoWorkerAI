@@ -190,7 +190,8 @@ function cockpitDecisionRow(row, first, ready) {
   const facts = row.item.kind === "approval" ? approvalFacts(row) : "";
   if (facts) copy.append(element("p", "decision-facts numeric", facts));
   if (row.changed) copy.append(element("span", "changed", t("notices.changed")));
-  const action = isReady ? noticeButton("cockpit.decision.deliver", () => openBoardGroup("needs", ready.map(({ taskId }) => taskId))) : noticeAction(row, first);
+  const action = isReady ? noticeButton("cockpit.decision.deliver",
+    () => ready.length === 1 ? openTask(ready[0].taskId) : openBoardGroup("needs", ready.map(({ taskId }) => taskId))) : noticeAction(row, first);
   if (isReady) {
     action.setAttribute("aria-label", action.textContent + " · " + row.title);
     action.dataset.key = JSON.stringify(ready.map(({ taskId }) => taskId));

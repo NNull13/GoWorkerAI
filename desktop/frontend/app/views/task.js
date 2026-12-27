@@ -649,6 +649,9 @@ function renderDelivery(task) {
     yes.disabled = !daemonLive() || yes.dataset.invalid === "true";
   };
   typed.oninput = checkName;
+  typed.onkeydown = (event) => {
+    if (event.key === "Enter" && !event.isComposing) yes.click();
+  };
   checkName();
   open.onclick = () => {
     deliverConfirmTask = task.id;
