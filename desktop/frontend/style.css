@@ -1119,9 +1119,9 @@ body:has(.onboarding-card:not([hidden])) :is(#bell, #new-task-button, #hub-toggl
 .onboarding-map { margin: var(--s-5) 0; padding: var(--s-5) var(--s-3) var(--s-4); border: 1px solid var(--line-soft); border-radius: var(--r-m); background: var(--field); }
 .onboarding-map .flow-map-canvas { margin-inline: auto; }
 .onboarding-tools-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); width: 100%; }
-.onboarding-step { display: grid; gap: 14px; }
+.onboarding-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .onboarding-folder { display: flex; flex-wrap: wrap; gap: 8px; }
-.onboarding-folder input { flex: 1 1 260px; }
+.onboarding-folder input { flex: 1 1 260px; min-width: 0; }
 .folders-place { display: flex; align-items: center; gap: 10px; }
 .folders-place code { min-width: 0; overflow-wrap: anywhere; font-size: var(--t-s); }
 .folders-place code:focus { outline: none; }
@@ -1148,14 +1148,14 @@ body:has(.onboarding-card:not([hidden])) :is(#bell, #new-task-button, #hub-toggl
 .project-card > details > summary { color: var(--muted); font-size: var(--t-s); }
 .project-card > details > .form-field { margin-top: 10px; }
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-#onboarding-sample-details { display: grid; gap: 14px; }
+#onboarding-sample-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 #onboarding-step-1 > .onboarding-map, #onboarding-sample-map { margin: 0; }
 .onboarding-header + .onboarding-form { margin-top: var(--s-4); }
 .onboarding-workflows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .onboarding-workflows li { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 8px; }
 .onboarding-workflows label { display: grid; }
 .onboarding-workflows small { color: var(--muted); }
-.onboarding-block { display: grid; justify-items: start; gap: 8px; }
+.onboarding-block { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; }
 .onboarding-block h3 { font-size: var(--t-xs); font-weight: 620; }
 .onboarding-providers { width: 100%; margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .onboarding-providers li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); color: var(--tone, var(--muted)); font-size: var(--t-s); }
@@ -1178,6 +1178,7 @@ body:has(.onboarding-card:not([hidden])) :is(#bell, #new-task-button, #hub-toggl
 .onboarding-member small { color: var(--muted); font-size: var(--t-xs); line-height: 1.35; }
 .onboarding-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
@@ -1187,6 +1188,7 @@ body:has(.onboarding-card:not([hidden])) :is(#bell, #new-task-button, #hub-toggl
   .template-grid { grid-template-columns: minmax(0, 1fr); }
   .onboarding-member { grid-template-columns: minmax(0, 1fr) 30px; }
   .onboarding-member-words { grid-column: 1 / -1; }
+  .onboarding-actions { justify-content: flex-start; }
 }
 
 .task-stop-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; flex: 1 1 260px; min-width: 0; color: var(--text); }
