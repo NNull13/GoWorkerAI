@@ -193,6 +193,44 @@ func TestBuildCacheWaitsWhileAnAgentWorks(t *testing.T) {
 	}
 }
 
+func TestBuildCacheOfTheChecksIsApart(t *testing.T) {
+	t.Parallel()
+	c := newCaches(t, testLimit)
+	agents, err := c.Files.BuildCache("repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, release, err := c.UseForChecks(t.Context(), "repo")
+	if err != nil || dir == agents || filepath.Dir(dir) != filepath.Dir(agents) {
+		t.Fatalf("UseForChecks = %q, %v; the agents have %q", dir, err, agents)
+	}
+	mine, theirs := filepath.Join(dir, "file"), filepath.Join(agents, "file")
+	writeAged(t, mine, 500, time.Hour)
+	writeAged(t, theirs, 500, time.Hour)
+	c.Trim(t.Context())
+	if !present(mine) || present(theirs) {
+		t.Fatalf("while a check runs: checks %t, agents %t; want only the cache in use", present(mine), present(theirs))
+	}
+	release()
+	c.Trim(t.Context())
+	if present(mine) {
+		t.Error("the cache of the checks has no limit")
+	}
+}
+
+func TestBuildCacheOfTheChecksRefusesALink(t *testing.T) {
+	t.Parallel()
+	c := newCaches(t, testLimit)
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(c.Files.Root, statedir.BuildCacheDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link(t, outside, filepath.Join(c.Files.Root, statedir.BuildCacheDir, statedir.CheckCacheName("repo")))
+	if dir, _, err := c.UseForChecks(t.Context(), "repo"); err == nil {
+		t.Fatalf("checks would compile into %s", dir)
+	}
+}
+
 func TestBuildCacheIsTrimmedBeforeAnAgentStarts(t *testing.T) {
 	t.Parallel()
 	c := newCaches(t, testLimit)

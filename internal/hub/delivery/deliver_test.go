@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
@@ -38,6 +40,8 @@ type deliverFixture struct {
 	gate bool
 	// noCheck publishes the project without a check.
 	noCheck bool
+	// ran hears of every step that runs, when it is set.
+	ran func(adapter string, step agents.Step)
 }
 
 func newDeliverFixture(t *testing.T, project, rails string) *deliverFixture {
@@ -51,6 +55,9 @@ func newDeliverFixture(t *testing.T, project, rails string) *deliverFixture {
 	f.Hub = hub.New(hub.Deps{Store: hubtest.OpenStore(t), StateDir: t.TempDir(), Specs: hubtest.Adapters(), Workspace: gitws.New(),
 		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
 			return hubtest.FuncAgent(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+				if f.ran != nil {
+					f.ran(name, step)
+				}
 				switch {
 				case name != checks.Adapter:
 					if f.work == "" {
@@ -140,6 +147,39 @@ func (f *deliverFixture) deliveryEvents(t *testing.T, id string) []tasks.Event {
 func (f *deliverFixture) branchExists(t *testing.T, branch string) bool {
 	t.Helper()
 	return hubtest.RecoveryGit(t, f.root, "branch", "--list", branch) != ""
+}
+
+func TestProjectCommandsHaveTheirOwnBuildCache(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, `,"setup":{"argv":["setup"]}`, "")
+	var mu sync.Mutex
+	caches := map[string][]string{}
+	f.ran = func(adapter string, step agents.Step) {
+		mu.Lock()
+		defer mu.Unlock()
+		caches[adapter] = append(caches[adapter], step.BuildCache)
+	}
+	hubtest.StartHub(t, f.Hub)
+	task := f.succeed(t)
+	if _, err := f.Deliver(t.Context(), task.ID, client.DeliverTaskRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// The delivery runs the setup and the check on the merged work.
+	if got := caches[checks.Adapter]; len(got) < 2 {
+		t.Fatalf("project commands = %q", got)
+	}
+	for _, cache := range caches[checks.Adapter] {
+		if filepath.Base(cache) != ".checks-repo" || filepath.Base(filepath.Dir(cache)) != statedir.BuildCacheDir {
+			t.Errorf("a project command compiles into %q", cache)
+		}
+	}
+	for adapter, got := range caches {
+		if adapter != checks.Adapter && slices.ContainsFunc(got, func(cache string) bool { return strings.Contains(cache, ".checks-") }) {
+			t.Errorf("an agent got the cache of the checks: %q", got)
+		}
+	}
 }
 
 func TestDeliver(t *testing.T) {

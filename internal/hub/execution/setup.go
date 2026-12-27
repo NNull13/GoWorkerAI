@@ -36,8 +36,13 @@ func (r *TaskRun) setUp(ctx context.Context, index int) error {
 	if err != nil {
 		return err
 	}
+	cache, release, err := r.Runner.Caches.UseForChecks(ctx, r.task.Project)
+	if err != nil {
+		return err
+	}
+	defer release()
 	started := r.Runner.Now()
-	result, err := agent.Run(ctx, agents.Step{Workspace: r.Tree.Path, LogPath: path, Timeout: command.Timeout}, nil)
+	result, err := agent.Run(ctx, agents.Step{Workspace: r.Tree.Path, LogPath: path, Timeout: command.Timeout, BuildCache: cache}, nil)
 	if err != nil {
 		return fmt.Errorf("setup of the workspace: %w", err)
 	}

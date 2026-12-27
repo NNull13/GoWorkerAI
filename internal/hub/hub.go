@@ -174,7 +174,8 @@ func New(deps Deps) *Hub {
 		Sessions: h.Sessions, Switch: h.Switch, CheckSlots: checkSlots, GitLock: git,
 	}
 	h.caches = &retention.BuildCaches{Files: h.files, Limits: h.retentionLimits, Off: deps.Uncertain}
-	h.Caches = h.caches
+	h.Runner.Caches = h.caches
+	h.Deliverer.Caches = h.caches
 	h.pruner = &retention.Pruner{Files: h.files, Store: db, Now: now, Limits: h.retentionLimits, Caches: h.caches}
 
 	if db != nil {

@@ -73,7 +73,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		argv, step.Workspace, len(step.Prompt), timeout))
 
 	o, err := process.Run(ctx, process.Spec{
-		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
+		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout, GoCache: step.BuildCache,
 		Stdout: c.Stdout(), Stderr: c.Stderr(),
 	})
 	if err != nil {

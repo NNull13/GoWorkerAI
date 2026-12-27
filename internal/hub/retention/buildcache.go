@@ -18,8 +18,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// BuildCaches keeps the build cache of each project within its limit. It never
-// removes files of a project while one of its agents works.
+// BuildCaches keeps the build caches of each project, that of its agents and
+// that of its checks, within the limit. It never removes files of a cache in use.
 //
 // Agents write these folders, so they may hold links made to reach other files.
 // Everything here goes through os.Root and never follows a link.
@@ -32,12 +32,12 @@ type BuildCaches struct {
 	Off bool
 
 	mu       sync.Mutex
-	projects map[string]*projectCache // guarded by mu
+	projects map[string]*projectCache // by the name of the folder, guarded by mu
 }
 
 type projectCache struct {
-	mu     sync.Mutex
-	agents int // that work now, guarded by mu
+	mu    sync.Mutex
+	users int // agents or checks that run now, guarded by mu
 }
 
 // cacheFile is anything in a cache that is not a folder.
@@ -48,22 +48,34 @@ type cacheFile struct {
 	modTime time.Time
 }
 
-// Use trims the cache of the project, unless one of its agents already works,
+// Use trims the cache of the agents of the project, unless one already works,
 // and marks that one more does until release is called.
 func (c *BuildCaches) Use(ctx context.Context, project string) (release func()) {
 	limit := c.limit(ctx)
 	p := c.project(project)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.agents == 0 && limit > 0 {
+	if p.users == 0 && limit > 0 {
 		c.clean(ctx, project, limit, limit/5*4)
 	}
-	p.agents++
+	p.users++
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		p.agents--
+		p.users--
 	}
+}
+
+// UseForChecks is Use for the checks of a project, whose cache it returns. A nil
+// BuildCaches leaves the checks the cache of the user.
+func (c *BuildCaches) UseForChecks(ctx context.Context, project string) (dir string, release func(), err error) {
+	if c == nil {
+		return "", func() {}, nil
+	}
+	if dir, err = c.Files.CheckCache(project); err != nil {
+		return "", nil, fmt.Errorf("build cache of the checks: %w", err)
+	}
+	return dir, c.Use(ctx, statedir.CheckCacheName(project)), nil
 }
 
 // Trim brings the cache of every idle project within the limit.
@@ -108,7 +120,7 @@ func (c *BuildCaches) cleanIdle(ctx context.Context, limit, target int64) {
 	for _, id := range ids {
 		p := c.project(id)
 		p.mu.Lock()
-		if p.agents == 0 {
+		if p.users == 0 {
 			c.clean(ctx, id, limit, target)
 		}
 		p.mu.Unlock()

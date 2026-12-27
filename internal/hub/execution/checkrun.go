@@ -58,8 +58,13 @@ func (s *StepRun) command(ctx context.Context, command workflows.Command, name s
 	if err != nil {
 		return workflows.StepEvidence{}, err
 	}
+	cache, release, err := s.Runner.Caches.UseForChecks(ctx, s.task.Project)
+	if err != nil {
+		return workflows.StepEvidence{}, err
+	}
+	defer release()
 	logPath := statedir.FreshLog(logs, name)
-	result, err := s.Stream.Run(ctx, agent, agents.Step{Workspace: s.Tree.Path, LogPath: logPath, Timeout: command.Timeout})
+	result, err := s.Stream.Run(ctx, agent, agents.Step{Workspace: s.Tree.Path, LogPath: logPath, Timeout: command.Timeout, BuildCache: cache})
 	if err != nil {
 		return workflows.StepEvidence{}, err
 	}

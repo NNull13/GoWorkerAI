@@ -262,7 +262,7 @@ func (w *Workshop) buildGo(ctx context.Context, path, dir, source string) ([]fun
 		"GOPROXY=off", "GOTOOLCHAIN=local", "GOFLAGS=", "GOWORK=off", "GOENV=off", "CGO_ENABLED=0", "GO111MODULE=on",
 	}
 	outcome, err := process.Run(ctx, process.Spec{
-		Argv: []string{path, "build", "-trimpath", "-ldflags=-s -w", "-o", "out/tool", "."}, Dir: dir, Env: env,
+		Argv: []string{path, "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", "out/tool", "."}, Dir: dir, Env: env,
 		GoCache: cmp.Or(w.Cache, filepath.Join(w.Dir, "cache")), Stdout: &out, Stderr: &out, Timeout: buildTimeout,
 	})
 	if err = errors.Join(err, outcome.Err()); err != nil {

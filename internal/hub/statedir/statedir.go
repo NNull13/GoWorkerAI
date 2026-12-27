@@ -24,7 +24,8 @@ const (
 	webhooks   = "webhooks"
 	secrets    = "secrets"
 	tools      = "tools"
-	// BuildCacheDir holds what the commands of the agents compile, by project.
+	// BuildCacheDir holds what is compiled for each project: one folder for the
+	// commands of its agents and another for the checks of the daemon.
 	BuildCacheDir = "build-cache"
 )
 
@@ -35,6 +36,10 @@ const PartialWork = "partial-work.diff"
 // SetupLog names the log of the setup command. A dot at the start keeps it apart
 // from the steps, whose IDs begin with a letter or a digit.
 const SetupLog = ".setup"
+
+// checkCache starts the name of the build cache of the checks. A dot keeps it
+// apart from the projects, whose IDs begin with a letter or a digit.
+const checkCache = ".checks-"
 
 // Dir is a state directory. An empty Root keeps no files.
 type Dir struct {
@@ -83,9 +88,27 @@ func (d Dir) WebhookKeys() string { return filepath.Join(d.Root, webhooks) }
 // commands compile, and returns its real path, which is what a sandbox compares.
 // Agents write it, so the checks of the daemon must never read it.
 func (d Dir) BuildCache(projectID string) (string, error) {
-	dir := filepath.Join(d.Root, BuildCacheDir, projectID)
+	return d.buildCache(projectID)
+}
+
+// CheckCacheName is the name that the build cache of the checks of a project has
+// in BuildCacheDir.
+func CheckCacheName(projectID string) string { return checkCache + projectID }
+
+// CheckCache is BuildCache for the checks of the daemon. No agent may write it.
+func (d Dir) CheckCache(projectID string) (string, error) {
+	return d.buildCache(CheckCacheName(projectID))
+}
+
+func (d Dir) buildCache(name string) (string, error) {
+	dir := filepath.Join(d.Root, BuildCacheDir, name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
+	}
+	if info, err := os.Lstat(dir); err != nil {
+		return "", err
+	} else if !info.IsDir() {
+		return "", fmt.Errorf("build cache %s is a link", dir)
 	}
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {

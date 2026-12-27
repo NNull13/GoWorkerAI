@@ -22,6 +22,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/guard"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/retention"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/slots"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -40,6 +41,7 @@ type Deliverer struct {
 	Guard      *guard.Guard
 	Switch     *autonomy.Switch
 	CheckSlots *slots.Pool
+	Caches     *retention.BuildCaches
 	GitLock    *sync.Mutex
 	// Stopping ends when the hub stops, and with it the deliveries of requests.
 	Stopping context.Context
@@ -381,6 +383,11 @@ func (h *Deliverer) checkMerged(ctx context.Context, d *delivery, commit string)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return err
 	}
+	cache, unuse, err := h.Caches.UseForChecks(ctx, d.task.Project)
+	if err != nil {
+		return err
+	}
+	defer unuse()
 	for _, command := range []workflows.Command{d.project.Setup, d.project.Check, d.project.Lint} {
 		if len(command.Argv) == 0 {
 			continue
@@ -393,7 +400,7 @@ func (h *Deliverer) checkMerged(ctx context.Context, d *delivery, commit string)
 		if d.Log, err = h.Files.Relative(logPath); err != nil {
 			return err
 		}
-		result, err := agent.Run(ctx, agents.Step{Workspace: path, LogPath: logPath, Timeout: command.Timeout}, nil)
+		result, err := agent.Run(ctx, agents.Step{Workspace: path, LogPath: logPath, Timeout: command.Timeout, BuildCache: cache}, nil)
 		if err != nil {
 			return fmt.Errorf("check the merged work: %w", err)
 		}

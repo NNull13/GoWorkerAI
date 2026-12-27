@@ -1149,7 +1149,7 @@ Each wake runs the step again in a new attempt and a fresh provider conversation
 
 ### Retention
 
-`build_cache_max_bytes` limits what the agents of each project compiled with Go. Above it, the daemon removes what was used longest ago, at each run and before an agent starts, but never while an agent of that project works.
+`build_cache_max_bytes` limits what was compiled with Go for each project, once for its agents and once for its checks. Above it, the daemon removes what was used longest ago, at each run and before an agent or a check starts, but never from a cache in use.
 
 The hub prunes old run data by itself: within a few minutes of the daemon starting and then every 24 hours. Each run removes what `goworker storage prune` removes with the same two limits, and skips the partial work that failed tasks saved, which can be the only copy of that work. Open, waiting, paused and interrupted tasks and the data of tasks still awaiting a decision are never touched. The daemon logs one line when a run removes something. A run never overlaps a manual prune: it waits for the next check.
 
@@ -1157,7 +1157,7 @@ The hub prunes old run data by itself: within a few minutes of the daemon starti
 retention:
   max_age: 720h        # default
   max_bytes: 5368709120 # default, 5 GiB
-  build_cache_max_bytes: 2147483648 # default, 2 GiB for each project; 0 for no limit
+  build_cache_max_bytes: 2147483648 # default, 2 GiB for the agents of each project and 2 GiB for its checks; 0 for no limit
 ```
 
 | Field | Default | Meaning |

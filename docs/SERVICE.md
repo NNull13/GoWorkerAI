@@ -21,9 +21,9 @@ With linger, the daemon starts at boot. Without it, the daemon starts at your fi
 
 The state directory holds the database, the logs and diffs of each task, and a workspace for each open task: a checkout of the project plus what its checks build. Workspaces take the most and go when the task ends. The daemon prunes step logs and diffs after 30 days or above 5 GiB by default. [Retention](CONFIGURATION.md#retention) changes that, and `goworker storage stats` shows their size.
 
-`build-cache` holds what the agents of each project compiled with Go. The daemon keeps it below 2 GiB for each project. It only saves time, so you can delete it when no task runs.
+`build-cache` holds what was compiled with Go for each project: `PROJECT` by its agents and `.checks-PROJECT` by its setup, checks and lint. The daemon keeps each below 2 GiB. It only saves time, so you can delete it when no task runs.
 
-Below 5 GiB of free space on that disk, `goworker inbox`, `status` and `doctor` warn. Below 2 GiB the daemon empties the build caches that no agent uses. If that is not enough, no new task starts. Running tasks finish, and the others start by themselves when there is room.
+Below 5 GiB of free space on that disk, `goworker inbox`, `status` and `doctor` warn. Below 2 GiB the daemon empties the build caches that nothing uses. If that is not enough, no new task starts. Running tasks finish, and the others start by themselves when there is room.
 
 With a full disk nothing already stored is lost.
 
