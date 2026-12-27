@@ -20,7 +20,11 @@ function renderConnection() {
   $("mode").dataset.state = state;
   $("mode-label").dataset.i18n = `header.${state}`;
   $("mode-label").textContent = t(`header.${state}`);
-  $("settings-daemon").textContent = state === "live" ? t("header.live") : text;
+  $("settings-daemon").dataset.tone = state === "offline" ? "red" : state === "live" ? "green" : "blue";
+  $("settings-daemon-label").textContent = t(`header.${state}`);
+  const settingsError = $("settings-daemon-error");
+  settingsError.hidden = state !== "offline";
+  settingsError.textContent = state === "offline" ? text : "";
   $("load-notice").hidden = state === "live";
   $("load-notice").classList.toggle("is-offline", state === "offline");
   // The window tries again every second: writing the same text would announce it each time.
@@ -40,6 +44,8 @@ const MAX_AUTONOMY_REASON_BYTES = 200;
 // The settings drawer offers the autonomy switch: pause it with an optional reason, or resume it.
 // Pausing stops what starts by itself; tasks already running go on.
 function renderAutonomySettings(pause) {
+  $("settings-autonomy-state").dataset.tone = pause ? "amber" : "green";
+  $("settings-autonomy-label").textContent = t(pause ? "hub.heading" : "autonomy.enabled");
   $("settings-autonomy-text").textContent = t(pause ? "autonomy.paused_text" : "autonomy.running_text");
   $("autonomy-reason-field").hidden = Boolean(pause);
   const toggle = $("autonomy-toggle-button");
@@ -98,7 +104,7 @@ function renderHub(snapshot) {
       setFeedback(t("settings.copy_failed"), "red");
     }
   };
-  $("snapshot-time").replaceChildren(timestamp(snapshot.at));
+  patchChildren($("snapshot-time"), [timestamp(snapshot.at)]);
 }
 
 // Pause all and Resume live in the header. While the hub runs, that button is enough; the cockpit

@@ -51,11 +51,21 @@ function toolStates({ on, changed }) {
 function toolRow(item) {
   const uses = toolUses(item.name).map(([, who]) => who);
   const note = item.unread ? t("tools.state.unread") : uses.length ? t("tools.used", { who: uses.join(", ") }) : t("tools.unused");
+  const states = toolStates(item);
+  states[0].append(icon(item.on ? "done" : "code"));
+  states[1]?.append(icon("alert"));
   const row = build("button", { type: "button", className: "tool-row", "data-tool": item.name },
     toolIcon(item),
-    build("span", { className: "tool-words" }, build("span", { className: "tool-name" }, item.name, item.outside && build("span", { className: "tool-outside" }, t("tools.outside"))), item.text && build("small", {}, item.text)),
-    build("span", { className: "tool-end" }, build("span", { className: "tool-states" }, toolStates(item)), build("small", {}, note)));
-  row.onclick = () => (item.fn ? openTool(item.name) : openConnection(item.tool, row));
+    build("span", { className: "tool-words" },
+      build("span", { className: "tool-identity" },
+        build("span", { className: "tool-name" }, item.name),
+        build("span", { className: "tool-states" }, states),
+        item.outside && build("span", { className: "tool-outside" }, t("tools.outside"))),
+      item.unread && build("small", { className: "tool-review" }, icon("alert"), note),
+      item.text && build("small", {}, item.text),
+      !item.unread && build("small", {}, note)),
+    icon("chevron"));
+  row.onclick = ({ currentTarget }) => (item.fn ? openTool(item.name) : openConnection(item.tool, currentTarget));
   return build("li", { "data-key": item.name }, row);
 }
 

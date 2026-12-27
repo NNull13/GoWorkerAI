@@ -251,7 +251,7 @@ function renderWorkflowTriggers() {
   for (const node of document.querySelectorAll(".card-triggers")) node.replaceWith(cardTriggersNode(node.dataset.workflow));
   const triggers = (currentTriggers ?? []).filter(({ workflow }) => currentConfig?.workflows?.[workflow])
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || a.id.localeCompare(b.id));
-  $("triggers-section").hidden = !Object.values(currentConfig?.workflows ?? {}).some(({ projects }) => projects?.length);
+  $("triggers-section").hidden = !currentConfig;
   $("triggers-empty").hidden = triggers.length > 0;
   $("triggers-list").replaceChildren(...triggers.map(triggerItem));
   if (label) $("panel-workflows").querySelector(`[aria-label="${CSS.escape(label)}"]`)?.focus({ preventScroll: true });

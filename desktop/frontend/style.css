@@ -821,9 +821,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .technical { padding: 12px 20px; grid-column: 1 / -1; }
 .technical .technical, .technical .audit { padding-inline: 0; }
 
-/* Workflows panel & cards */
-.workflows-heading { align-items: center; }
-.workflows-heading-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* Workflow and trigger lists */
+.workflows-heading-tools { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.workflows-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2); }
+#workflows-count { color: var(--muted); font-size: var(--t-xs); }
 .workflows-no-config {
   display: flex;
   flex-wrap: wrap;
@@ -832,50 +833,61 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   gap: 12px;
   padding: 6px 18px 20px;
 }
-.workflows-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
-  gap: 16px;
-}
-.workflow-card {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  padding: 16px;
+.workflows-grid, .triggers-list, .tools-panel > .tool-list {
+  padding: 0;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  transition: border-color .14s ease, background-color .14s ease;
+  border-radius: var(--r-m);
+  background: var(--surface);
+  list-style: none;
 }
-.workflow-card-item:hover { border-color: var(--line-strong); background: var(--surface); }
-.workflow-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.workflow-card-projects { overflow: hidden; color: var(--muted); font-size: var(--t-xs); text-overflow: ellipsis; white-space: nowrap; }
-.workflow-card-name { font-size: var(--t-l); font-weight: 680; color: var(--text); overflow-wrap: anywhere; }
-.card-triggers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: var(--s-3); border-top: 1px solid var(--line-soft); }
-.card-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-full); background: var(--raised); color: var(--soft); font: inherit; font-size: var(--t-xs); }
+.workflows-grid:empty, .triggers-list:empty, .tools-panel > .tool-list:empty { display: none; }
+.workflows-grid > * + *, .triggers-list > li + li, .tools-panel > .tool-list > li + li { border-top: 1px solid var(--line-soft); }
+.workflow-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr) minmax(0, 1.2fr) auto;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  overflow-wrap: anywhere;
+}
+.workflow-card-top { display: grid; gap: 2px; }
+.workflow-card-projects { color: var(--muted); font-size: var(--t-xs); }
+.workflow-card-name { font-size: var(--t-m); font-weight: 680; }
+.card-triggers { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.workflow-step { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px; border-radius: var(--r-s); background: var(--raised); color: var(--soft); font-size: var(--t-xs); }
+.workflow-step > .icon { flex: none; margin-top: 2px; width: 14px; height: 14px; color: var(--blue); }
+.card-trigger { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; max-width: 100%; min-height: 32px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--raised); color: var(--soft); font-size: var(--t-xs); text-align: left; }
 button.card-trigger { cursor: pointer; }
-button.card-trigger:hover { border-color: var(--line-strong); color: var(--text); }
-.card-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.card-trigger:hover { border-color: var(--line-strong); background: var(--overlay); }
+button.card-trigger:active { transform: translateY(1px); }
 .card-trigger .icon, .workflow-start-name .icon, .trigger-name .icon { flex: none; width: 14px; height: 14px; }
-.card-trigger.is-manual { padding: 0; border-color: transparent; background: none; color: var(--muted); }
-.card-trigger small { flex: none; }
-.card-trigger.is-paused small { color: var(--amber); }
-.card-trigger.has-error { border-color: var(--red-line, var(--red)); }
-.card-trigger.has-error small { color: var(--red); }
-.triggers-section { margin-top: var(--s-6); }
-.triggers-section > .queue-heading { padding-inline: 0; }
-.triggers-list { display: grid; gap: var(--s-2); margin: var(--s-3) 0 0; padding: 0; list-style: none; }
-.triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--s-4); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); }
+.card-trigger > span { flex: 1 1 9ch; min-width: 0; }
+.card-trigger.is-manual { padding: 0; min-height: 0; border: 0; background: none; color: var(--muted); }
+.card-trigger.is-paused { border-color: var(--amber-line); }
+.card-trigger.is-paused small, .workflow-start.is-paused .workflow-start-state { color: var(--amber); }
+.card-trigger.has-error { border-color: var(--red-line); }
+.card-trigger.has-error small, .workflow-start.has-error:not(.is-paused) .workflow-start-state { color: var(--red); }
+:is(.card-trigger.is-paused small, .workflow-start.is-paused .workflow-start-state)::before { content: "Ⅱ" / ""; margin-inline-end: var(--s-1); }
+:is(.card-trigger.has-error small, .workflow-start.has-error:not(.is-paused) .workflow-start-state)::before { content: "×" / ""; margin-inline-end: var(--s-1); }
+.triggers-section { margin: var(--s-5) 0 0; }
+.triggers-section > .queue-heading { padding: 0 0 var(--s-2); }
+.triggers-list { margin: 0; overflow-wrap: anywhere; }
+.triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); align-items: center; gap: 2px var(--s-4); padding: var(--s-3) var(--s-4); }
 .triggers-list .workflow-start-actions { grid-area: 1 / 2 / 3 / 3; margin: 0; }
 .triggers-list > .workflow-start > :nth-child(n + 4) { grid-column: 1 / -1; }
 .workflow-start-target { color: var(--muted); }
 .trigger-name { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
-@media (max-width: 760px) { .triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr); } .triggers-list .workflow-start-actions { grid-area: auto; margin-top: var(--s-2); } }
+@media (max-width: 880px) {
+  .workflow-card { grid-template-columns: minmax(0, 1fr) auto; }
+  .workflow-card-top { grid-column: 1; grid-row: 1; }
+  .workflow-card-actions { grid-column: 2; grid-row: 1; }
+  .workflow-step-list, .card-triggers { grid-column: 1 / -1; }
+  .triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr); }
+  .triggers-list .workflow-start-actions { grid-area: auto; margin-top: var(--s-2); }
+}
 .workflow-start { display: grid; gap: 2px 0; font-size: var(--t-s); }
 .workflow-start-name { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); align-items: center; color: var(--text); }
 .workflow-start-state { color: var(--muted); font-size: var(--t-xs); overflow-wrap: anywhere; }
-.workflow-start.is-paused .workflow-start-state { color: var(--amber); }
-.workflow-start.has-error .workflow-start-state { color: var(--red); }
 .workflow-start-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .workflow-start-actions .action-button { padding: 2px 8px; font-size: var(--t-xs); }
 .trigger-history { display: grid; margin: 6px 0 4px; padding: 0; list-style: none; border-block: 1px solid var(--line); max-height: 220px; overflow-y: auto; }
@@ -889,8 +901,16 @@ button.card-trigger:hover { border-color: var(--line-strong); color: var(--text)
 .task-origin { display: inline-flex; gap: 5px; align-items: baseline; color: var(--muted); font-size: var(--t-xs); }
 .task-origin-glyph { font-size: var(--t-xs); }
 .task-button .task-origin { display: flex; margin-top: 3px; }
-.workflow-card-actions { display: flex; gap: var(--s-2); }
-.workflow-card-actions > * { flex: 1; }
+.workflow-card-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+:is(.workflow-card-actions, .triggers-list) .action-button:disabled { opacity: 1; border-color: var(--line); background: var(--raised); color: var(--muted); transform: none; }
+.triggers-list :is(.trigger-history button, summary) { min-height: 32px; min-width: 32px; }
+@media (width < 520px) {
+  :is(.workflows-heading, .workflows-no-config, .workflows-panel > .project-notice, .workflows-grid, .triggers-list, .tools-panel > .queue-heading, .tools-empty) :is(button, summary) { min-height: 44px; min-width: 44px; }
+  .workflow-card-actions { justify-content: flex-end; }
+}
+@media (max-width: 360px) {
+  .workflow-card-actions { grid-column: 1 / -1; grid-row: auto; justify-content: flex-start; }
+}
 
 /* Template picker & YAML dialogs */
 .template-dialog, .yaml-dialog {
@@ -1340,19 +1360,57 @@ kbd {
 .ask-form textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--inset); color: var(--text); font: inherit; resize: vertical; }
 .ask-form textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
-.settings-drawer { width: min(420px, 100vw); }
-.settings-body { display: grid; gap: 28px; align-content: start; padding: 16px 20px; overflow-y: auto; }
-.settings-group { display: grid; gap: 8px; }
+.settings-drawer { --settings-target: 32px; width: min(460px, 100vw); }
+.settings-drawer .drawer-header { align-items: center; padding: var(--s-3) var(--s-5); }
+.settings-body { min-height: 0; gap: 0; padding: 0 var(--s-5); overscroll-behavior: contain; overflow-wrap: anywhere; }
+.settings-group { display: grid; gap: var(--s-2); min-width: 0; padding: var(--s-4) 0; }
+.settings-group + .settings-group { border-top: 1px solid var(--line); }
+.settings-group h3 { font-size: var(--t-m); font-weight: 660; color: var(--text); }
 .settings-form { display: grid; gap: 10px; }
-.settings-form > [hidden] { display: none; }
-.settings-form .drawer-advanced > .form-field { margin-top: 10px; }
-.settings-group .toggle-row { margin: 0; padding: 8px 0; border: 0; border-radius: 0; background: none; }
+.settings-body .settings-form { gap: var(--s-3); min-width: 0; }
+.settings-body :is(.field-error, #autonomy-reason-hint):empty { display: none; }
+.settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-1) var(--s-3); }
+.settings-group dt { color: var(--muted); font-size: var(--t-s); }
+.settings-group dd { min-width: 0; font-size: var(--t-s); }
+.settings-group dd:has(code) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.settings-disclosure > summary { padding: var(--s-1) 0; border-radius: var(--r-s); color: var(--soft); font-size: var(--t-s); font-weight: 640; line-height: calc(var(--settings-target) - 2 * var(--s-1)); }
+.settings-disclosure > summary::marker { color: var(--muted); }
+.settings-disclosure > summary h3 { display: inline; }
+.settings-disclosure[open] > :not(summary) { margin-top: var(--s-2); }
+.settings-group .toggle-row { margin: 0; padding: var(--s-1) 0; border: 0; border-radius: var(--r-s); background: transparent; }
 .settings-group .toggle-row + .toggle-row { border-top: 1px solid var(--line-soft); }
-.settings-group dl { display: grid; gap: 6px; }
-.settings-group dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
-.settings-group dt { color: var(--muted); font-size: var(--t-xs); }
-.settings-group dd { font-size: var(--t-s); }
-.settings-paused { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--amber-line); border-radius: 8px; background: var(--amber-bg); }
+.settings-group:has(> .toggle-row) { gap: 0; }
+.settings-group:has(> .toggle-row) h3 { margin-bottom: var(--s-2); }
+.settings-group :is(.toggle-row, summary, .role-workflow):hover { background: var(--hover); }
+.settings-body :is(.file-button, .settings-disclosure > summary, .toggle-row):active { background: var(--overlay); }
+.settings-body .toggle-row:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-drawer :is(button, summary, .file-button, .toggle-row, .role-workflow, .form-field input, .form-field select) { min-height: var(--settings-target); }
+.settings-drawer button { min-width: var(--settings-target); max-width: 100%; }
+.settings-drawer button:disabled { opacity: 1; background: var(--raised); color: var(--muted); transform: none; }
+.settings-body :is(.form-field :is(input, select), .project-card-head select) { width: 100%; min-width: 0; }
+.settings-body .project-card-head { grid-template-columns: minmax(0, 1fr) auto; }
+.settings-body .project-card-words { grid-column: 1 / -1; }
+.settings-body .project-card-head select { grid-area: auto; min-height: var(--settings-target); }
+.settings-body .segmented button:active, .settings-body .role-workflow:active { background: var(--overlay); }
+.settings-body input::placeholder { color: var(--muted); opacity: 1; }
+.settings-body .project-actions > [type="submit"] { margin-inline-start: auto; }
+.settings-body #commands-state { color: var(--green); }
+.settings-state { display: flex; align-items: baseline; gap: var(--s-2); font-size: var(--t-s); font-weight: 640; }
+.settings-state-mark { flex: 0 0 1em; text-align: center; }
+.settings-state[data-tone="green"] { color: var(--green); }
+.settings-state[data-tone="green"] .settings-state-mark::before { content: "✓"; }
+.settings-state[data-tone="blue"] { color: var(--blue); }
+.settings-state[data-tone="blue"] .settings-state-mark::before { content: "○"; }
+.settings-state[data-tone="amber"] { color: var(--amber); }
+.settings-state[data-tone="amber"] .settings-state-mark::before { content: "Ⅱ"; }
+.settings-state[data-tone="red"] { color: var(--red); }
+.settings-state[data-tone="red"] .settings-state-mark::before { content: "×"; }
+.settings-paused { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-2); border-radius: var(--r-s); background: var(--amber-bg); }
+@media (max-width: 519px) {
+  .settings-drawer { --settings-target: 44px; width: 100vw; }
+  .settings-drawer .drawer-header, .settings-body { padding-inline: var(--s-4); }
+  .settings-body .segmented button { min-width: var(--settings-target); }
+}
 
 .usage-dialog { width: min(640px, calc(100% - 2rem)); max-height: 80vh; padding: 16px 18px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .usage-dialog::backdrop { background: rgba(0, 0, 0, .75); }
@@ -1418,7 +1476,7 @@ button.flow-tag.is-branch:hover { border-color: var(--green); }
 @keyframes flow-run { to { stroke-dashoffset: -12; } }
 @keyframes flow-breathe { 50% { box-shadow: 0 0 0 6px rgba(159, 195, 255, .16); } }
 
-.template-card-flow, .workflow-card > .flow-map { display: block; width: 100%; padding-top: var(--s-2); }
+.template-card-flow { display: block; width: 100%; padding-top: var(--s-2); }
 .template-card-flow { margin-top: auto; }
 .template-card-flow > .flow-map { zoom: .84; }
 .template-card-blank { display: grid; place-items: center; width: 100%; min-height: 34px; margin-top: auto; border: 1px dashed var(--line-strong); border-radius: var(--r-m); color: var(--muted); font-size: 20px; line-height: 1; }
@@ -1521,7 +1579,7 @@ button.flow-tag.is-branch:hover { border-color: var(--green); }
 .action-primary:hover { background: var(--accent-hover); border-color: transparent; }
 .action-danger { border-color: var(--red-line); background: none; color: var(--red); }
 .action-danger:hover { background: var(--red-bg); border-color: var(--red); }
-.panel, .workflow-card, .board-card { box-shadow: var(--edge); }
+.panel, .board-card { box-shadow: var(--edge); }
 .template-dialog { max-width: 1080px; }
 @media (min-width: 721px) and (max-width: 980px) { .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .input-row-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .input-row-controls { grid-column: 1 / -1; } .input-row-controls .field-more { margin-left: auto; } .step-block.is-line { grid-template-columns: minmax(0, 1fr); } }
@@ -2014,14 +2072,24 @@ i.work-other { background: var(--line-strong); }
 }
 
 /* The tools: one list, a dialog to create one, and the editor of the ones made of code. */
-.tools-panel > .tool-list, .tools-empty { margin-top: var(--s-4); }
-.tool-list { display: grid; gap: var(--s-2); padding: 0; list-style: none; }
-.tool-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; width: 100%; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); box-shadow: var(--edge); color: var(--text); text-align: left; cursor: pointer; }
-.tool-row:hover { border-color: var(--line-strong); }
-.tool-words, .tool-end { display: grid; gap: 2px; min-width: 0; }
-.tool-end { justify-items: end; }
-.tool-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-weight: 650; }
-.tool-row small { color: var(--muted); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.tools-panel > .tool-list { margin: 0; }
+.tool-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); width: 100%; min-height: 50px; padding: var(--s-3) var(--s-4); border: 0; border-radius: inherit; background: none; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; transition: background-color var(--d-1); }
+.tool-list > li:first-child { border-radius: var(--r-m) var(--r-m) 0 0; }
+.tool-list > li:last-child { border-end-start-radius: var(--r-m); border-end-end-radius: var(--r-m); }
+.tool-row:hover { background: var(--raised); }
+.tool-row:active { background: var(--overlay); }
+.tool-row:focus-visible { outline-offset: -2px; }
+.tool-row > .icon { color: var(--muted); }
+.tool-words { display: grid; gap: 2px; min-width: 0; }
+.tool-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); }
+.tool-name { font-weight: 650; min-width: 0; }
+.tool-row small { color: var(--muted); font-size: var(--t-xs); }
+.tool-row .tool-review { display: flex; align-items: baseline; gap: var(--s-1); color: var(--amber); }
+.tool-review > .icon, .tool-row .tool-state > .icon { flex: none; width: 13px; height: 13px; }
+.tool-row .tool-state { padding: 0 6px; border-radius: var(--r-s); white-space: normal; }
+.tool-row .tool-state::before { content: none; }
+.tool-row .tool-state.is-draft { color: var(--blue); border-color: var(--blue-line); background: var(--blue-bg); }
+.tool-row .tool-outside { color: var(--soft); }
 .tool-outside { color: var(--amber); font-size: var(--t-xs); font-weight: 500; }
 .tool-outside:empty { display: none; }
 .tool-hint { color: var(--muted); font-size: var(--t-xs); }
@@ -2142,8 +2210,6 @@ i.work-other { background: var(--line-strong); }
 }
 @media (max-width: 560px) {
   .tool-dialog { width: 100vw; height: 100dvh; max-width: none; border: 0; border-radius: 0; }
-  .tool-row { grid-template-columns: auto minmax(0, 1fr); }
-  .tool-end { grid-column: 2; justify-items: start; }
   .tool-steps { order: 5; justify-content: space-between; width: 100%; margin: 0; }
   .tool-step { padding-inline: 4px; }
   .tool-head > .action-primary { margin-left: auto; }

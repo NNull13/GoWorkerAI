@@ -169,18 +169,14 @@ function buildMemberField(step) {
 
 function renderWorkflows() {
   const grid = $("workflows-grid");
-  const addCard = $("workflow-add-card");
   const newBtn = $("workflow-new-button");
   const empty = $("workflows-empty");
   const noConfig = $("workflows-no-config");
   const count = $("workflows-count");
-  if (!grid || !addCard) return;
-
-  for (const card of grid.querySelectorAll(".workflow-card-item")) {
-    card.remove();
-  }
+  if (!grid) return;
 
   $("workflows-loading").hidden = workflowsConfigLoaded || !$("workflows-error").hidden;
+  if (!workflowsConfigLoaded || currentConfig === null) patchChildren(grid, []);
   if (!workflowsConfigLoaded) return;
 
   if (currentConfig === null) {
@@ -202,17 +198,28 @@ function renderWorkflows() {
 
   const displayMap = profileDisplayMap(currentConfig);
 
-  for (const name of names) {
+  patchChildren(grid, names.map((name) => {
     const wf = workflowsMap[name] ?? {};
     const steps = Array.isArray(wf.steps) ? wf.steps : [];
     const projects = Array.isArray(wf.projects) ? wf.projects : [];
 
-    // The card says what the workflow is, what it does and what starts it. The rest is one click away.
     const card = element("article", "workflow-card workflow-card-item");
+    card.dataset.key = name;
     const top = element("div", "workflow-card-top");
-    top.append(element("h3", "workflow-card-name", name), element("span", "workflow-card-projects", projects.join(", ")));
+    top.append(element("h3", "workflow-card-name", name));
+    if (projects.length) top.append(element("span", "workflow-card-projects", projects.join(", ")));
     card.append(top);
-    if (steps.length > 0) card.append(flowMap(steps, { label: flowSentence(steps, displayMap), pathText: pathName }));
+    const flow = element("div", "workflow-step-list relay");
+    if (steps.length) {
+      flow.setAttribute("role", "img");
+      flow.setAttribute("aria-label", flowSentence(steps, displayMap));
+      for (const step of steps) {
+        const label = element("span", "workflow-step run");
+        label.append(icon(step.type), element("span", "", flowSentence([step], displayMap)));
+        flow.append(label);
+      }
+    }
+    card.append(flow);
     card.append(cardTriggersNode(name));
 
     const actions = element("div", "workflow-card-actions");
@@ -220,21 +227,21 @@ function renderWorkflows() {
     editBtn.type = "button";
     editBtn.dataset.editWorkflow = name;
     editBtn.setAttribute("aria-label", t("workflows.card.edit_workflow", { name }));
-    editBtn.addEventListener("click", () => openWorkflowEditor(name, null, editBtn));
+    editBtn.onclick = ({ currentTarget }) => openWorkflowEditor(name, null, currentTarget);
     const runBtn = element("button", "action-button workflow-run-button", t("workflows.card.run"));
     runBtn.type = "button";
     runBtn.dataset.needsDaemon = "";
     runBtn.disabled = !daemonLive();
     runBtn.setAttribute("aria-label", t("workflows.card.run_workflow", { name }));
-    runBtn.addEventListener("click", () => openNewTask(name, runBtn));
+    runBtn.onclick = ({ currentTarget }) => openNewTask(name, currentTarget);
     actions.append(runBtn, editBtn);
     card.append(actions);
 
-    grid.insertBefore(card, addCard);
-  }
+    return card;
+  }));
 }
 
-// flowSentence says a flow in words, for a screen reader.
+// flowSentence says what the workflow does in step order.
 function flowSentence(steps, displayMap) {
   return steps.map((step) => {
     if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
@@ -242,7 +249,7 @@ function flowSentence(steps, displayMap) {
     if (step.type === "tool") return step.tool || stepKindLabel("tool");
     if (step.type === "workflow") return sendWords(step.workflow, step.for_each);
     if (step.type !== "agent") return stepKindLabel(step.type);
-    return [stepKindLabel("agent"), (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile].filter(Boolean).join(" ");
+    return (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile || stepKindLabel("agent");
   }).join(", ");
 }
 

@@ -20,10 +20,12 @@ A new program. Version 1 was a framework of workers that called a language model
 - **Webhooks, ready to use.** In **Tools**, **Connect a service**, **Webhook** sends to Slack, Discord, n8n, Zapier or any address of yours: paste it, say what it is for and send a test. Members and workflow steps can use it, without code.
 - **The Cockpit** is for deciding: first what waits for you, failed or is ready to deliver, each with its reason and one button; then one row per task at work, the providers, and a flight log of what happened. You can hide the free members, the providers and the log. The bell keeps decisions apart from notices: postpone a decision, dismiss a notice, or send a delivery with conflicts back to the team.
 - **Tasks in lists.** The Tasks tab has four groups, with what needs you first and the finished ones folded. Each row says what to do or who works, and shows the steps by name. The page of a task puts the reason and the buttons together: your decision with the checks and the review, or why it failed with **Try again**.
+- **Settings at a glance.** The drawer puts connection and resume at the top, keeps Save with the project commands, and folds away connection details and setup sharing.
 - **The Team tab** shows one row per member with their role, provider, permissions, status and results. Select the status to open the current task or the results to see past work.
 - **The Providers tab** shows each provider's limits and when they renew, and the tokens by model for today, 7 or 30 days. It reads what the hub recorded and spends no tokens. `GET /usage` lists the same numbers in `models`.
 - **Quota at a glance.** For Claude Code, Codex and Antigravity, the Cockpit and `goworker limits` show how much of each usage window is used, when it renews and which members stop without it. Reading it uses no tokens.
 - **Triggers** start tasks on a schedule, when a branch gets commits, when a pull request opens, when a GitHub issue gets a label, when an email arrives, or from a script. You set them up inside each workflow.
+- **Workflows and Tools at a glance.** Workflow rows name the steps and what starts them, with the trigger overview below the list. Tool rows keep their status next to their name and show when code needs your review.
 - **Where it runs.** macOS and Linux, amd64 and arm64: as a service of your user, on another machine through SSH, in Docker and, experimental, in Kubernetes.
 
 ### Know before you use it

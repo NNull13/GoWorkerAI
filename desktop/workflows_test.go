@@ -652,15 +652,83 @@ const logic = require(process.argv[1]);
 Object.assign(context, {
   GoWorkerLogic: logic, workflowsConfigLoaded: true,
   currentConfig: logic.starterManifest({ start: "empty", projects: [{ root: "/work/shop", name: "shop" }] }),
+  patchChildren: (node, rows) => { node.children = rows; },
 });
-$("workflows-grid").querySelectorAll = () => [];
-$("workflows-grid").insertBefore = () => { throw new Error("an empty configuration has no workflow cards"); };
 load(context, process.argv[2]);
 vm.runInContext("renderWorkflows();", context);
+assert.equal($("workflows-grid").children.length, 0);
 assert.equal($("workflows-empty").hidden, false);
 assert.equal($("workflows-no-config").hidden, true);
 assert.equal($("workflow-new-button").hidden, false);
 `, "logic.js", "app/views/workflows.js")
+}
+
+func TestWorkflowRowsKeepTheirReadingOrder(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $, calls } = makeWindow();
+const run = () => vm.runInContext("renderWorkflows()", context);
+Object.assign(context, {
+  GoWorkerLogic: require(process.argv[1]),
+  workflowsConfigLoaded: true, currentConfig: null, daemonLive: () => false,
+  roleLabel: String, icon: (name) => ({ name }), cardTriggersNode: () => ({ className: "card-triggers" }),
+  openNewTask: (name, opener) => calls.push([name, opener]),
+});
+load(context, ...process.argv.slice(2, 4));
+context.patchChildren = (node, rows) => { node.children = rows; };
+context.openWorkflowEditor = (name, template, opener) => calls.push([name, template, opener]);
+run();
+assert.equal($("workflows-no-config").hidden, false);
+assert.equal($("workflow-new-button").hidden, true);
+
+context.currentConfig = { workflows: {
+  zeta: { projects: ["docs"] },
+  alpha: { projects: ["site"], steps: [{ type: "agent", role: "Writer" }, { type: "approval" }] },
+} };
+run();
+const grid = $("workflows-grid");
+assert.deepEqual(Array.from(grid.children, (row) => row.dataset.key), ["alpha", "zeta"]);
+const [title, steps, triggers, actions] = grid.children[0].children;
+assert.equal(title.children[0].textContent, "alpha");
+assert.equal(title.children[1].textContent, "site");
+assert.equal(steps.attributes.role, "img");
+assert.deepEqual(Array.from(steps.children, (step) => [step.children[0].name, step.children[1].textContent]), [
+  ["agent", "Writer"], ["approval", "workflows.step.kind.approval"],
+]);
+assert.equal(steps.className, "workflow-step-list relay");
+assert.equal(steps.children[0].className, "workflow-step run");
+assert.equal(steps.attributes["aria-label"], "Writer, workflows.step.kind.approval");
+assert.equal(triggers.className, "card-triggers");
+let [start, edit] = actions.children;
+assert.equal(start.disabled, true);
+assert.equal(edit.disabled, undefined);
+assert.deepEqual([start.tag, edit.tag, start.type, edit.type], ["button", "button", "button", "button"]);
+assert.equal(edit.dataset.editWorkflow, "alpha");
+assert.equal(start.dataset.needsDaemon, "");
+assert.equal(start.className, "action-button workflow-run-button");
+
+context.daemonLive = () => true;
+run();
+assert.equal($("workflows-no-config").hidden, true);
+assert.equal($("workflow-new-button").hidden, false);
+[start, edit] = grid.children[0].children[3].children;
+assert.equal(start.disabled, false);
+start.onclick({ currentTarget: start });
+edit.onclick({ currentTarget: edit });
+assert.deepEqual(calls, [["alpha", start], ["alpha", null, edit]]);
+
+const html = fs.readFileSync(process.argv[4], "utf8");
+assert.ok(html.indexOf('id="workflows-grid"') < html.indexOf('id="triggers-section"'));
+assert.doesNotMatch(html, /data-i18n="triggers.all.subtitle"/);
+assert.match(html, /id="workflow-add-card"[^>]* hidden>/);
+const css = fs.readFileSync(process.argv[5], "utf8");
+assert.match(css, /\.workflow-card-actions { grid-column: 2; grid-row: 1; }/);
+assert.match(css, /@media \(width < 520px\)\s*{[^{}]*\.workflows-grid[^{}]*{ min-height: 44px; min-width: 44px;/);
+assert.match(css, /\.card-trigger\.is-paused small,[^{}]*{ color: var\(--amber\); }/);
+assert.match(css, /\.card-trigger\.has-error small,[^{}]*{ color: var\(--red\); }/);
+assert.match(css, /\.card-trigger\.is-paused small,[^{}]*::before { content: "Ⅱ" \/ ""/);
+assert.match(css, /\.card-trigger\.has-error small,[^{}]*::before { content: "×" \/ ""/);
+`, "logic.js", "app/ui.js", "app/views/workflows.js", "index.html", "style.css")
 }
 
 // Whoever starts from Empty adds members, workflows and a project in any order, and the daemon takes

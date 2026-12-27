@@ -465,11 +465,10 @@
         <section id="panel-workflows" class="panel workflows-panel" role="tabpanel" aria-labelledby="tab-workflows" hidden>
           <div class="queue-heading team-heading workflows-heading">
             <div>
-              <h2 data-i18n="workflows.heading">Workflows</h2>
+              <div class="workflows-title"><h2 data-i18n="workflows.heading">Workflows</h2><p id="workflows-count"></p></div>
               <p class="team-subtitle" data-i18n="workflows.subtitle">Step-by-step recipes your team follows from task start to your review.</p>
             </div>
             <div class="workflows-heading-tools">
-              <p id="workflows-count"></p>
               <button type="button" id="workflow-new-button" class="action-button action-primary" data-i18n="workflows.new_button">+ New workflow</button>
             </div>
           </div>
@@ -485,19 +484,13 @@
             <span data-i18n="projects.connect_needed">Connect a project to start working</span>
             <button type="button" class="action-button" data-connect-project data-i18n="projects.connect">Connect a project</button>
           </div>
-          <div id="workflows-grid" class="workflows-grid" hidden>
-            <button type="button" id="workflow-add-card" class="workflow-card member-add-card">
-              <span class="add-card-icon" aria-hidden="true">+</span>
-              <span class="add-card-title" data-i18n="workflows.add.title">+ New workflow</span>
-              <span class="add-card-subtitle" data-i18n="workflows.add.subtitle">Start from a proven template or build a custom step-by-step workflow.</span>
-            </button>
-          </div>
+          <button type="button" id="workflow-add-card" class="action-button action-primary" data-i18n="workflows.new_button" hidden>+ New workflow</button>
 
+          <div id="workflows-grid" class="workflows-grid" hidden></div>
           <section id="triggers-section" class="triggers-section" aria-labelledby="triggers-heading" hidden>
             <div class="queue-heading">
               <div>
                 <h2 id="triggers-heading" data-i18n="triggers.all.heading">Triggers</h2>
-                <p class="team-subtitle" data-i18n="triggers.all.subtitle">See what starts automatically. Add triggers inside each workflow.</p>
               </div>
             </div>
             <p id="triggers-empty" class="chip-empty" data-i18n="triggers.all.empty">No triggers yet. Open a workflow and add one in its graph.</p>
@@ -914,7 +907,28 @@
             <button type="button" id="settings-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
           </div>
           <div class="drawer-body settings-body">
-            <section class="settings-group" aria-labelledby="settings-lang-heading">
+            <section class="settings-group" aria-labelledby="settings-conn-heading">
+              <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>
+              <dl>
+                <div class="settings-row">
+                  <dt data-i18n="settings.state">Status</dt>
+                  <dd id="settings-daemon" class="settings-state"><span class="settings-state-mark" aria-hidden="true"></span><span id="settings-daemon-label"></span></dd>
+                </div>
+              </dl>
+              <p id="settings-daemon-error" class="field-error" hidden></p>
+              <div id="settings-paused" class="settings-paused" hidden>
+                <p class="settings-state" data-tone="amber"><span class="settings-state-mark" aria-hidden="true"></span><span data-i18n="settings.paused">Everything is paused.</span></p>
+                <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
+              </div>
+              <details class="settings-disclosure">
+                <summary data-i18n="settings.connection_details">Connection details</summary>
+                <dl>
+                  <div class="settings-row"><dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd></div>
+                  <div class="settings-row"><dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code> <button type="button" id="settings-copy-revision" class="action-button" data-i18n="settings.copy" hidden>Copy</button></dd></div>
+                </dl>
+              </details>
+            </section>
+            <section class="settings-group settings-row" aria-labelledby="settings-lang-heading">
               <h3 id="settings-lang-heading" class="cockpit-label" data-i18n="settings.language">Language</h3>
               <div class="segmented" role="group" data-i18n-aria-label="lang.group">
                 <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
@@ -923,25 +937,7 @@
             </section>
             <section id="settings-commands" class="settings-group" aria-labelledby="settings-commands-heading" hidden>
               <h3 id="settings-commands-heading" class="cockpit-label" data-i18n="projects.heading">Projects</h3>
-              <form id="commands-form" class="settings-form" novalidate>
-                <label id="commands-project-row" class="form-field"><span data-i18n="commands.project">Project</span><select id="commands-project"></select></label>
-                <label class="form-field"><span data-i18n="onboarding.setup_label">Command that installs dependencies</span><input id="commands-setup" class="mono" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="commands.setup_hint">Runs once before each task, in its own copy of the project.</small></label>
-                <label class="form-field"><span data-i18n="onboarding.check_label">Command that runs the tests</span><input id="commands-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="commands-tests"></label>
-                <p id="commands-tests" class="cockpit-note" aria-live="polite"></p>
-                <label id="commands-start-row" class="role-workflow" hidden><input id="commands-start" type="checkbox" checked><span id="commands-start-text"></span></label>
-                <details id="commands-advanced" class="drawer-advanced">
-                  <summary data-i18n="commands.advanced">More options</summary>
-                  <label class="form-field"><span data-i18n="commands.lint">Second command, when the tests pass</span><input id="commands-lint" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
-                  <label class="form-field"><span data-i18n="commands.minutes">Longest time for the tests, in minutes</span><input id="commands-minutes" type="number" min="1" max="1440"></label>
-                </details>
-                <p id="commands-state" class="cockpit-note" role="status"></p>
-                <p id="commands-error" class="field-error" role="alert"></p>
-                <div class="project-actions">
-                  <button type="submit" id="commands-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button>
-                  <button type="button" id="projects-remove" class="text-button" data-needs-daemon data-i18n="projects.remove">Take out of the team</button>
-                </div>
-              </form>
-              <details id="projects-add" class="drawer-advanced">
+              <details id="projects-add" class="settings-disclosure">
                 <summary data-i18n="projects.add">Add projects</summary>
                 <form id="projects-form" class="settings-form" novalidate>
                   <div class="form-field">
@@ -960,6 +956,24 @@
                   <div><button type="submit" id="projects-save" class="action-button action-primary" data-needs-daemon data-i18n="projects.save">Add to the team</button></div>
                 </form>
               </details>
+              <form id="commands-form" class="settings-form" novalidate>
+                <label id="commands-project-row" class="form-field"><span data-i18n="commands.project">Project</span><select id="commands-project"></select></label>
+                <label class="form-field"><span data-i18n="onboarding.setup_label">Command that installs dependencies</span><input id="commands-setup" class="mono" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="commands.setup_hint">Runs once before each task, in its own copy of the project.</small></label>
+                <label class="form-field"><span data-i18n="onboarding.check_label">Command that runs the tests</span><input id="commands-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="commands-tests"></label>
+                <p id="commands-tests" class="cockpit-note" aria-live="polite"></p>
+                <label id="commands-start-row" class="role-workflow" hidden><input id="commands-start" type="checkbox" checked><span id="commands-start-text"></span></label>
+                <details id="commands-advanced" class="settings-disclosure">
+                  <summary data-i18n="commands.advanced">More options</summary>
+                  <label class="form-field"><span data-i18n="commands.lint">Second command, when the tests pass</span><input id="commands-lint" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+                  <label class="form-field"><span data-i18n="commands.minutes">Longest time for the tests, in minutes</span><input id="commands-minutes" type="number" min="1" max="1440"></label>
+                </details>
+                <p id="commands-state" class="cockpit-note" role="status"></p>
+                <p id="commands-error" class="field-error" role="alert"></p>
+                <div class="project-actions">
+                  <button type="button" id="projects-remove" class="text-button" data-needs-daemon data-i18n="projects.remove">Take out of the team</button>
+                  <button type="submit" id="commands-save" class="action-button action-primary" data-needs-daemon data-i18n="triggers.save">Save</button>
+                </div>
+              </form>
             </section>
             <section class="settings-group" aria-labelledby="settings-notify-heading">
               <h3 id="settings-notify-heading" class="cockpit-label" data-i18n="settings.notifications">Notifications</h3>
@@ -982,7 +996,8 @@
             </section>
             <section class="settings-group" aria-labelledby="settings-autonomy-heading">
               <h3 id="settings-autonomy-heading" class="cockpit-label" data-i18n="settings.autonomy">Automatic actions</h3>
-              <p id="settings-autonomy-text"></p>
+              <p class="settings-state" id="settings-autonomy-state"><span class="settings-state-mark" aria-hidden="true"></span><span id="settings-autonomy-label"></span></p>
+              <p id="settings-autonomy-text" class="cockpit-note"></p>
               <div id="autonomy-reason-field" class="form-field">
                 <label for="autonomy-reason"><span data-i18n="autonomy.pause_reason">Note: why you pause them (optional)</span></label>
                 <input id="autonomy-reason" type="text" autocomplete="off" aria-describedby="autonomy-reason-hint">
@@ -992,6 +1007,7 @@
             </section>
             <section id="settings-webhooks" class="settings-group" aria-labelledby="settings-webhooks-heading" hidden>
               <h3 id="settings-webhooks-heading" class="cockpit-label" data-i18n="webhooks.heading">Requests from other programs</h3>
+              <p id="webhooks-state" class="settings-state" role="status" hidden><span class="settings-state-mark" aria-hidden="true"></span><span id="webhooks-state-label"></span></p>
               <form id="webhooks-form" class="settings-form" novalidate>
                 <label class="form-field"><span data-i18n="webhooks.reach">Who can start tasks</span>
                   <select id="webhooks-reach" aria-describedby="webhooks-hint">
@@ -1010,34 +1026,23 @@
                     <small class="field-hint" data-i18n="webhooks.public_hint">Any tunnel to this computer works. Tailscale Funnel needs an account and keeps the address, and only your computer can read what arrives. With cloudflared you need no account, but the address changes each time and Cloudflare can read what passes.</small>
                   </div>
                 </div>
-                <details id="webhooks-advanced" class="drawer-advanced">
+                <details id="webhooks-advanced" class="settings-disclosure">
                   <summary data-i18n="new.advanced">Advanced options</summary>
                   <label class="form-field"><span data-i18n="webhooks.port">Port</span><input id="webhooks-port" type="number" min="1024" max="65535" step="1" inputmode="numeric"></label>
                 </details>
-                <p id="webhooks-state" class="cockpit-note" role="status" hidden></p>
                 <p id="webhooks-error" class="field-error" role="alert"></p>
-                <div><button type="submit" id="webhooks-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button></div>
+                <div class="project-actions"><button type="submit" id="webhooks-save" class="action-button action-primary" data-needs-daemon data-i18n="triggers.save">Save</button></div>
               </form>
             </section>
             <section class="settings-group" aria-labelledby="settings-setup-heading">
-              <h3 id="settings-setup-heading" class="cockpit-label" data-i18n="setup.heading">Share your setup</h3>
-              <p class="cockpit-note" data-i18n="setup.hint">One file with your team, workflows, tools and skills, so that a teammate starts from it. Without keys, accounts or folders.</p>
-              <div class="project-actions">
-                <button type="button" id="setup-export" class="action-button" data-needs-daemon data-i18n="setup.export">Save to a file…</button>
-                <label class="action-button file-button"><span data-i18n="setup.import">Open a file…</span><input id="setup-file" type="file" accept=".json" class="sr-only"></label>
-              </div>
-            </section>
-            <section class="settings-group" aria-labelledby="settings-conn-heading">
-              <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>
-              <dl>
-                <div><dt data-i18n="settings.state">Status</dt><dd id="settings-daemon"></dd></div>
-                <div><dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd></div>
-                <div><dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code> <button type="button" id="settings-copy-revision" class="action-button" data-i18n="settings.copy" hidden>Copy</button></dd></div>
-              </dl>
-              <div id="settings-paused" class="settings-paused" hidden>
-                <p data-i18n="settings.paused">Everything is paused.</p>
-                <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
-              </div>
+              <details class="settings-disclosure">
+                <summary><h3 id="settings-setup-heading" data-i18n="setup.heading">Share your setup</h3></summary>
+                <p class="cockpit-note" data-i18n="setup.hint">One file with your team, workflows, tools and skills, so that a teammate starts from it. Without keys, accounts or folders.</p>
+                <div class="project-actions">
+                  <button type="button" id="setup-export" class="action-button" data-needs-daemon data-i18n="setup.export">Save to a file…</button>
+                  <label class="action-button file-button"><span data-i18n="setup.import">Open a file…</span><input id="setup-file" type="file" accept=".json" class="sr-only"></label>
+                </div>
+              </details>
             </section>
           </div>
         </dialog>

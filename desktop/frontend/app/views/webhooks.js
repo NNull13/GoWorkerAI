@@ -47,8 +47,10 @@ function renderWebhookState() {
   const { reach, listening, port, error } = currentWebhooks ?? {};
   const state = $("webhooks-state");
   state.hidden = !reach;
-  state.classList.toggle("field-error", Boolean(error));
-  state.textContent = !reach ? "" : error ? t("webhooks.state.error", { error }) : t(listening ? "webhooks.state.listening" : "webhooks.state.opening", { port });
+  state.dataset.tone = !reach ? "" : error ? "red" : listening ? "green" : "blue";
+  const label = $("webhooks-state-label");
+  const text = !reach ? "" : error ? t("webhooks.state.error", { error }) : t(listening ? "webhooks.state.listening" : "webhooks.state.opening", { port });
+  if (label.textContent !== text) label.textContent = text;
 }
 
 async function saveWebhookSettings(event) {

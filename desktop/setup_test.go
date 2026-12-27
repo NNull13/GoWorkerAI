@@ -73,3 +73,24 @@ assert.equal(context.setupKind("team", "dev", mine, theirs), "different");
 assert.equal(context.setupKind("skills", "tone", mine, theirs), "new");
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/setup.js")
 }
+
+func TestSetupCancelReturnsFocus(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $, focused } = makeWindow();
+load(context, process.argv[1]);
+context.initSetup();
+const dialog = $("setup-dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; dialog.onclose(); };
+for (const [opener, control] of [["setup-export", "setup-cancel"], ["setup-file", "setup-close"]]) {
+  vm.runInContext("setupForm = {};", context);
+  context.openSetup("title", "note", $(opener));
+  assert.equal(dialog.open, true);
+  $(control).dispatchEvent({type: "click"});
+  assert.equal(dialog.open, false);
+  assert.equal(focused.at(-1), $(opener));
+  assert.equal(vm.runInContext("setupForm", context), null);
+}
+`, "app/views/setup.js")
+}

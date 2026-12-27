@@ -629,18 +629,18 @@ assert.equal(byClass("path-toggle", card(path.uid))[0].attributes["aria-expanded
 byClass("path-toggle", card(path.uid))[0].onclick();
 assert.deepEqual([path.folded, byClass("decision-path-body", card(path.uid))[0].hidden], [true, true]);
 
-// A long workflow opens with the paths that have steps folded, and its card counts every step.
+// A long workflow opens with the paths that have steps folded, and its row names the paths.
 const long = Array.from({ length: 8 }, (_, index) => agent("s" + index, "reader"));
 const folded = (more) => flowPage(config([...more, { id: "route", type: "decision", paths: [{ name: "a", rules: rules("files", "contains", "x"), steps: [agent("in", "reader")] }] }]), "mail");
 same(folded(long).state.steps.at(-1).paths.map((some) => some.folded), [true, false]);
 same(folded(long.slice(2)).state.steps.at(-1).paths.map((some) => some.folded), [false, false]);
 const home = folded(long);
-const cards = [];
-Object.assign(home.$("workflows-grid"), { querySelectorAll: () => [], insertBefore: (node) => cards.push(node) });
-Object.assign(home.context, { workflowsConfigLoaded: true, daemonLive: () => true, cardTriggersNode: () => home.context.document.createElement("div") });
+Object.assign(home.context, { workflowsConfigLoaded: true, daemonLive: () => true, cardTriggersNode: () => home.context.document.createElement("div"),
+  patchChildren: (node, rows) => { node.children = rows; } });
 home.context.renderWorkflows();
-const words = home.all((node) => /^(badge tone-neutral|flow-tag)/.test(node.className), cards[0]).map((node) => node.textContent);
-assert.deepEqual(words, ["A", "Otherwise"], "the card draws both paths");
+const [cardRow] = home.$("workflows-grid").children;
+const [stepList] = home.byClass("workflow-step-list", cardRow);
+assert.match(stepList.children.at(-1).children[1].textContent, /A and Otherwise/, "the row names both paths");
 
 // Escape closes a menu and not the editor.
 const [menu] = byClass("card-menu", card(path.uid));

@@ -62,10 +62,10 @@ const button = (name) => panel().find((node) => node.tag === "button" && node.te
 func TestWebhookSettings(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`
-const {context, $} = makeWindow();
+const {context, $, focused} = makeWindow();
 const run = (code) => vm.runInContext(code, context);
-$("webhooks-state").classList = {toggle: () => {}};
-context.request = async () => ({reach: "computer", port: 8765, listening: false, error: "port 8765 cannot be opened"});
+let status = {};
+context.request = async () => status;
 context.setTimeout = () => {};
 vm.runInContext('let currentConfig = null;', context);
 load(context, process.argv[1]);
@@ -89,12 +89,21 @@ const save = () => run("saveWebhookSettings({preventDefault() {}})");
   await save();
   assert.equal(published.length, 0, "the internet needs the address of the tunnel");
   assert.equal($("webhooks-error").textContent, "webhooks.error.address");
+  assert.equal(focused.at(-1), $("webhooks-address"), "keyboard focus moves to the missing address");
 
   $("webhooks-reach").value = "computer";
   await save();
   assert.equal(published[0].webhooks.reach, "computer");
-  await run("loadWebhooks()");
-  assert.match($("webhooks-state").textContent, /webhooks.state.error.*cannot be opened/);
+  const rendered = async (next) => {
+    status = next;
+    await run("loadWebhooks()");
+    return [$("webhooks-state").hidden, $("webhooks-state").dataset.tone, $("webhooks-state-label").textContent];
+  };
+  const listening = {reach: "computer", port: 8765};
+  assert.deepEqual(await rendered(listening), [false, "blue", 'webhooks.state.opening{"port":8765}']);
+  assert.deepEqual(await rendered({...listening, error: "port cannot be opened"}), [false, "red", 'webhooks.state.error{"error":"port cannot be opened"}']);
+  assert.deepEqual(await rendered({...listening, listening: true}), [false, "green", 'webhooks.state.listening{"port":8765}']);
+  assert.deepEqual(await rendered({}), [true, "", ""], "turning requests off clears the old state");
 
   context.failure = {payload: {code: "CONFIG_INVALID", message: "INVALID_VALUE at webhooks.port: port must be 1024 to 65535"}};
   await save();

@@ -62,6 +62,8 @@ context.request = async (url) => {
   assert.ok(button(1, "triggers.pause"), "refresh shows the recovered trigger");
   run("currentTriggers = []; renderWorkflowTriggers();");
   assert.equal($("triggers-empty").hidden, false);
+  run("currentConfig.workflows = {}; renderWorkflowTriggers();");
+  assert.equal($("triggers-section").hidden, false);
 })().catch((error) => { console.error(error); process.exit(1); });
 
 const html = fs.readFileSync(process.argv[4], "utf8");
