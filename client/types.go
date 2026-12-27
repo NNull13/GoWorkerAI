@@ -16,6 +16,20 @@ type Revision struct {
 	Data           []byte            `json:"data"` // The daemon sends the canonical JSON bytes as a base64 string.
 }
 
+// ConfigDoctor contains the active revision and its project folder diagnostics.
+type ConfigDoctor struct {
+	Revision Revision        `json:"revision"`
+	Projects []ProjectDoctor `json:"projects"`
+}
+
+// ProjectDoctor is the result of checking access to a project's Git working tree.
+type ProjectDoctor struct {
+	Project string `json:"project"`
+	Folder  string `json:"folder"`
+	Status  string `json:"status"`
+	OK      bool   `json:"ok"`
+}
+
 // PublishConfigRequest contains the configuration and its publication condition.
 type PublishConfigRequest struct {
 	// Repin moves the tasks that the publication would stop to the new revision.

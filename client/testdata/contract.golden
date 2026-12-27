@@ -143,6 +143,9 @@ type ConfigChange.Secret bool json:"secret,omitempty"
 type ConfigChange.Thing string json:"thing"
 type ConfigChange.Within string json:"within,omitempty"
 type ConfigChange.Workflow string json:"workflow,omitempty"
+type ConfigDoctor struct
+type ConfigDoctor.Projects []ProjectDoctor json:"projects"
+type ConfigDoctor.Revision Revision json:"revision"
 type ConfigPreview struct
 type ConfigPreview.Active string json:"active"
 type ConfigPreview.Authority []string json:"authority"
@@ -387,6 +390,11 @@ type PauseResult struct
 type PauseResult.Paused bool json:"paused"
 type PreviewConfigRequest struct
 type PreviewConfigRequest.Config json.RawMessage json:"config"
+type ProjectDoctor struct
+type ProjectDoctor.Folder string json:"folder"
+type ProjectDoctor.OK bool json:"ok"
+type ProjectDoctor.Project string json:"project"
+type ProjectDoctor.Status string json:"status"
 type Provider struct
 type Provider.Auth string json:"auth"
 type Provider.ID string json:"id"

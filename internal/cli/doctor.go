@@ -14,12 +14,19 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 func doctor(ctx context.Context, deps Deps, c *client.Client, args []string) error {
-	cfg, err := loadDoctorCatalog(ctx, deps.Adapters, c, args)
+	cfg, projectRows, err := loadDoctorCatalog(ctx, deps.Adapters, c, args)
 	if err != nil {
 		return err
+	}
+	if projectRows == nil {
+		for _, project := range workspaces.DoctorProjects(ctx, cfg.Projects) {
+			project.Status += "; checked as the doctor user; daemon access may differ"
+			projectRows = append(projectRows, client.ProjectDoctor(project))
+		}
 	}
 	probes := make(map[string]AdapterProbe, len(cfg.Profiles))
 	// Without a daemon there is nothing to tell about its disk.
@@ -31,30 +38,37 @@ func doctor(ctx context.Context, deps Deps, c *client.Client, args []string) err
 		}
 	}
 	if outputOf(ctx).text {
-		return doctorTable(ctx, deps, cfg, probes, disk)
+		return doctorTable(ctx, deps, cfg, probes, disk, projectRows)
 	}
 	if disk != "" {
 		if err := printJSON(map[string]string{"warning": disk}); err != nil {
 			return err
 		}
 	}
+	var failed error
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
 		for _, profile := range perAdapter(cfg.Profiles[name]) {
 			line, err := DoctorProfileRow(ctx, deps, cfg, name, profile, probes)
 			if err != nil {
-				return fmt.Errorf("profile %s: %w", name, err)
+				failed = cmp.Or(failed, fmt.Errorf("profile %s: %w", name, err))
+				continue
 			}
 			if err := printJSON(line); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	for _, row := range projectRows {
+		if err := printJSON(row); err != nil {
+			return err
+		}
+	}
+	return failed
 }
 
 // doctorTable prints what doctor found as a table. A tool that does not answer
 // is a line of it, so that one run shows everything there is to fix.
-func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes map[string]AdapterProbe, disk string) error {
+func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes map[string]AdapterProbe, disk string, projectRows []client.ProjectDoctor) error {
 	var b strings.Builder
 	var failed error
 	warnings := make(map[string]bool)
@@ -76,6 +90,15 @@ func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes m
 		}
 	}
 	_ = w.Flush()
+	if len(projectRows) > 0 {
+		b.WriteString("\n")
+		projects := newTable(&b)
+		_, _ = fmt.Fprintln(projects, "PROJECT\tFOLDER\tSTATUS")
+		for _, row := range projectRows {
+			_, _ = fmt.Fprintf(projects, "%s\t%s\t%s\n", cell(row.Project), cell(row.Folder), row.Status)
+		}
+		_ = projects.Flush()
+	}
 	for _, warning := range slices.Sorted(maps.Keys(warnings)) {
 		b.WriteString("warning: " + cell(warning) + "\n")
 	}
@@ -101,26 +124,34 @@ func perAdapter(profile workflows.Profile) []workflows.Profile {
 
 // loadDoctorCatalog reads the named file or the published configuration. Before
 // the first publication, it reads the file of the current folder.
-func loadDoctorCatalog(ctx context.Context, adapters manifest.Adapters, c *client.Client, args []string) (workflows.Catalog, error) {
+func loadDoctorCatalog(ctx context.Context, adapters manifest.Adapters, c *client.Client, args []string) (workflows.Catalog, []client.ProjectDoctor, error) {
 	if len(args) == 1 {
-		return manifest.Load(args[0], adapters)
+		cfg, err := manifest.Load(args[0], adapters)
+		return cfg, nil, err
 	}
-	active, err := c.GetConfig(ctx)
+	active, err := c.DoctorConfig(ctx)
+	if errors.Is(err, client.ErrNotOffered) {
+		active.Revision, err = c.GetConfig(ctx)
+	} else if err == nil && active.Projects == nil {
+		return workflows.Catalog{}, nil, errors.New("daemon returned no project diagnostics")
+	}
 	if api, ok := errors.AsType[*client.APIError](err); isSocketDown(err) || ok && api.Code == codeNotFound {
 		why, code := "no configuration is published yet", 3
 		if !ok {
 			why, code = "the daemon is not running", 5
 		}
 		if _, statErr := os.Stat(DefaultManifestName); statErr != nil {
-			return workflows.Catalog{}, ExitError{Code: code, Message: why + "; write a configuration with goworker init, or name one: goworker doctor FILE"}
+			return workflows.Catalog{}, nil, ExitError{Code: code, Message: why + "; write a configuration with goworker init, or name one: goworker doctor FILE"}
 		}
 		fmt.Fprintf(os.Stderr, "%s; checking %s\n", why, DefaultManifestName)
-		return manifest.Load(DefaultManifestName, adapters)
+		cfg, loadErr := manifest.Load(DefaultManifestName, adapters)
+		return cfg, nil, loadErr
 	}
 	if err != nil {
-		return workflows.Catalog{}, err
+		return workflows.Catalog{}, nil, err
 	}
-	return manifest.Parse(active.Data, adapters)
+	cfg, parseErr := manifest.Parse(active.Revision.Data, adapters)
+	return cfg, active.Projects, parseErr
 }
 
 // DoctorProfileRow renders one profile diagnostic row for goworker doctor.

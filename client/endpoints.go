@@ -42,6 +42,11 @@ func (c *Client) GetConfig(ctx context.Context) (Revision, error) {
 	return call[Revision](ctx, c, http.MethodGet, "/config", nil, 0)
 }
 
+// DoctorConfig returns the active configuration and daemon-side project checks.
+func (c *Client) DoctorConfig(ctx context.Context) (ConfigDoctor, error) {
+	return call[ConfigDoctor](ctx, c, http.MethodGet, "/config/doctor", nil, 0)
+}
+
 // PublishConfig publishes a configuration if the expected revision matches.
 func (c *Client) PublishConfig(ctx context.Context, req PublishConfigRequest) (Revision, error) {
 	return call[Revision](ctx, c, http.MethodPost, "/config", req, MaxPublishConfigBytes)

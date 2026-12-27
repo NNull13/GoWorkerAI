@@ -9,7 +9,7 @@ First steps
 
 Set up
   init             Write a starter goworker.yaml in your repository
-  doctor           Check the agent CLIs and the configuration file
+  doctor           Check agent CLIs and project folders
   config           Check, compare, publish or show the configuration
   serve            Start the daemon in the foreground
   service          Install, remove or check the daemon as a user service

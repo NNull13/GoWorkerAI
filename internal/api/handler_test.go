@@ -635,3 +635,38 @@ func TestReportRoute(t *testing.T) {
 		t.Fatalf("missing task = %d: %s", missing.Code, missing.Body.String())
 	}
 }
+
+func TestDoctorConfigChecksActiveProjects(t *testing.T) {
+	t.Parallel()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	h := hub.New(hub.Deps{Store: db, Specs: manifest.Adapters{{Name: agents.Fake}}, StateDir: t.TempDir()})
+	handler := NewHandler(h, db, testOperatorToken)
+
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, operatorRequest(http.MethodGet, "/config/doctor", nil))
+	requireProblem(t, missing, http.StatusNotFound, "NOT_FOUND")
+
+	root := filepath.Join(t.TempDir(), "missing")
+	data := fmt.Appendf(nil, `{"apiVersion":"goworker/v1","projects":{"missing":{"root":%q}},"profiles":{"dev":{"adapter":"fake"}},"workflows":{"demo":{"projects":["missing"],"steps":[{"id":"work","type":"agent","profile":"dev"}]}}}`, root)
+	revision, err := db.Publish(t.Context(), "none", data, storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, operatorRequest(http.MethodGet, "/config/doctor", nil))
+	var result client.ConfigDoctor
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusOK || result.Revision.ID != revision.ID || len(result.Projects) != 1 {
+		t.Fatalf("unexpected response: %d %s", response.Code, response.Body.String())
+	}
+	project := result.Projects[0]
+	if project.Project != "missing" || project.Folder != root || project.OK || !strings.Contains(project.Status, "folder does not exist") {
+		t.Fatalf("unexpected project diagnostic: %+v", project)
+	}
+}

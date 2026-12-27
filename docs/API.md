@@ -170,6 +170,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | Method and path | Purpose | Token |
 | --- | --- | --- |
 | `GET /config` | Active revision. 404 when none. | `operate` |
+| `GET /config/doctor` | Active revision and project folder checks performed by the daemon. Returns `{revision, projects}`. Each project has `project`, `folder`, and `status` strings and an `ok` boolean that is true when all checks for the folder pass. 404 when no configuration is active. | `operate` |
 | `POST /config` | Publish `{expected, config, confirm?, repin?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required |
 | `POST /config/preview` | Say what publishing `{config}` would change. Changes nothing. See [Configuration preview](#configuration-preview). Body limit 2 MiB. | `operate` |
 | `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | `operate` |

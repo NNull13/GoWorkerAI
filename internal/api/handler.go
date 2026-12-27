@@ -83,6 +83,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 			value, err := s.reader.Active(r.Context())
 			respond(w, wireRevision(value), err)
 		}},
+		{"GET /config/doctor", operate, s.handleDoctor},
 		{"POST /config", person, patiently(s.handlePublish)}, // compiles the new tools
 		{"POST /config/preview", operate, s.handlePreview},   // reads and changes nothing
 		{"POST /decisions/try", operate, handleTryDecision},  // reads and changes nothing
@@ -188,6 +189,15 @@ func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.hub.Preview(r.Context(), req.Config)
 	respond(w, wirePreview(value), err)
+}
+
+func (s *server) handleDoctor(w http.ResponseWriter, r *http.Request) {
+	revision, projects, err := s.hub.DoctorConfig(r.Context())
+	result := client.ConfigDoctor{Revision: wireRevision(revision), Projects: make([]client.ProjectDoctor, 0, len(projects))}
+	for _, project := range projects {
+		result.Projects = append(result.Projects, client.ProjectDoctor(project))
+	}
+	respond(w, result, err)
 }
 
 func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {

@@ -590,12 +590,28 @@ func TestCLIContractSmoke(t *testing.T) {
 	}
 	requireCLIFailure(t, 4, "another configuration is published now: look at goworker config show", append(state, "config", "apply", manifestPath, "--expect", "none")...)
 
-	for _, args := range [][]string{append(state, "doctor"), append(state, "doctor", "--json"), append(offline, "doctor", manifestPath)} {
-		profile := cliJSON[map[string]string](t, args...)
+	for _, tt := range []struct {
+		args   []string
+		status string
+	}{
+		{append(state, "doctor"), "ok"},
+		{append(state, "doctor", "--json"), "ok"},
+		{append(offline, "doctor", manifestPath), "ok; checked as the doctor user; daemon access may differ"},
+	} {
+		stdout, _ := cliProcess(t, 0, tt.args...)
+		rows := strings.Split(strings.TrimSpace(stdout), "\n")
+		if len(rows) != 2 {
+			t.Fatalf("doctor %q rows = %q, want profile and project", tt.args, stdout)
+		}
+		profile := decodeCLIJSON[map[string]string](t, rows[0])
 		flags, hasFlags := profile["flags"]
 		if profile["profile"] != "fake" || profile["adapter"] != "fake" || profile["version"] != "built-in" ||
 			profile["access"] != "read_only" || profile["network"] != "false" || !hasFlags || flags != "" {
-			t.Fatalf("doctor %q output = %v", args, profile)
+			t.Fatalf("doctor %q output = %v", tt.args, profile)
+		}
+		project := decodeCLIJSON[client.ProjectDoctor](t, rows[1])
+		if project.Project != "sandbox" || project.Folder != d.repo || project.Status != tt.status || !project.OK {
+			t.Fatalf("doctor %q project = %+v", tt.args, project)
 		}
 	}
 
@@ -1074,8 +1090,12 @@ func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if got := len(strings.Split(strings.TrimSpace(out), "\n")); got != 3 {
-		t.Fatalf("doctor rows = %d, want 3:\n%s", got, out)
+	rows := strings.Split(strings.TrimSpace(out), "\n")
+	if len(rows) != 4 {
+		t.Fatalf("doctor rows = %d, want 4:\n%s", len(rows), out)
+	}
+	if project := decodeCLIJSON[client.ProjectDoctor](t, rows[3]); project.Project != "repo" || project.Folder != root {
+		t.Fatalf("doctor project = %+v", project)
 	}
 	calls, err := os.ReadFile(counter)
 	if err != nil {

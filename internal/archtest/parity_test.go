@@ -16,6 +16,7 @@ import (
 // is a decision and not an accident.
 var parityRoutes = map[string][]string{
 	"GET /config":                        {"GetConfig"},
+	"GET /config/doctor":                 {"DoctorConfig"},
 	"POST /config":                       {"PublishConfig"},
 	"POST /config/preview":               {"PreviewConfig"},
 	"POST /decisions/try":                {"TryDecision"},
@@ -97,6 +98,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /decisions/try": "goworker config try reads a decision from a file, without a daemon.",
 	},
 	"mcp": {
+		"GET /config/doctor":                 "Project diagnostics are for the operator.",
 		"GET /limits":                        "Subscription usage is shown to the operator in the window and CLI.",
 		"GET /config":                        "Not offered yet: an external coordinator cannot read the active configuration.",
 		"POST /config":                       humanOnly,
@@ -144,6 +146,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"GET /config/doctor":         "Project diagnostics are available through doctor.",
 		"POST /config/preview":       "Not offered yet: the window asks to confirm the changed authority, without the old and new values.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
