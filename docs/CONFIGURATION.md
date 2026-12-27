@@ -545,9 +545,12 @@ if the deadline is unknown. A provider-scoped refusal exhausts every model on
 that adapter. The hub chooses an available replacement using the profile's
 strategy and starts a new session in the same workspace with the original step
 prompt and a short instruction to continue from the partial changes. If every
-model is exhausted, the task waits until the earliest reset. Model choices
-survive a daemon restart. The hub relearns quota exhaustion from subsequent
-refusals after a restart.
+model is exhausted, the task waits until the earliest reset or until a usage
+reading after the refusal shows room in every applicable window of an eligible
+provider. While tasks wait, the hub reads each such provider at most once every
+ten minutes for automatic recovery. The readings use no tokens. If the same
+step pauses for quota again after an early resume, it waits for its scheduled
+renewal. Model choices and this retry rule survive a daemon restart.
 
 All models in `models` share the same adapter and permissions. Model lists
 and strategies are excluded from workflow authority. The fake adapter supports

@@ -82,11 +82,25 @@ func (h *Hub) schedule(parent context.Context, resume []string) {
 			delete(workers, task.ID)
 		}
 	}
+	var quotaCheck chan struct{}
 	maintain := func() {
 		if err := h.db.Expire(ctx, h.now()); err != nil && ctx.Err() == nil {
 			log.Printf("expire approvals: %v", err)
 		}
 		h.ResumeQuota(ctx)
+		select {
+		case <-quotaCheck:
+			quotaCheck = nil
+		default:
+		}
+		if quotaCheck == nil {
+			done := make(chan struct{})
+			quotaCheck = done
+			running.Go(func() {
+				defer close(done)
+				h.CheckQuotaRecovery(ctx)
+			})
+		}
 		h.WakeCoordinators(ctx)
 		if err := h.CleanupTerminal(ctx, workers); err != nil && ctx.Err() == nil {
 			log.Printf("cleanup terminal workspaces: %v", err)

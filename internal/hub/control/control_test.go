@@ -574,3 +574,58 @@ func TestPublishRechecksAdvancedTask(t *testing.T) {
 		t.Fatalf("move = %+v, %v", moved, err)
 	}
 }
+
+func TestRepinChecksQuotaOnPublishedRevision(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		used float64
+	}{
+		{name: "room", used: 8},
+		{name: "still full", used: 100},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := hubtest.OpenStore(t)
+			now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+			h := hub.New(hub.Deps{
+				Store: db, Specs: hubtest.Adapters(), Now: func() time.Time { return now },
+				Workspace: hubtest.StubWorkspace{}, StateDir: t.TempDir(), ProbeContext: ctx,
+				ProviderProbes: map[string]func(context.Context) agents.Connection{
+					"codex": func(context.Context) agents.Connection {
+						return agents.Connection{Installed: true, Auth: agents.AuthSignedIn}
+					},
+				},
+				LimitReaders: map[string]agents.LimitReader{
+					"codex": func(context.Context) (agents.Limits, error) {
+						return agents.Limits{Windows: []agents.LimitWindow{{UsedPercent: tt.used}}}, nil
+					},
+				},
+			})
+			hubtest.PublishConfig(t, h, hubtest.QuotaConfig)
+			hubtest.SubmitDemo(t, h)
+			task, err := db.Claim(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := now.Add(time.Hour)
+			if err := db.PauseTask(ctx, task.ID, task.AttemptID, deadline, "saved-session", tasks.PauseProviderLimit, storage.QuotaNotice{Provider: "codex"}); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Second)
+			got, err := h.Repin(ctx, task.ID)
+			if tt.used < 100 {
+				if err != nil || got.Status != tasks.Ready || got.SessionID != "saved-session" || got.Revision != task.Revision || got.Step != task.Step {
+					t.Fatalf("repinned = %+v, %v", got, err)
+				}
+				return
+			}
+			if !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), "100% used") || !strings.Contains(err.Error(), deadline.Format(time.RFC3339)) {
+				t.Fatalf("repin error = %v", err)
+			}
+			got, err = db.Get(ctx, task.ID)
+			if err != nil || got.Status != tasks.Paused || !got.ResumeAt.Equal(deadline) {
+				t.Fatalf("still waiting = %+v, %v", got, err)
+			}
+		})
+	}
+}

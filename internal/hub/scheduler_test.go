@@ -1137,3 +1137,50 @@ func TestRequestChangesDoesNotContinueAnotherProfileSession(t *testing.T) {
 		t.Fatalf("steps = %+v", steps)
 	}
 }
+
+func TestSchedulerResumesWhenAnAlternateRecovers(t *testing.T) {
+	db := hubtest.OpenStore(t)
+	clock := &hubtest.Clock{At: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)}
+	deadline := clock.Now().Add(time.Hour)
+	var primaryRuns, alternateRuns atomic.Int32
+	h := hub.New(hub.Deps{
+		Store: db, Now: clock.Now, Specs: hubtest.Adapters(), StateDir: t.TempDir(),
+		Workspace: hubtest.DeliveryWorkspace{StubWorkspace: hubtest.StubWorkspace{Diff: []byte("changed")}},
+		ProviderProbes: map[string]func(context.Context) agents.Connection{
+			"codex": func(context.Context) agents.Connection {
+				return agents.Connection{Installed: true, Auth: agents.AuthSignedIn}
+			},
+		},
+		LimitReaders: map[string]agents.LimitReader{
+			"codex": func(context.Context) (agents.Limits, error) {
+				clock.Advance(time.Second)
+				return agents.Limits{Windows: []agents.LimitWindow{{UsedPercent: 8}}}, nil
+			},
+		},
+		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+			cfg := fake.Config{Message: "done", SessionID: "sess"}
+			switch name {
+			case "fake":
+				primaryRuns.Add(1)
+				cfg.Quota = &agents.QuotaError{ResumeAt: deadline, Scope: agents.QuotaProvider}
+			case "codex":
+				if alternateRuns.Add(1) == 1 {
+					cfg.Quota = &agents.QuotaError{ResumeAt: deadline, Scope: agents.QuotaProvider}
+				}
+			}
+			return fake.New(cfg), nil
+		},
+	})
+	config := strings.Replace(hubtest.QuotaConfig, `{"adapter":"fake"}`, `{"adapter":"fake","alternates":[{"adapter":"codex"}],"adapter_strategy":"fallback"}`, 1)
+	hubtest.PublishConfig(t, h, config)
+	hubtest.StartHub(t, h)
+	task := hubtest.SubmitDemo(t, h)
+	hubtest.WaitForStatus(t, db, task.ID, tasks.Succeeded)
+	if primaryRuns.Load() != 1 || alternateRuns.Load() != 2 || !clock.Now().Before(deadline) {
+		t.Fatalf("primary runs = %d, alternate runs = %d, time = %v", primaryRuns.Load(), alternateRuns.Load(), clock.Now())
+	}
+	events, err := db.Events(t.Context(), task.ID, tasks.EventKind(tasks.Ready))
+	if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), storage.QuotaRecovered) {
+		t.Fatalf("early ready event = %+v, %v", events, err)
+	}
+}

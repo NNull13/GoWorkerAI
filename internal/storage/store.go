@@ -207,6 +207,10 @@ type Pauses interface {
 	RejectStart(ctx context.Context, id, reason string) error
 	// ActiveProviderQuotas projects active pauses by provider.
 	ActiveProviderQuotas(ctx context.Context, now time.Time) ([]ProviderQuota, error)
+	// QuotaWaits returns the active quota pauses, optionally for one task.
+	QuotaWaits(ctx context.Context, now time.Time, id string) ([]QuotaWait, error)
+	// ReadyQuota releases the matching pauses and records the reading in one transaction.
+	ReadyQuota(ctx context.Context, provider string, readAt time.Time, waits []QuotaWait) ([]string, error)
 	// DuePaused returns paused tasks whose resume time is at or before now.
 	DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error)
 	// LoginPaused returns paused tasks that wait for a provider login.

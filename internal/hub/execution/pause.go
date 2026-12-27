@@ -134,6 +134,17 @@ func (h *Runner) ResumeQuota(ctx context.Context) {
 	}
 }
 
+// CheckQuotaRecovery checks for early renewals without changing the timed resume path.
+func (h *Runner) CheckQuotaRecovery(ctx context.Context) {
+	released, _, err := h.Monitor.RecoverQuota(ctx, "")
+	if released {
+		h.Notify.Signal()
+	}
+	if err != nil && ctx.Err() == nil {
+		log.Printf("check provider quota recovery: %v", err)
+	}
+}
+
 // PlanQuotaMove says whether next can run the current step of a task now, and
 // which limits stay closed for it. It considers only choices execution can
 // actually assign. closeSpent adds the limits that only the caller knows.

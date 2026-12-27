@@ -926,3 +926,100 @@ func TestPauseQuotaWithoutResumeTimeWaitsForLogin(t *testing.T) {
 		t.Fatalf("login paused after ready = %+v, %v", waiting, err)
 	}
 }
+
+func TestQuotaRecoveryGuardSurvivesRestart(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "state.db")
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	openStore := func() *Store {
+		t.Helper()
+		conn, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		conn.SetMaxOpenConns(1)
+		db := &Store{db: conn, readDB: conn, now: func() time.Time { return now }}
+		if err := db.prepareSchema(ctx, path, migrations); err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	db := openStore()
+	task := claimTestTask(t, db)
+	deadline := now.Add(time.Hour)
+	pause := func(reason string) {
+		t.Helper()
+		notice := storage.QuotaNotice{Provider: "codex", Exhausted: []string{"codex", "claude"}, Limits: []storage.ProviderQuota{
+			{Provider: "codex", RenewsAt: deadline},
+			{Provider: "claude", RenewsAt: deadline.Add(time.Hour)},
+		}}
+		if err := db.PauseTask(ctx, task.ID, task.AttemptID, deadline, "session", reason, notice); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+	}
+	waits := func(guarded bool) []storage.QuotaWait {
+		t.Helper()
+		rows, err := db.QuotaWaits(ctx, now, task.ID)
+		if err != nil || len(rows) != 1 || rows[0].Guarded != guarded || len(rows[0].Limits) != 2 {
+			t.Fatalf("quota waits = %+v, %v", rows, err)
+		}
+		return rows
+	}
+	claim := func() {
+		t.Helper()
+		var err error
+		task, err = db.Claim(ctx)
+		if err != nil || task.SessionID != "session" {
+			t.Fatalf("claim = %+v, %v", task, err)
+		}
+	}
+	pause(tasks.PauseProviderLimit)
+	first := waits(false)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := db.ReadyQuota(cancelled, "claude", now, first); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled recovery = %v", err)
+	}
+	if ids, err := db.ReadyQuota(ctx, "claude", first[0].RefusedAt, first); err != nil || len(ids) != 0 {
+		t.Fatalf("released from old reading = %v, %v", ids, err)
+	}
+	if ids, err := db.ReadyQuota(ctx, "claude", now, first); err != nil || !slices.Equal(ids, []string{task.ID}) {
+		t.Fatalf("released from fresh reading = %v, %v", ids, err)
+	}
+	events, err := db.Events(ctx, task.ID, tasks.EventKind(tasks.Ready))
+	if err != nil || len(events) != 1 {
+		t.Fatalf("ready events = %+v, %v", events, err)
+	}
+	var event storage.QuotaRecovery
+	if err := json.Unmarshal(events[0].Data, &event); err != nil || event.Reason != storage.QuotaRecovered ||
+		event.Provider != "claude" || !event.ReadAt.Equal(now) || len(event.Limits) != 1 || event.Limits[0].Provider != "codex" {
+		t.Fatalf("ready evidence = %+v, %v", event, err)
+	}
+	claim()
+	pause(tasks.PauseRetryWindow)
+	if ids, err := db.ReadyQuota(ctx, "claude", now, first); err != nil || len(ids) != 0 {
+		t.Fatalf("released from stale pause = %v, %v", ids, err)
+	}
+	waits(true)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = openStore()
+	if ids, err := db.ReadyQuota(ctx, "claude", now, waits(true)); err != nil || len(ids) != 0 {
+		t.Fatalf("released guarded pause after reopen = %v, %v", ids, err)
+	}
+	now = deadline
+	due, err := db.DuePaused(ctx, now)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("due = %+v, %v", due, err)
+	}
+	if err := db.ReadyPaused(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	claim()
+	deadline = now.Add(time.Hour)
+	pause(tasks.PauseProviderLimit)
+	waits(false)
+}

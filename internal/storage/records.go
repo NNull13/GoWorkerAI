@@ -299,6 +299,8 @@ type QuotaNotice struct {
 	AttemptRevision         string
 	Provider, Reason, Model string
 	Exhausted               []string
+	// Limits holds the quota windows of the choices in an exhausted profile.
+	Limits []ProviderQuota
 	// Revision is the one a limit was checked against. The pause fails with
 	// ErrRepinStale if the task has another one by then.
 	Revision string
@@ -316,6 +318,27 @@ type ProviderQuota struct {
 	Provider, Model       string
 	ExhaustedAt, RenewsAt time.Time
 	Reason                string
+}
+
+// QuotaRecovered is the ready reason when a usage reading proves room.
+const QuotaRecovered = "quota_recovered"
+
+// QuotaWait identifies the exact pause a usage reading can release.
+type QuotaWait struct {
+	Task, Revision, Provider string
+	Event                    int64
+	RefusedAt, RenewsAt      time.Time
+	Limits                   []ProviderQuota
+	Guarded                  bool
+}
+
+// QuotaRecovery is the evidence recorded with an early ready event.
+type QuotaRecovery struct {
+	Reason   string          `json:"reason"`
+	Provider string          `json:"provider"`
+	ReadAt   time.Time       `json:"read_at"`
+	RenewsAt time.Time       `json:"resume_at"`
+	Limits   []ProviderQuota `json:"quotas,omitempty"`
 }
 
 // DispatchLimits sets the global slot limit and the project reservation limits.

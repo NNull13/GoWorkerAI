@@ -345,7 +345,18 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 		return tasks.Task{}, err
 	}
 	if active.ID == task.Revision {
-		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s already has the published configuration: give its member another provider first, or wait for the limit", id)
+		if task.Reason == tasks.PauseConfigChanged {
+			return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s already has the published configuration: give its member another provider first, or wait for the limit", id)
+		}
+		released, detail, err := h.Monitor.RecoverQuota(ctx, id)
+		if err != nil {
+			return tasks.Task{}, err
+		}
+		if !released {
+			return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s already has the published configuration: %s. Give its member another provider first, or wait until %s", id, detail, task.ResumeAt.Format(time.RFC3339))
+		}
+		h.Notify.Signal()
+		return h.Store.Get(ctx, id)
 	}
 	next, err := h.Catalogs.Catalog(active)
 	if err != nil {

@@ -310,3 +310,54 @@ func TestLimitsUnsafeClaudeStaysDisabled(t *testing.T) {
 		t.Fatalf("claude called %d times", calls.Load())
 	}
 }
+
+func TestQuotaReadingRequiresFreshUsageInEveryGroup(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		windows []agents.LimitWindow
+		err     error
+		old     bool
+		room    bool
+	}{
+		{name: "empty"},
+		{name: "unreadable", err: errors.New("unreadable")},
+		{name: "unsupported", err: agents.ErrLimitsUnsupported},
+		{name: "old", windows: []agents.LimitWindow{{UsedPercent: 8}}, old: true},
+		{name: "full", windows: []agents.LimitWindow{{UsedPercent: 100}}},
+		{name: "one group full", windows: []agents.LimitWindow{{Group: "a", UsedPercent: 8}, {Group: "b", UsedPercent: 100}}},
+		{name: "every group has room", windows: []agents.LimitWindow{{Group: "a", UsedPercent: 8}, {Group: "b", UsedPercent: 99.99}}, room: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+			refusedAt := now.Add(-time.Second)
+			if tt.old {
+				refusedAt = now
+			}
+			h := &Monitor{
+				Now: func() time.Time { return now }, ProbeContext: t.Context(),
+				Probes: map[string]func(context.Context) agents.Connection{"antigravity": limitsProbe},
+				LimitReaders: map[string]agents.LimitReader{
+					"antigravity": func(context.Context) (agents.Limits, error) {
+						return agents.Limits{Windows: tt.windows}, tt.err
+					},
+				},
+			}
+			reading, room, err := h.quotaReading(t.Context(), "antigravity", refusedAt, false)
+			got := room && reading.ReadAt.After(refusedAt)
+			if err != nil || got != tt.room {
+				t.Fatalf("reading = %+v, room = %t, error = %v", reading, got, err)
+			}
+		})
+	}
+}
+
+func TestQuotaReadingHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	h := &Monitor{}
+	if _, _, err := h.quotaReading(ctx, "codex", time.Time{}, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("quota reading error = %v", err)
+	}
+}

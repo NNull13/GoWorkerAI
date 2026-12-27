@@ -97,6 +97,7 @@ func (h *Chooser) ChooseModel(ctx context.Context, task tasks.Task, profile work
 
 	available := make([]workflows.Choice, 0, len(choices))
 	skipped := make([]string, 0, len(choices))
+	var limits []storage.ProviderQuota
 	var earliest providers.QuotaWindow
 	for _, choice := range choices {
 		window := providers.QuotaFor(windows, choice.Adapter, choice.Model)
@@ -105,6 +106,11 @@ func (h *Chooser) ChooseModel(ctx context.Context, task tasks.Task, profile work
 			continue
 		}
 		skipped = append(skipped, ChoiceName(profile, choice))
+		if window.Login == nil {
+			limits = append(limits, storage.ProviderQuota{
+				Provider: choice.Adapter, Model: choice.Model, RenewsAt: window.End, Reason: window.Reason,
+			})
+		}
 		if earliest.End.IsZero() || earliest.Login != nil && window.Login == nil ||
 			(earliest.Login == nil) == (window.Login == nil) && window.End.Before(earliest.End) {
 			earliest = window
@@ -115,7 +121,9 @@ func (h *Chooser) ChooseModel(ctx context.Context, task tasks.Task, profile work
 		return earliest.Login
 	}
 	if len(available) == 0 {
-		stream.Attempt.Quota = storage.QuotaNotice{Provider: cmp.Or(sticky.Adapter, profile.Adapter), Model: sticky.Model, Reason: earliest.Reason, Exhausted: skipped}
+		stream.Attempt.Quota = storage.QuotaNotice{
+			Provider: cmp.Or(sticky.Adapter, profile.Adapter), Model: sticky.Model, Reason: earliest.Reason, Exhausted: skipped, Limits: limits,
+		}
 		return &agents.QuotaError{ResumeAt: earliest.End, Message: "all configured models are exhausted"}
 	}
 

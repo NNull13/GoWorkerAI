@@ -28,13 +28,26 @@ type Run struct {
 
 // Restore reads the choices of earlier attempts.
 func (r *Run) Restore(ctx context.Context, db storage.Reader, task tasks.Task) error {
-	events, err := db.Events(ctx, task.ID, tasks.ModelSelected, tasks.ModelFallback, tasks.TaskRepinned)
+	events, err := db.Events(ctx, task.ID, tasks.ModelSelected, tasks.ModelFallback, tasks.TaskRepinned, tasks.EventKind(tasks.Ready))
 	if err != nil {
 		return err
 	}
 	r.chosen = make(map[stepProfile]providers.QuotaKey)
 	r.refusedBefore = make(map[stepProfile]bool)
 	for _, event := range events {
+		if event.Kind == tasks.EventKind(tasks.Ready) {
+			var ready storage.QuotaRecovery
+			if err := json.Unmarshal(event.Data, &ready); err != nil {
+				return err
+			}
+			if ready.Reason == storage.QuotaRecovered {
+				r.quotas = slices.DeleteFunc(r.quotas, func(quota storage.ProviderQuota) bool {
+					return quota.Provider == ready.Provider
+				})
+				r.quotas = append(r.quotas, ready.Limits...)
+			}
+			continue
+		}
 		if event.Kind == tasks.TaskRepinned {
 			var move struct{ Quotas []storage.ProviderQuota }
 			if err := json.Unmarshal(event.Data, &move); err != nil {

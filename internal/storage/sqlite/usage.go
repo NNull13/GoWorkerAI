@@ -281,6 +281,7 @@ func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time
 		}
 		if len(notice[0].Exhausted) > 0 {
 			fields["exhausted"] = notice[0].Exhausted
+			fields["limits"] = notice[0].Limits
 		}
 	}
 	var moved storage.QuotaNotice
@@ -361,7 +362,7 @@ func (s *Store) pause(ctx context.Context, id, attempt string, resumeAt time.Tim
 					return err
 				}
 			}
-			return readyRepinned(ctx, tx, task, ready, now)
+			return readyPaused(ctx, tx, task, map[string]string{"reason": ready}, now)
 		}
 		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.Paused), data, now)
 	})
@@ -449,10 +450,7 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 		case tasks.PauseBudget:
 			readyReason = "budget_reset"
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
-			return err
-		}
-		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": readyReason}, s.nowMillis())
+		return readyPaused(ctx, tx, task, map[string]string{"reason": readyReason}, s.nowMillis())
 	})
 }
 
@@ -500,25 +498,121 @@ func repinTask(ctx context.Context, tx *sql.Tx, task tasks.Task, revision string
 	if task.Reason != tasks.PauseConfigChanged {
 		reason = tasks.ReadyLimitSkipped
 	}
-	return readyRepinned(ctx, tx, task, reason, now)
+	return readyPaused(ctx, tx, task, map[string]string{"reason": reason}, now)
 }
 
-func readyRepinned(ctx context.Context, tx *sql.Tx, task tasks.Task, reason string, now int64) error {
+func readyPaused(ctx context.Context, tx *sql.Tx, task tasks.Task, fields any, now int64) error {
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", task.Seq); err != nil {
 		return err
 	}
-	return recordFields(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": reason}, now)
+	return record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Ready), data, now)
 }
 
-// ActiveProviderQuotas returns active single-model profile pauses for status reporting.
-func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]storage.ProviderQuota, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT COALESCE(json_extract(e.data, '$.provider'), u.provider, ''), COALESCE(json_extract(e.data, '$.model'), u.model, ''),
- COALESCE(json_extract(e.data, '$.quota_reason'), 'quota_limit'), e.created_at, t.resume_at, e.seq
+const quotaProvider = "COALESCE(json_extract(e.data, '$.provider'), u.provider, '')"
+
+const quotaPauses = `
  FROM tasks t INDEXED BY tasks_due_paused
  JOIN attempts a ON a.id = (SELECT id FROM attempts WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1)
  JOIN events e ON e.seq = (SELECT seq FROM events WHERE attempt_id=a.id AND kind='paused' AND ephemeral=0 ORDER BY seq DESC LIMIT 1)
  LEFT JOIN step_usage u ON u.attempt_id=a.id AND u.seq=(SELECT MAX(seq) FROM step_usage WHERE attempt_id=a.id)
- AND u.step = COALESCE((SELECT f.step FROM events f WHERE f.attempt_id=a.id AND f.kind='fix_attempt_started' AND f.seq < e.seq AND NOT EXISTS (SELECT 1 FROM events c WHERE c.attempt_id=a.id AND c.kind='fix_attempt_completed' AND c.seq > f.seq AND c.seq < e.seq) ORDER BY f.seq DESC LIMIT 1), e.step)
+ AND u.step = COALESCE((SELECT f.step FROM events f WHERE f.attempt_id=a.id AND f.kind='fix_attempt_started' AND f.seq < e.seq AND NOT EXISTS (SELECT 1 FROM events c WHERE c.attempt_id=a.id AND c.kind='fix_attempt_completed' AND c.seq > f.seq AND c.seq < e.seq) ORDER BY f.seq DESC LIMIT 1), e.step)`
+
+// QuotaWaits returns active provider waits, including exhausted profiles with alternatives.
+func (s *Store) QuotaWaits(ctx context.Context, now time.Time, id string) ([]storage.QuotaWait, error) {
+	query := `SELECT t.id, t.revision_id, ` + quotaProvider + `, e.seq, e.created_at, t.resume_at,
+		COALESCE(json_extract(e.data, '$.limits'), '[]'),
+		COALESCE((SELECT json_extract(r.data, '$.reason') = ?
+			FROM events r WHERE r.task_id = t.id AND r.step = t.step AND r.seq < e.seq AND r.kind = 'ready'
+			AND json_extract(r.data, '$.reason') IN (?, ?) ORDER BY r.seq DESC LIMIT 1), 0)
+		` + quotaPauses + `
+		WHERE t.status = 'paused' AND t.resume_at > ? AND t.reason IN ('provider_limit', 'retry_window')`
+	args := []any{storage.QuotaRecovered, storage.QuotaRecovered, tasks.ReadyQuotaElapsed, now.UnixMilli()}
+	if id != "" {
+		taskNum, err := parseID(taskPrefix, id)
+		if err != nil {
+			return nil, err
+		}
+		query += " AND t.id = ?"
+		args = append(args, taskNum)
+	}
+	rows, err := s.readDB.QueryContext(ctx, query+" ORDER BY t.id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var waits []storage.QuotaWait
+	for rows.Next() {
+		var wait storage.QuotaWait
+		var taskNum, refused, renews int64
+		var limits string
+		if err := rows.Scan(&taskNum, &wait.Revision, &wait.Provider, &wait.Event, &refused, &renews, &limits, &wait.Guarded); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(limits), &wait.Limits); err != nil {
+			return nil, fmt.Errorf("read quota windows of task %d: %w", taskNum, err)
+		}
+		wait.Task = formatID(taskPrefix, taskNum)
+		wait.RefusedAt, wait.RenewsAt = time.UnixMilli(refused).UTC(), time.UnixMilli(renews).UTC()
+		waits = append(waits, wait)
+	}
+	return waits, rows.Err()
+}
+
+// ReadyQuota moves matching pauses to ready through the usual transition.
+func (s *Store) ReadyQuota(ctx context.Context, provider string, readAt time.Time, waits []storage.QuotaWait) ([]string, error) {
+	var released []string
+	err := s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
+		now := s.nowMillis()
+		for _, wait := range waits {
+			if wait.Guarded || readAt.UnixMilli() <= wait.RefusedAt.UnixMilli() || wait.RenewsAt.UnixMilli() <= now {
+				continue
+			}
+			taskNum, err := parseID(taskPrefix, wait.Task)
+			if err != nil {
+				return false, err
+			}
+			task, err := getTask(ctx, tx, taskNum)
+			if err != nil {
+				return false, err
+			}
+			if task.Status != tasks.Paused || task.Revision != wait.Revision || !task.ResumeAt.Equal(wait.RenewsAt) ||
+				(task.Reason != tasks.PauseProviderLimit && task.Reason != tasks.PauseRetryWindow) {
+				continue
+			}
+			var event int64
+			if err := tx.QueryRowContext(ctx, "SELECT MAX(seq) FROM events WHERE task_id = ? AND kind = 'paused'", taskNum).Scan(&event); err != nil {
+				return false, err
+			}
+			if event != wait.Event {
+				continue
+			}
+			recovery := storage.QuotaRecovery{Reason: storage.QuotaRecovered, Provider: provider, ReadAt: readAt, RenewsAt: wait.RenewsAt}
+			for _, limit := range wait.Limits {
+				if limit.Provider != provider && limit.RenewsAt.UnixMilli() > now {
+					recovery.Limits = append(recovery.Limits, limit)
+				}
+			}
+			if err := readyPaused(ctx, tx, task, recovery, now); err != nil {
+				return false, err
+			}
+			released = append(released, wait.Task)
+		}
+		return len(released) > 0, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return released, nil
+}
+
+// ActiveProviderQuotas returns active single-model profile pauses for status reporting.
+func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]storage.ProviderQuota, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT `+quotaProvider+`, COALESCE(json_extract(e.data, '$.model'), u.model, ''),
+ COALESCE(json_extract(e.data, '$.quota_reason'), 'quota_limit'), e.created_at, t.resume_at, e.seq`+quotaPauses+`
  WHERE t.status='paused' AND t.reason <> 'budget' AND t.resume_at > ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli())
 	if err != nil {
 		return nil, err

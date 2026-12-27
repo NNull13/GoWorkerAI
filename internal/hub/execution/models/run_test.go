@@ -2,7 +2,9 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -42,5 +44,33 @@ func TestModelRunKeysRememberedModelByStepAndProfile(t *testing.T) {
 	}
 	if !run.refusedBefore[stepProfile{0, "writer"}] || run.refusedBefore[stepProfile{0, "reviewer"}] {
 		t.Errorf("refusedBefore = %v", run.refusedBefore)
+	}
+}
+
+func TestModelRunDiscardsOnlyRecoveredProviderLimits(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	codex := storage.ProviderQuota{Provider: "codex", RenewsAt: now.Add(time.Hour)}
+	claude := storage.ProviderQuota{Provider: "claude", RenewsAt: now.Add(time.Hour)}
+	move, err := json.Marshal(map[string]any{"quotas": []storage.ProviderQuota{codex}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := json.Marshal(storage.QuotaRecovery{Reason: storage.QuotaRecovered, Provider: "codex", Limits: []storage.ProviderQuota{claude}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := eventStore{events: []tasks.Event{
+		{Kind: tasks.TaskRepinned, Data: move},
+		{Kind: tasks.EventKind(tasks.Ready), Data: ready},
+	}}
+	var run Run
+	if err := run.Restore(t.Context(), db, tasks.Task{ID: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if limit := run.SavedLimit(workflows.Profile{Adapter: "codex"}, now); !limit.End.IsZero() {
+		t.Fatalf("recovered provider still closed: %+v", limit)
+	}
+	if limit := run.SavedLimit(workflows.Profile{Adapter: "claude"}, now); !limit.End.Equal(claude.RenewsAt) {
+		t.Fatalf("alternate limit = %+v, want %v", limit, claude.RenewsAt)
 	}
 }
