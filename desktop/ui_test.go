@@ -81,3 +81,14 @@ for (const [key, from, target] of [
 menu.onkeydown({key: "Escape", currentTarget: menu, preventDefault() {assert.fail("closed menu ate Escape");}});
 `, "app/ui.js")
 }
+
+func TestTaskDecisionOrder(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict"), fs = require("node:fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const ids = ["decision-panel", "decision-signals", "signal-evidence", "decision-context", "approval-section"];
+const positions = ids.map(id => html.indexOf('id="' + id + '"'));
+assert.ok(positions.every((position, i) => position >= 0 && (!i || position > positions[i-1])));
+`, "index.html")
+}

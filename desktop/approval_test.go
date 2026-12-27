@@ -24,7 +24,7 @@ for (const [name, workflow, revisions, max, hint, canRequest] of [
   vm.runInContext('let activeApproval = null, shownApprovalKey = null, currentSnapshot = {tasks: [task]}; renderApproval(approval)', context);
   const panel = $("decision-panel");
   assert.equal(panel.children.find((child) => child.className === "decision-why-person")?.textContent, hint, name + ": limit hint");
-  assert.equal(panel.children[0].children[2].children.some((child) => child.dataset.mode === "changes"), canRequest, name + ": request changes button");
+  assert.equal(panel.children[0].children[1].children.some((child) => child.dataset.mode === "changes"), canRequest, name + ": request changes button");
 }
 `, "logic.js", "app/ui.js", "app/views/approval.js")
 }
@@ -267,14 +267,69 @@ for (const [name, reason, active, hint, button] of [
   const { context, $ } = makeWindow();
   const sent = [];
   const events = new Map([["t_1", [{ kind: "member_assigned", data: { member: "ada" } }]]]);
-  Object.assign(context, { GoWorkerLogic: logic, taskEvents: events, loadTeam() {}, openTeamDrawer: (name) => sent.push(name), sendAction: (path) => sent.push(path), setInterval: () => 1, clearInterval() {}, timestamp: () => "", formatDate: () => "" });
+  Object.assign(context, { GoWorkerLogic: logic, taskEvents: events, icon: () => context.element("span"), loadTeam() {}, openTeamDrawer: (name) => sent.push(name), sendAction: (path) => sent.push(path), setInterval: () => 1, clearInterval() {}, timestamp: () => "", formatDate: () => "" });
   load(context, process.argv[2], process.argv[3]);
   context.task = { id: "t_1", status: "paused", reason, revision: "r1" };
   context.active = active;
   vm.runInContext("var quotaCountdownTimer = null, currentSnapshot = {hub: {revision: active}}; renderStopBanner(task)", context);
-  const [, text, action] = $("task-stop-banner").children;
+  const [stack, action] = $("task-stop-banner").children;
+  const text = stack.children[1];
   assert.equal(text?.textContent, hint, name);
   Promise.resolve(action?.onclick()).then(() => assert.equal(sent[0], button, name));
 }
+
 `, "logic.js", "app/ui.js", "app/views/task.js")
+}
+
+func TestFailedStepShowsOnlyAvailableOutput(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+(async () => {
+  for (const [reply, agent, count] of [
+    [{}, false, 0], [{status: "failed"}, false, 0],
+    [{status: "failed", unavailable: true}, false, 1],
+    [{status: "failed", output: "failure"}, false, 2],
+    [{status: "failed", output: "failure"}, true, 1],
+    [null, false, 1],
+  ]) {
+    const {context} = makeWindow();
+    Object.assign(context, {GoWorkerLogic: require(process.argv[1]), request: async () => { if (!reply) throw Error(); return reply; }});
+    load(context, process.argv[2], process.argv[3]);
+    context.errorText = () => "failed";
+    context.detail = context.element("div");
+    await vm.runInContext('loadFailedStep("t", detail, ' + agent + ')', context);
+    assert.equal(context.detail.children.length, count);
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+`, "logic.js", "app/ui.js", "app/views/approval.js")
+}
+
+func TestApprovalEvidenceRedrawAndStaleResponse(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+(async () => {
+  const {context, $} = makeWindow();
+  Object.assign(context, {rememberApprovalChanges() {}, setDecisionChecks() {}, renderWork() {}, appendField() {}, currentSnapshot: {tasks: []}});
+  load(context, process.argv[1], process.argv[2]);
+  Object.assign(context, {rememberApprovalChanges() {}, setDecisionChecks() {}, renderWork() {}, appendField() {}});
+  vm.runInContext('let activeApproval = {id:"a"}, shownApprovalKey = "a/1";', context);
+  context.review = context.element("div");
+  context.review.isConnected = true;
+  const result = {approval: {task_id:"t", state:"approved", subject:{evidence:[{step:"check", log:"log"}]}}};
+  context.request = async () => result;
+  await vm.runInContext('loadApprovalReview("a", review)', context);
+  assert.equal($("approval-evidence").children.length, 1);
+  assert.equal(context.review.children.length, 0);
+  await vm.runInContext('loadApprovalReview("a", review)', context);
+  assert.equal($("approval-evidence").children.length, 1);
+  let resolve;
+  context.request = () => new Promise(r => { resolve = r; });
+  const pending = vm.runInContext('loadApprovalReview("a", review)', context);
+  vm.runInContext('shownApprovalKey = "b/1"; activeApproval = {id:"b"}', context);
+  $("approval-evidence").replaceChildren();
+  resolve(result);
+  await pending;
+  assert.equal($("approval-evidence").children.length, 0);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+`, "app/ui.js", "app/views/approval.js")
 }

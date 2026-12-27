@@ -119,6 +119,26 @@
     return columns;
   }
 
+  function boardRowPresentation(group, task, item) {
+    if (group === "needs") {
+      const kind = item?.kind === "ready" ? "ready" : item ? inboxAlertKind(item) : task.integration?.state === "failed" ? "delivery" : taskStatus(task).replace(/^paused_/, "");
+      const verbs = { approval: "needs.do.review", decision_needed: "paths.choose", delivery: "needs.do.delivery", failed: "cockpit.alert.see_failure", interrupted: "cockpit.alert.see_failure", ready: "needs.do.deliver", login_required: "needs.do.login" };
+      const tone = kind === "ready" ? "green" : ["failed", "interrupted", "delivery"].includes(kind) ? "red" : "amber";
+      return { tone, icon: kind === "ready" ? "ship" : tone === "red" ? "failed" : "approval", textKey: item?.kind === "approval" || task.status === "awaiting_approval" ? "needs.do.review" : verbs[kind] ?? "cockpit.alert.open" };
+    }
+    if (group === "working") {
+      const waiting = task.status === "awaiting_approval";
+      return { tone: waiting || task.status === "paused" ? "amber" : "blue", icon: waiting ? "approval" : task.status === "paused" ? "pause" : "start", statusKey: taskStatus(task) };
+    }
+    if (group === "queued") return { tone: "neutral", icon: "schedule", textKey: "status.queued" };
+    const outcome = taskOutcome(task);
+    const looks = { working: ["blue", "start"], needs_you: ["amber", "approval"], to_deliver: ["green", "ship"], delivered: ["green", "done"], done: ["green", "done"], queued: ["neutral", "schedule"], paused: ["neutral", "pause"], rejected: ["red", "failed"], failed: ["red", "failed"], cancelled: ["neutral", "stop"] };
+    const failedDelivery = task.integration?.state === "failed";
+    const interrupted = task.status === "interrupted";
+    const [tone, icon] = failedDelivery || interrupted ? ["red", "failed"] : looks[outcome];
+    return { tone: isClosed(task) ? "neutral" : tone, icon, ...(interrupted && !failedDelivery ? { statusKey: "interrupted" } : { textKey: failedDelivery ? "delivery.failed" : `outcome.${outcome}` }) };
+  }
+
   // The words of a decision that the daemon fixes: its last path, and the field of the changed files.
   const elsePath = "else";
   const filesField = "files";
@@ -4779,6 +4799,7 @@
     usedReferences,
     stuckQueue,
     boardColumns,
+    boardRowPresentation,
     attention,
     returnTime,
     cabinStatus,

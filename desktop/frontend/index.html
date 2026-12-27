@@ -307,7 +307,7 @@
             <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
           </div>
         <div id="task-page" hidden>
-          <button type="button" id="task-back" class="back-button"><span aria-hidden="true">←</span> <span id="task-back-label" data-i18n="work.back.work">Back to the board</span></button>
+          <button type="button" id="task-back" class="back-button"><span aria-hidden="true">←</span> <span id="task-back-label" data-i18n="work.back.work">Back to Tasks</span></button>
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title">
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
@@ -325,16 +325,22 @@
               <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
             </header>
             <div class="task-answer">
-            <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
-            <div id="decision-signals" class="signals" hidden></div>
-            <div id="signal-evidence" class="signal-evidence" hidden></div>
-            <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
-            <section id="path-panel" class="decision-panel" aria-labelledby="path-title" hidden></section>
-            <div id="task-stop-banner" class="task-stop-banner" hidden></div>
-              <p id="task-reason" class="task-reason" hidden></p>
-              <div id="failed-step"></div>
-              <div class="answer-actions"><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button></div>
-              <div id="resolution-links" class="answer-actions"></div>
+              <div class="decision-box">
+                <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
+                <div id="decision-signals" class="signals" hidden></div>
+                <div id="signal-evidence" class="signal-evidence" hidden></div>
+                <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
+              </div>
+              <section id="path-panel" class="decision-panel" aria-labelledby="path-title" hidden></section>
+              <div class="task-stop">
+                <div class="task-stop-row">
+                  <div id="task-stop-banner" class="task-stop-banner" hidden></div>
+                  <p id="task-reason" class="task-reason" hidden></p>
+                  <div class="answer-actions"><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button></div>
+                  <div id="resolution-links" class="answer-actions"></div>
+                </div>
+                <div id="failed-step"></div>
+              </div>
               <div class="task-delivery" id="task-delivery" hidden>
                 <div class="delivery-words"><strong id="delivery-title"></strong><p id="integration-state" role="status" hidden></p></div>
                 <div class="answer-actions">
@@ -365,7 +371,7 @@
                 <div id="approval-detail"></div>
               </section>
               <section class="approval-section" id="work-section" aria-labelledby="work-heading" hidden>
-                <h3 id="work-heading" class="cockpit-label" data-i18n="review.changes">What changed</h3>
+                <div class="section-heading"><h3 id="work-heading" class="cockpit-label" data-i18n="review.changes">What changed</h3><span id="work-diff-summary" class="cockpit-note"></span></div>
                 <div id="task-work"></div>
               </section>
               <section class="approval-section story-section" id="story-section" aria-labelledby="story-heading" hidden>
@@ -392,6 +398,7 @@
               <ul id="task-decisions" class="task-decisions" data-i18n-aria-label="paths.heading" hidden></ul>
               <dl id="task-meta" class="task-meta"></dl>
               <dl id="task-technical-fields"></dl><div id="approval-subject"></div>
+              <div id="approval-evidence"></div>
                 <details id="task-report" class="technical task-report"><summary data-i18n="report.summary">Audit report</summary><div id="task-report-body" class="task-report-body"></div></details>
                 <details class="audit">
                   <summary><span data-i18n="events.summary">Event timeline</span> <span id="event-count"></span></summary>

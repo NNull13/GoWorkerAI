@@ -44,6 +44,7 @@ function renderApproval(approval) {
   $("decision-context").replaceChildren();
   $("decision-context").hidden = true;
   $("approval-subject").replaceChildren();
+  $("approval-evidence").replaceChildren();
   $("task-diff-summary").textContent = "";
   $("approval-status").replaceChildren();
   for (const id of ["decision-signals", "signal-evidence"]) {
@@ -88,15 +89,16 @@ function buildDecisionPanel(panel, approval) {
   const task = currentSnapshot?.tasks.find((item) => item.id === approval.task_id);
   const canRequestChanges = GoWorkerLogic.canRequestChanges(approval);
   const head = element("div", "decision-head");
+  const copy = element("div", "decision-head-copy");
   const title = element("h3", "decision-title", t("decision.title"));
   title.id = "decision-title";
-  head.append(title);
   const meta = element("span", "decision-meta");
   meta.append(t("approvals.expires"), " ", timestamp(approval.expires_at));
   if (approval.max_revisions > 0) {
     meta.append(" · ", t("approvals.revisions_used", { used: formatNumber(approval.revisions ?? 0), max: formatNumber(approval.max_revisions) }));
   }
-  head.append(meta);
+  copy.append(title, meta);
+  head.append(copy);
 
   const actions = element("div", "decision-actions");
   const make = (mode, labelKey, className, hotkey) => {
@@ -292,9 +294,9 @@ function diffLineText(line) {
 
 // renderWork shows what a task did: the change, file by file, and then the words of whoever did it.
 // A task that sent work to other workflows may change nothing itself.
-function renderWork(parent, work, task) {
-  $("task-diff-summary").textContent = "";
-  if (work.files?.length) renderChanges(parent, work.files);
+function renderWork(parent, work, task, summary = "task-diff-summary") {
+  $(summary).textContent = "";
+  if (work.files?.length) renderChanges(parent, work.files, summary);
   else parent.append(element("p", "empty", t(work.diff_unavailable ? "review.diff_unavailable" : sentChanges(task) ? "review.changes_in_sent" : "review.no_changes")));
   renderWords(work.summary);
 }
@@ -329,7 +331,7 @@ async function loadTaskWork(task, key) {
     if (!task.delivery) work.diff_unavailable = false;
     if (!work.files?.length && !work.summary && !task.delivery) return;
     detail.replaceChildren();
-    renderWork(detail, work, task);
+    renderWork(detail, work, task, "work-diff-summary");
   } catch (error) {
     if (shownWorkKey !== key) return;
     detail.replaceChildren(element("p", "empty", errorText(error, "errors.work_failed")), retryButton(() => loadTaskWork(task, key)));
@@ -338,10 +340,11 @@ async function loadTaskWork(task, key) {
 }
 
 async function loadApprovalReview(id, review) {
+  const key = shownApprovalKey;
   review.textContent = t("review.loading");
   try {
     const detail = await request(`./approvals/${encodeURIComponent(id)}`);
-    if (!review.isConnected || activeApproval?.id !== id) return;
+    if (!review.isConnected || activeApproval?.id !== id || shownApprovalKey !== key) return;
     review.replaceChildren();
     rememberApprovalChanges(detail);
     setDecisionChecks(detail.checks ?? []);
@@ -349,6 +352,8 @@ async function loadApprovalReview(id, review) {
     // What the agent handed over is what the person decides on, so it stands with the decision.
     if (detail.approval.state === "pending") showDecided();
 
+    const evidence = $("approval-evidence");
+    evidence.replaceChildren();
     for (const item of detail.approval.subject?.evidence ?? []) {
       const card = element("details", "evidence-card");
       const body = element("div", "evidence-body");
@@ -359,10 +364,11 @@ async function loadApprovalReview(id, review) {
       if (item.output) body.append(element("pre", "", item.output));
       body.append(fields);
       card.append(element("summary", "", item.step), body);
-      review.append(card);
+      evidence.append(card);
     }
   } catch (error) {
-    if (activeApproval?.id === id) setDecisionChecks([]);
+    if (!review.isConnected || activeApproval?.id !== id || shownApprovalKey !== key) return;
+    setDecisionChecks([]);
     review.replaceChildren(element("p", "empty", errorText(error, "errors.review_failed")),
       retryButton(() => loadApprovalReview(id, review)));
   }

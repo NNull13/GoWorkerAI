@@ -78,8 +78,8 @@ function renderWorkPage() {
 $("task-back").onclick = closeTask;
 
 const boardDoneKey = "goworker.boardDone";
-// What is still open comes first; the finished tasks stay folded at the right edge.
-const boardColumnOrder = ["queued", "working", "needs", "done"];
+// What needs the person comes first; active and pending work follow; finished tasks start folded below.
+const boardColumnOrder = ["needs", "working", "queued", "done"];
 const boardDonePage = 20;
 let boardDoneLimit = boardDonePage;
 let boardDoneOpen = storedChoice(boardDoneKey) === "open";
@@ -98,7 +98,7 @@ function renderProjectFilter(tasks) {
   };
 }
 
-// boardHeading names a column and counts its tasks. The one of the finished tasks folds them away.
+// openBoardGroup focuses a task in a group, or its heading when it is absent.
 function openBoardGroup(name, taskIds = []) {
   filterProject = "";
   setTab("work");
@@ -125,43 +125,31 @@ function boardHeading(name, count) {
     storeChoice(boardDoneKey, boardDoneOpen ? "open" : "");
     renderBoard();
   };
-  const arrow = element("span", "board-arrow", boardDoneOpen ? "›" : "‹");
+  const arrow = element("span", "board-arrow");
   arrow.setAttribute("aria-hidden", "true");
-  toggle.append(...parts, arrow);
+  arrow.append(icon("chevron"));
+  toggle.append(arrow, ...parts);
   heading.append(toggle);
   return heading;
 }
 
-// What to do with a task that waits for the person, by what the daemon asks for.
-const boardVerbs = {
-  approval: "needs.do.review", decision_needed: "paths.choose", delivery: "needs.do.delivery", failed: "cockpit.alert.see_failure",
-  interrupted: "cockpit.alert.see_failure", ready: "needs.do.deliver", login_required: "needs.do.login",
-};
-
-// boardFoot is the last line of a card: what to do or who works, and since when.
-function boardFoot(name, task, item, members) {
-  const foot = element("span", "board-card-foot");
+// boardRowState is the first cell: state with icon, words and colour, and age.
+function boardRowState(name, task, item, members) {
+  const stateCell = element("span", "board-row-state");
   const events = taskEvents.get(task.id) ?? [];
   const last = events.findLast((event) => !transcriptKinds.has(event.kind));
   const ms = last ? Math.max(0, Date.now() - Date.parse(last.at)) : NaN;
   const age = Number.isFinite(ms) ? element("span", "numeric", ageText(ms)) : null;
-  if (name === "needs") {
-    const kind = item?.kind === "ready" ? "ready" : item ? GoWorkerLogic.inboxAlertKind(item) : "other";
-    const verb = item?.kind === "approval" ? "needs.do.review" : boardVerbs[kind] ?? "cockpit.alert.open";
-    foot.append(element("strong", `tone-${kind === "ready" ? "green" : "amber"}`, t(verb)));
-  } else if (name === "working") {
-    const [lane] = GoWorkerLogic.cockpitLanes({ tasks: [task], eventsByTask: taskEvents, workflows: currentSnapshot.workflows, members, nowMs: Date.now() });
-    foot.append(lane?.member ? element("span", "", t("needs.works", { member: lane.member })) : badge(GoWorkerLogic.taskStatus(task)));
-  } else if (name === "queued") {
-    foot.append(element("span", "", t("status.queued")));
-  } else {
-    foot.append(outcomeNode(GoWorkerLogic.taskOutcome(task)));
-  }
-  if (age) foot.append(age);
-  return foot;
+  const presentation = GoWorkerLogic.boardRowPresentation(name, task, item);
+  const [lane] = name === "working" && presentation.icon === "start" ? GoWorkerLogic.cockpitLanes({ tasks: [task], eventsByTask: taskEvents, workflows: currentSnapshot.workflows, members, nowMs: Date.now() }) : [];
+  const state = element(name === "needs" || name === "done" ? "strong" : "span", `outcome tone-${presentation.tone}`);
+  state.append(icon(presentation.icon), lane?.member ? t("needs.works", { member: lane.member }) : presentation.textKey ? t(presentation.textKey) : label(presentation.statusKey));
+  stateCell.append(state);
+  if (age) stateCell.append(age);
+  return stateCell;
 }
 
-// boardCard is one task of the board: what it is, who had it, and what comes next. All have one height.
+// boardCard is one row of a list: state at a fixed place, what the task is, and who worked on it.
 function boardCard(name, task, family, item) {
   const card = element("button", "board-card");
   card.type = "button";
@@ -175,12 +163,13 @@ function boardCard(name, task, family, item) {
   }
   // Work that an agent, a retry, or a trigger started says so; the operator's own needs no label.
   if (family.parent) notes.push(t({ retry: "queue.retry_of", part: "queue.part_of", launched: "queue.launched_by" }[GoWorkerLogic.parentLink(task)], { title: taskTitle(family.parent) }));
-  card.append(element("strong", "board-card-title", taskTitle(task)));
+  const main = element("span", "board-card-main");
+  main.append(element("strong", "board-card-title", taskTitle(task)));
+  if (notes.length) main.append(element("span", "board-card-note", notes.join(" · ")));
+  else if (GoWorkerLogic.taskOrigin(task.source).kind !== "operator") main.append(taskOriginNode(task));
+  card.append(boardRowState(name, task, item, currentMembers), main);
   const runs = GoWorkerLogic.taskRuns({ task, events: taskEvents.get(task.id), workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() });
-  if (runs.length) card.append(relay(runs, { mini: true }));
-  if (notes.length) card.append(element("span", "board-card-note", notes.join(" · ")));
-  else if (GoWorkerLogic.taskOrigin(task.source).kind !== "operator") card.append(taskOriginNode(task));
-  card.append(boardFoot(name, task, item, currentMembers));
+  if (runs.length) card.append(relay(runs));
   card.onclick = () => openTask(task.id);
   return card;
 }
@@ -200,8 +189,7 @@ function olderButton(hidden) {
   return button;
 }
 
-// renderBoard draws four fixed columns, read-only, with no dragging, because the
-// daemon owns each task's status. A card opens the task.
+// renderBoard draws four groups of rows. The daemon owns each task's status; a row opens the task.
 function renderBoard() {
   // Opening the tab and going back to the board draw it again.
   if (activeTab !== "work" || selectedTaskId !== null || !currentSnapshot) return;
@@ -252,6 +240,6 @@ function renderBoard() {
     return column;
   });
   patchChildren(board, sections);
-  // A card that moved is a new element.
+  // A row that moved is a new element.
   if (focused && !board.contains(document.activeElement)) board.querySelector(`[data-task="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }

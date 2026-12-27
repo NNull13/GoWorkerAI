@@ -281,13 +281,12 @@ function renderStopBanner(task) {
     return;
   }
   node.hidden = false;
-  node.className = `task-stop-banner tone-${banner.tone}`;
+  node.className = `task-stop-banner tone-${GoWorkerLogic.isClosed(task) ? "neutral" : banner.tone}`;
 
   if (banner.kind === "paused" || banner.kind === "paused_budget") {
     const budget = banner.kind === "paused_budget";
+    const stack = element("div", "stop-banner-stack");
     const main = element("div", "stop-banner-main");
-    const dot = element("span", "dot");
-    dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "stop-banner-copy");
     if (banner.resumeAt) {
       const [before, after] = t(budget ? "task.banner.paused_budget" : "task.banner.paused", { time: "\0" }).split("\0");
@@ -300,13 +299,14 @@ function renderStopBanner(task) {
       stopQuotaCountdown();
       copy.textContent = t(budget ? "task.banner.paused_budget_unknown" : "task.banner.paused_unknown");
     }
-    main.append(dot, copy);
-    node.append(main);
+    main.append(icon("pause"), copy);
+    stack.append(main);
+    node.append(stack);
     // A limit need not be waited out: the published configuration can have another provider.
     if (!budget) {
       const active = currentSnapshot?.hub?.revision;
       const changed = Boolean(active) && active !== task.revision;
-      node.append(element("p", "stop-banner-reason", t(changed ? "task.banner.paused_changed" : "task.banner.paused_sooner")));
+      stack.append(element("p", "stop-banner-reason", t(changed ? "task.banner.paused_changed" : "task.banner.paused_sooner")));
       const member = (taskEvents.get(task.id) ?? []).findLast((event) => event.kind === "member_assigned")?.data?.member;
       if (changed) node.append(repinButton(task, "action-button"));
       else if (member) node.append(memberButton(member));
@@ -316,11 +316,7 @@ function renderStopBanner(task) {
 
   stopQuotaCountdown();
   const stack = element("div", "stop-banner-stack");
-  const head = element("div", "stop-banner-head");
-  const dot = element("span", "dot");
-  dot.setAttribute("aria-hidden", "true");
-  head.append(dot, element("strong", "stop-banner-title", label(banner.kind)));
-  // A pause that waits for the operator says what to do and offers the action.
+  // The status badge in the heading already names the state; this block states the reason beside its action.
   if (banner.kind === "paused_config_changed" || banner.kind === "paused_login_required") {
     const repin = banner.kind === "paused_config_changed";
     const action = repin ? repinButton(task, "action-button action-primary") : element("button", "action-button action-primary", t("task.resume_login"));
@@ -328,15 +324,18 @@ function renderStopBanner(task) {
       action.type = "button";
       action.onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
     }
-    stack.append(head, element("p", "stop-banner-reason", t(`task.banner.${banner.kind}`)));
+    const main = element("div", "stop-banner-main");
+    main.append(icon("pause"), element("p", "stop-banner-reason", t(`task.banner.${banner.kind}`)));
+    stack.append(main);
     const command = repin ? "" : GoWorkerLogic.loginCommand(taskSteps.get(task.id), currentProviders);
     if (command) stack.append(element("code", "stop-banner-command", command));
-    stack.append(action);
-    node.append(stack);
+    node.append(stack, action);
     return;
   }
-  const bannerReason = banner.reason ? reasonText(banner.reason, task) : t(`task.banner.no_reason.${banner.kind}`);
-  stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
+  const bannerReason = banner.reason ? (banner.kind === "failed" ? failureWords({ kind: "failed", item: { reason: banner.reason }, taskId: task.id }) : reasonText(banner.reason, task)) : t(`task.banner.no_reason.${banner.kind}`);
+  const main = element("div", "stop-banner-main");
+  main.append(icon(banner.kind === "cancelled" ? "stop" : "failed"), element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
+  stack.append(main);
   const failed = GoWorkerLogic.failedLines(banner.reason);
   if (failed) stack.append(element("p", "failure-lines", t("failure.what_failed")), element("pre", "review-output failed-lines", failed));
   // The log shows the reason as the daemon sent it, not the one-line words of the catalog.
@@ -627,8 +626,9 @@ function renderDelivery(task) {
   state.textContent = view?.textKey ? t(view.textKey, { ...view.params, reason: reasonText(view.params.reason) }) : "";
   const ready = GoWorkerLogic.readyIds(currentInbox).has(task.id);
   const failed = !solved && task.integration?.state === "failed";
-  $("task-delivery").className = `task-delivery tone-${failed ? "amber" : ready || solved || task.integration?.state === "delivered" ? "green" : "neutral"}`;
-  $("delivery-title").textContent = solved ? t("resolve.complete") : failed ? t("delivery.failed") : ready ? t("delivery.ready") : t(`outcome.${GoWorkerLogic.taskOutcome(task)}`);
+  $("task-delivery").className = `task-delivery tone-${failed ? "red" : ready || solved || task.integration?.state === "delivered" ? "green" : "neutral"}`;
+  $("delivery-title").replaceChildren(icon(failed ? "failed" : ready ? "ship" : "done"),
+    solved ? t("resolve.complete") : failed ? t("delivery.failed") : ready ? t("delivery.ready") : t(`outcome.${GoWorkerLogic.taskOutcome(task)}`));
   const open = $("deliver-button");
   open.hidden = !view?.into;
   open.disabled = !daemonLive();
@@ -782,9 +782,10 @@ function renderTask(task, approval) {
     detail.replaceChildren();
     if (failedKey) {
       const output = element("div");
-      detail.append(output);
       const step = GoWorkerLogic.workflowSteps(currentSnapshot.workflows, task.workflow)?.[task.step];
-      void loadFailedStep(task.id, output, step?.type === "agent");
+      void loadFailedStep(task.id, output, step?.type === "agent").then(() => {
+        if (shownFailureKey === failedKey && output.childElementCount) detail.replaceChildren(output);
+      });
     }
   }
   syncTaskReport(task);

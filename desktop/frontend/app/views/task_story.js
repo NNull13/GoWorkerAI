@@ -61,7 +61,8 @@ function storyRound(task, runs, round, numbered) {
     line.append(button);
   }
   row.append(line);
-  const back = runs.findLast((run) => run.round === round && run.reason && ["back", "failed"].includes(run.state));
+  const back = runs.findLast((run) => run.round === round && run.reason
+    && (run.state === "back" || (run.state === "failed" && !["failed", "interrupted"].includes(task.status))));
   if (back) {
     const why = element("p", `story-why tone-${back.state === "back" ? "amber" : "red"}`);
     why.append(icon(back.state), proseNode(reasonText(back.reason, task)));
@@ -141,6 +142,7 @@ function signalTile(name, tone, glyph, title, detail, evidence) {
   words.append(element("strong", "", title));
   if (detail) words.append(element("small", "", detail));
   tile.append(disc, words);
+  if (evidence) tile.append(icon("chevron"));
   return tile;
 }
 
@@ -197,9 +199,9 @@ function changedFile(file, open) {
 }
 
 // renderChanges lists the files of a change. A short one is already open.
-function renderChanges(parent, files) {
+function renderChanges(parent, files, summary = "task-diff-summary") {
   const parsed = GoWorkerLogic.parseDiff(files.map(({ patch }) => patch).join("\n"));
-  $("task-diff-summary").textContent = tn("review.files", { count: parsed.files, added: parsed.added, removed: parsed.removed });
+  $(summary).textContent = tn("review.files", { count: parsed.files, added: parsed.added, removed: parsed.removed });
   const open = parsed.lines.length <= 40;
   const rows = files.map((file) => changedFile(file, open));
   parent.append(...rows.slice(0, changedFiles));

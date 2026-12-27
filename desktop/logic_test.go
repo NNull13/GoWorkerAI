@@ -566,3 +566,27 @@ assert.equal(status([{...gauge, members:[]}]).next.member, "dev");
 assert.equal(status([]).next.task.id, "first");
 `, "logic.js")
 }
+
+func TestBoardRowPresentation(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const {boardRowPresentation: row} = require(process.argv[1]);
+for (const [group, task, item, want] of [
+  ["needs", {status:"awaiting_approval"}, null, {tone:"amber", icon:"approval", textKey:"needs.do.review"}],
+  ["needs", {status:"failed"}, {kind:"failure"}, {tone:"red", icon:"failed", textKey:"cockpit.alert.see_failure"}],
+  ["needs", {status:"succeeded"}, {kind:"ready"}, {tone:"green", icon:"ship", textKey:"needs.do.deliver"}],
+  ["needs", {status:"succeeded", integration:{state:"failed"}}, null, {tone:"red", icon:"failed", textKey:"needs.do.delivery"}],
+  ["working", {status:"running"}, null, {tone:"blue", icon:"start", statusKey:"running"}],
+  ["working", {status:"paused"}, null, {tone:"amber", icon:"pause", statusKey:"paused"}],
+  ["working", {status:"awaiting_approval"}, null, {tone:"amber", icon:"approval", statusKey:"awaiting_approval"}],
+  ["queued", {status:"ready"}, null, {tone:"neutral", icon:"schedule", textKey:"status.queued"}],
+  ["done", {status:"interrupted"}, null, {tone:"red", icon:"failed", statusKey:"interrupted"}],
+  ["done", {status:"failed", handled:true}, null, {tone:"neutral", icon:"failed", textKey:"outcome.failed"}],
+  ["done", {status:"succeeded", integration:{state:"failed"}}, null, {tone:"red", icon:"failed", textKey:"delivery.failed"}],
+  ["done", {status:"succeeded", integration:{state:"delivered"}}, null, {tone:"green", icon:"done", textKey:"outcome.delivered"}],
+  ["done", {status:"cancelled"}, null, {tone:"neutral", icon:"stop", textKey:"outcome.cancelled"}],
+  ["done", {status:"rejected"}, null, {tone:"red", icon:"failed", textKey:"outcome.rejected"}],
+]) assert.deepEqual(row(group, task, item), want, JSON.stringify([group, task, item]));
+`, "logic.js")
+}
