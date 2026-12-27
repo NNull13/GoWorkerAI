@@ -414,13 +414,17 @@
         <section id="panel-team" class="panel team-panel" role="tabpanel" aria-labelledby="tab-team" hidden>
           <div class="queue-heading team-heading">
             <div>
-              <h2 data-i18n="team.heading">Team roster</h2>
-              <p class="team-subtitle" data-i18n="team.subtitle">Who works on tasks and what each member is allowed to do.</p>
+              <div class="team-title"><h2 data-i18n="team.heading">Team roster</h2><p id="team-count"></p></div>
+              <p class="team-subtitle" data-i18n="team.subtitle">Roles, permissions and results</p>
             </div>
-            <p id="team-count"></p>
             <span id="team-views" class="segmented" role="group" data-i18n-aria-label="work.views">
               <button type="button" data-view="members" aria-pressed="true" data-i18n="work.view.members">Members</button><button type="button" data-view="compare" aria-pressed="false" data-i18n="work.view.compare">Compare</button>
             </span>
+            <button type="button" id="team-add-card" class="action-button action-primary">
+              <span aria-hidden="true">+</span>
+              <span data-i18n="team.add.title">Add member</span>
+              <span class="sr-only" data-i18n="team.add.subtitle">Add a teammate with a role, provider, and clear permissions.</span>
+            </button>
           </div>
           <div id="team-work" class="team-work" hidden></div>
           <div id="team-roster">
@@ -432,14 +436,8 @@
             <span data-i18n="projects.connect_needed">Connect a project to start working</span>
             <button type="button" class="action-button" data-connect-project data-i18n="projects.connect">Connect a project</button>
           </div>
-          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>Add your first team member below. In Workflows, choose New workflow to start from a template.</p>
-          <div id="team-grid" class="team-grid" hidden>
-            <button type="button" id="team-add-card" class="member-card member-add-card">
-              <span class="add-card-icon" aria-hidden="true">+</span>
-              <span class="add-card-title" data-i18n="team.add.title">+ Add member</span>
-              <span class="add-card-subtitle" data-i18n="team.add.subtitle">Add a teammate with a role, provider, and clear permissions.</span>
-            </button>
-          </div>
+          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>Add your first team member. In Workflows, choose New workflow to start from a template.</p>
+          <div id="team-grid" class="team-grid" hidden></div>
           </div>
 
         </section>

@@ -7,6 +7,93 @@ import (
 	"testing"
 )
 
+func TestTeamMemberRow(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $, calls } = makeWindow();
+Object.assign(context, {
+  GoWorkerLogic: require(process.argv[1]), teamConfigLoaded: true, currentTeam: null,
+  currentSnapshot: { tasks: [] }, currentConfig: {
+    team: { sam: { role: "Reviewer", description: "Reads changes." } },
+    profiles: { sam: { adapter: "codex", access: "read_only" } },
+  },
+  roleLabel: String, icon: name => name, openTask: id => calls.push(id), setTab: tab => calls.push(tab),
+  waitingMembers: () => new Map([["sam", [{ id: "one" }]]]),
+});
+load(context, ...process.argv.slice(2));
+const grid = $("team-grid");
+grid.querySelectorAll = () => [];
+vm.runInContext("teamWork = []; renderTeam()", context);
+const row = grid.children[0];
+assert.equal(row.dataset.member, "sam");
+assert.deepEqual(row.children.map(n => n.className), [
+  "member-identity", "member-facts", "member-status", "member-work work-headline", "member-card-actions",
+]);
+const [identity, facts, status, results, actions] = row.children;
+assert.deepEqual(identity.children[1].children.map(n => n.textContent), ["sam", "Reviewer", "Reads changes."]);
+assert.deepEqual(facts.children.map(n => n.children[0].textContent), ["team.field.provider", "team.card.permissions"]);
+const [live, waits] = status.children;
+assert.equal(live.tag, "p");
+assert.equal(waits.hidden, false);
+assert.equal(results.tag, "p");
+assert.deepEqual([waits, actions.children[0]].map(n => n.type), ["button", "button"]);
+assert.equal(actions.children[0].dataset.editMember, "sam");
+assert.match(actions.children[0].attributes["aria-label"], /sam/);
+waits.onclick();
+context.memberWaits([{ id: "one" }, { id: "two" }]).onclick();
+assert.deepEqual(calls, ["one", "work"]);
+assert.equal(context.memberWaits().hidden, true);
+`, "logic.js", "app/ui.js", "app/views/team.js", "app/views/team_work.js")
+}
+
+func TestTeamActivityLabels(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, calls } = makeWindow();
+Object.assign(context, { icon: name => name, openTask: id => calls.push(id) });
+context.document.addEventListener = () => {};
+load(context, ...process.argv.slice(1));
+for (const [state, en, es, icon, tone, taskId] of [
+  ["working", "Working", "Trabajando", "start", "blue", "t1"],
+  ["paused", "Paused", "En pausa", "pause", "amber", "t2"],
+  ["coordinating", "Coordinating", "Coordinando", "parallel", "blue", "t3"],
+  ["queued", "1 task pending", "1 tarea pendiente", "schedule", "neutral"],
+  ["idle", "Free", "Libre", "done", "neutral"],
+]) {
+  const activity = { state, taskId, title: "Fix login", queued: 1 };
+  vm.runInContext('language = "en"', context);
+  const node = context.memberActivityNode(activity);
+  assert.equal(node.dataset.state, state);
+  assert.ok(node.className.split(" ").includes("tone-" + tone));
+  const [glyph, word] = node.children;
+  assert.equal(glyph.attributes["aria-hidden"], "true");
+  assert.equal(glyph.children[0], icon);
+  assert.equal(word.textContent, en);
+  vm.runInContext('language = "es"', context);
+  assert.equal(context.memberActivityNode(activity).children[1].textContent, es);
+  assert.equal(node.tag, taskId ? "button" : "p");
+  if (taskId) {
+    assert.match(node.title, /Fix login/);
+    node.onclick();
+    assert.equal(calls.pop(), taskId);
+  }
+}
+`, "i18n.js", "app/ui.js", "app/views/team.js")
+}
+
+func TestTeamPhoneLayout(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const css = fs.readFileSync(process.argv[1], "utf8");
+assert.match(css, /\.team-panel :is\(button, select\)\s*\{[^}]*min-height: var\(--team-target\)/);
+assert.match(css, /@media \(max-width: 520px\)\s*\{\s*\.team-panel\s*\{[^}]*--team-target: 44px/);
+assert.match(css, /@media \(max-width: 680px\)\s*\{\s*\.member-card\s*\{[^}]*minmax\(0, 1fr\) auto/);
+assert.match(css, /\.member-identity, \.member-facts, \.member-status\s*\{[^}]*grid-column: 1 \/ -1/);
+assert.match(css, /\.member-card:has\(\.member-activity\.tone-amber, \.member-waits:not\(\[hidden\]\)\)/);
+assert.match(css, /\.member-card:has\(\.member-activity\.tone-blue\)/);
+`, "style.css")
+}
+
 func TestTeamAfterEmptyStart(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`

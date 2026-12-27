@@ -77,8 +77,13 @@ function mergedTeamMembers() {
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const activityGlyphs = { working: "●", paused: "‖", coordinating: "◌", queued: "…", idle: "○" };
-const activityTones = { working: "blue", paused: "amber", coordinating: "blue", queued: "neutral", idle: "neutral" };
+const activityStyles = {
+  working: { glyph: "start", tone: "blue", label: "outcome.working" },
+  paused: { glyph: "pause", tone: "amber", label: "outcome.paused" },
+  coordinating: { glyph: "parallel", tone: "blue", label: "crew.coordinates" },
+  queued: { glyph: "schedule", tone: "neutral" },
+  idle: { glyph: "done", tone: "neutral" },
+};
 
 function teamActivity() {
   return GoWorkerLogic.memberActivity({
@@ -118,18 +123,20 @@ function memberActivityText(activity) {
   return text;
 }
 
-// memberActivityNode is the live line on a Team card: a shape and words for the
-// state, and a button to the task when there is one.
+// memberActivityNode keeps the short state as the button name and the task as its description.
 function memberActivityNode(activity) {
   const state = activity?.state ?? "idle";
-  const node = element(activity?.taskId ? "button" : "p", `member-activity tone-${activityTones[state]}`);
+  const style = activityStyles[state];
+  const node = element(activity?.taskId ? "button" : "p", `member-activity outcome tone-${style.tone}`);
   node.dataset.state = state;
-  const glyph = element("span", "member-activity-glyph", activityGlyphs[state]);
+  const glyph = element("span", "member-activity-glyph");
   glyph.setAttribute("aria-hidden", "true");
-  node.append(glyph, element("span", "member-activity-text", memberActivityText(activity ?? { state })));
+  glyph.append(icon(style.glyph));
+  const detail = memberActivityText(activity ?? { state });
+  node.append(glyph, element("span", "member-activity-text", style.label ? t(style.label) : detail));
   if (activity?.taskId) {
     node.type = "button";
-    node.title = t("team.activity.open", { id: activity.taskId });
+    node.title = `${detail} · ${t("team.activity.open", { id: activity.taskId })}`;
     node.onclick = () => openTask(activity.taskId);
   }
   return node;
@@ -145,7 +152,7 @@ function memberWaits(waiting = []) {
   return button;
 }
 
-// refreshTeamActivity redraws the live line of each card without rebuilding the cards.
+// refreshTeamActivity updates the status without rebuilding the roster.
 function refreshTeamActivity() {
   if (activeTab !== "team" || !teamConfigLoaded) return;
   const activity = teamActivity();
@@ -165,7 +172,6 @@ function refreshTeamActivity() {
 function renderTeam() {
   renderTeamWork();
   const grid = $("team-grid");
-  const addCard = $("team-add-card");
   const empty = $("team-empty");
   const noConfig = $("team-no-config");
   const count = $("team-count");
@@ -197,26 +203,15 @@ function renderTeam() {
     const card = element("article", "member-card member-card-item");
     card.dataset.member = member.name;
 
-    const top = element("div", "member-card-top");
     const identity = element("div", "member-identity");
-    const avatar = element("span", "member-avatar mono", (member.name[0] || "?").toUpperCase());
+    const avatar = element("span", "member-avatar", (member.name[0] || "?").toUpperCase());
     avatar.setAttribute("aria-hidden", "true");
     const titles = element("div", "member-titles");
-    titles.append(
-      element("h3", "member-name mono", member.name),
-    );
+    titles.append(element("h3", "member-name", member.name));
     // A member called like its role says it once.
     if (member.role?.toLowerCase() !== member.name.toLowerCase()) titles.append(element("p", "member-role", member.role ? roleLabel(member.role) : "—"));
+    if (member.description) titles.append(element("p", "member-description", member.description));
     identity.append(avatar, titles);
-    top.append(identity);
-    card.append(top);
-    const live = memberActivityNode(activity.get(member.name));
-    avatar.dataset.state = live.dataset.state;
-    card.append(live, memberWaits(waiting.get(member.name)));
-
-    if (member.description) {
-      card.append(element("p", "member-description", member.description));
-    }
 
     const facts = element("dl", "member-facts");
     const providerRow = element("div", "member-fact");
@@ -227,7 +222,11 @@ function renderTeam() {
       element("dd", "member-permission", t(GoWorkerLogic.permissionLabelKey(member.access, member.network))),
     );
     facts.append(providerRow, permRow);
-    card.append(memberPerformance(member.name), facts);
+    const status = element("div", "member-status");
+    const live = memberActivityNode(activity.get(member.name));
+    avatar.dataset.state = live.dataset.state;
+    status.append(live, memberWaits(waiting.get(member.name)));
+    card.append(identity, facts, status, memberPerformance(member.name));
 
     const actions = element("div", "member-card-actions");
     const editBtn = element("button", "action-button member-edit-button", t("team.card.edit"));
@@ -238,7 +237,7 @@ function renderTeam() {
     actions.append(editBtn);
     card.append(actions);
 
-    grid.insertBefore(card, addCard);
+    grid.append(card);
   }
 }
 

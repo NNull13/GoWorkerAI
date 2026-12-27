@@ -2,6 +2,49 @@ package main
 
 import "testing"
 
+func TestMemberResultsRecoveryAndFocus(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $, focused } = makeWindow();
+Object.assign(context, {
+  GoWorkerLogic: require(process.argv[1]), icon: name => name, window: { scrollTo() {} },
+  mergedTeamMembers: () => [], renderTeam: () => context.renderTeamWork(),
+});
+load(context, ...process.argv.slice(2));
+context.formatDecimal = String;
+context.languages = { en: "en" };
+context.language = "en";
+vm.runInContext("teamWorkFailed = true", context);
+const failed = context.memberPerformance("sam");
+assert.equal(failed.disabled, true);
+assert.equal(failed.children[0].textContent, "work.unknown");
+vm.runInContext("teamWorkFailed = false; teamWork = []", context);
+const results = context.memberPerformance("sam");
+assert.equal(results.tag, "p");
+assert.equal(results.textContent, "work.none");
+assert.equal(results.onclick, undefined);
+vm.runInContext('teamWork = [{ member: "sam", kind: "work", outcome: "accepted", rounds: 1, runs: [], sent_back: { review: 0, person: 0, rules: 0 }, duration_ms: 1000, cost_micro_usd: null }]', context);
+const available = context.memberPerformance("sam");
+assert.equal(available.tag, "button");
+assert.match(available.children[0].children.map(n => n.textContent ?? n).join(""), /100%.*work.first/);
+const page = $("team-work");
+page.querySelector = () => page.children[0];
+$("team-grid").querySelectorAll = () => [{ dataset: { member: "sam" }, querySelector: () => available }];
+available.onclick();
+assert.equal(focused.at(-1), page.children[0]);
+page.children[0].onclick();
+assert.equal(focused.at(-1), available);
+assert.equal($("team-roster").hidden, false);
+vm.runInContext('teamWork = [{ member: "sam", kind: "work", outcome: "not_accepted", rounds: 1, duration_ms: 1000, cost_micro_usd: null }]', context);
+const [headline, bar, average] = context.memberPerformance("sam").children;
+assert.equal(headline.className, "work-headline");
+assert.equal(bar.attributes.role, "img");
+assert.match(bar.attributes["aria-label"], /work.not: 1/);
+assert.equal(bar.children[0].className, "work-not");
+assert.match(average.textContent, /work.average/);
+`, "logic.js", "app/ui.js", "app/views/team_work.js")
+}
+
 // The numbers of a member and the verdict of a comparison come from the rows of the daemon.
 func TestTeamWorkNumbers(t *testing.T) {
 	t.Parallel()

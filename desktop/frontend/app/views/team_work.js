@@ -1,6 +1,6 @@
 "use strict";
 
-// How well the team works: a line in each card, a page for each member, and a comparison of members or models.
+// How well the team works: a summary per row, a page for each member, and a comparison of members or models.
 
 let teamView = "members"; // members, member or compare
 let teamWork = null; // the rows of GET /team/work for teamWorkDays
@@ -21,7 +21,7 @@ async function loadTeamWork() {
   try {
     work = (await request(`./team/work?days=${teamWorkDays}`)).work;
   } catch {
-    // The cards and the pages say that the results are not available.
+    // The roster and the pages say that the results are not available.
   }
   if (mine !== teamWorkRequest) return;
   teamWork = work;
@@ -82,7 +82,7 @@ function reviewParts(sum) {
 function workHeadline(sum) {
   const line = element("span", "work-headline");
   if (sum.kind === "review") line.append(element("b", "numeric", formatNumber(sum.reviews)), " ", tn("work.reviews", { count: sum.reviews, back: sum.reviewsBack }));
-  else if (sum.kind === "work" && sum.counted) line.append(element("b", "numeric", outOf(sum.first, sum.counted)), " ", t("work.first_long"));
+  else if (sum.kind === "work" && sum.counted) line.append(element("b", "numeric", formatNumber(sum.tasks)), " ", tn("work.tasks_done", { count: sum.tasks }), " · ", percentText(sum.first / sum.counted), " ", t("work.first"));
   else line.append(element("b", "numeric", formatNumber(sum.tasks)), " ", tn("work.tasks_done", { count: sum.tasks }));
   return line;
 }
@@ -94,9 +94,10 @@ function workAverage(sum) {
   return sum.cost === null ? t("work.average", { time }) : t("work.average_cost", { time, cost: GoWorkerLogic.formatCost(sum.cost, formatDecimal) });
 }
 
-// memberPerformance is the line of a card. It opens the page of the member.
+// memberPerformance opens the member's results when there is work to show.
 function memberPerformance(name) {
   const sum = teamWork && GoWorkerLogic.memberWork(teamWork, name);
+  if (sum && !sum.tasks) return element("p", "member-work work-headline", t("work.none"));
   const button = element("button", "member-work");
   button.type = "button";
   if (!sum) {
@@ -104,13 +105,11 @@ function memberPerformance(name) {
     button.disabled = true;
     return button;
   }
-  if (!sum.tasks) button.append(element("span", "work-headline", t("work.none")), element("small", "", t("work.none_note")));
-  else {
-    button.append(workHeadline(sum));
-    if (sum.kind === "review") button.append(workBar(reviewParts(sum)));
-    else if (sum.counted) button.append(workBar(workParts(sum)));
-    button.append(element("small", "", workAverage(sum)));
-  }
+  button.append(workHeadline(sum));
+  if (sum.kind === "review") button.append(workBar(reviewParts(sum)));
+  else if (sum.counted) button.append(workBar(workParts(sum)));
+  button.append(element("small", "", workAverage(sum)));
+  button.append(element("span", "sr-only", name), icon("chevron"));
   button.onclick = () => openTeamView("member", name);
   return button;
 }
@@ -166,10 +165,10 @@ function memberPage(name) {
     [...$("team-grid").querySelectorAll(".member-card-item")].find(({ dataset }) => dataset.member === name)?.querySelector(".member-work")?.focus();
   };
   const hero = element("header", "work-hero");
-  const avatar = element("span", "member-avatar mono", (name[0] || "?").toUpperCase());
+  const avatar = element("span", "member-avatar", (name[0] || "?").toUpperCase());
   avatar.setAttribute("aria-hidden", "true");
   const titles = element("div", "member-titles");
-  titles.append(element("h2", "member-name mono", name), element("p", "member-role", member ? [member.role && roleLabel(member.role), memberProvidersText(member)].filter(Boolean).join(" · ") : t("work.gone")));
+  titles.append(element("h2", "member-name", name), element("p", "member-role", member ? [member.role && roleLabel(member.role), memberProvidersText(member)].filter(Boolean).join(" · ") : t("work.gone")));
   hero.append(avatar, titles, workPeriod());
   if (!teamWork) return [back, hero, emptyWork(t("work.unknown"), t("work.unknown_note"))];
   const sum = GoWorkerLogic.memberWork(teamWork, name);
