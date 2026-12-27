@@ -82,7 +82,7 @@ function reviewParts(sum) {
 function workHeadline(sum) {
   const line = element("span", "work-headline");
   if (sum.kind === "review") line.append(element("b", "numeric", formatNumber(sum.reviews)), " ", tn("work.reviews", { count: sum.reviews, back: sum.reviewsBack }));
-  else if (sum.kind === "work" && sum.counted) line.append(element("b", "numeric", formatNumber(sum.tasks)), " ", tn("work.tasks_done", { count: sum.tasks }), " · ", percentText(sum.first / sum.counted), " ", t("work.first"));
+  else if (sum.kind === "work" && sum.counted) line.append(element("b", "numeric", percentText(sum.first / sum.counted)), " ", t("work.first"));
   else line.append(element("b", "numeric", formatNumber(sum.tasks)), " ", tn("work.tasks_done", { count: sum.tasks }));
   return line;
 }
@@ -94,10 +94,10 @@ function workAverage(sum) {
   return sum.cost === null ? t("work.average", { time }) : t("work.average_cost", { time, cost: GoWorkerLogic.formatCost(sum.cost, formatDecimal) });
 }
 
-// memberPerformance opens the member's results when there is work to show.
-function memberPerformance(name) {
+// memberPerformance opens the member's results when there is work to show. A new member says what it is for.
+function memberPerformance(name, description = "") {
   const sum = teamWork && GoWorkerLogic.memberWork(teamWork, name);
-  if (sum && !sum.tasks) return element("p", "member-work work-headline", t("work.none"));
+  if (sum && !sum.tasks) return element("p", "member-about", description || t("work.none"));
   const button = element("button", "member-work");
   button.type = "button";
   if (!sum) {
@@ -108,8 +108,9 @@ function memberPerformance(name) {
   button.append(workHeadline(sum));
   if (sum.kind === "review") button.append(workBar(reviewParts(sum)));
   else if (sum.counted) button.append(workBar(workParts(sum)));
-  button.append(element("small", "", workAverage(sum)));
-  button.append(element("span", "sr-only", name), icon("chevron"));
+  const done = sum.kind === "work" && sum.counted ? `${formatNumber(sum.tasks)} ${tn("work.tasks_done", { count: sum.tasks })} · ` : "";
+  button.append(element("small", "", done + workAverage(sum)));
+  button.append(element("span", "sr-only", name));
   button.onclick = () => openTeamView("member", name);
   return button;
 }

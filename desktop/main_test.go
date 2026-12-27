@@ -2115,7 +2115,7 @@ func TestCockpitPolishIsWired(t *testing.T) {
 		{"app/views/hub.js", []string{"void loadRoster();", "$(\"cockpit-hub\").hidden = !paused"}},
 		{"app/api.js", []string{"function loadRoster()", "currentMembers = data?.members", "void loadRoster();"}},
 		{"app/views/cockpit.js", []string{"renderCockpitProviders(gauges)", "renderCockpitSection("}},
-		{"app/views/team.js", []string{"memberPerformance(member.name)"}},
+		{"app/views/team.js", []string{"memberPerformance(member.name, member.description)"}},
 	}
 	for _, tt := range tests {
 		src := readFrontend(t, tt.file)

@@ -27,18 +27,21 @@ vm.runInContext("teamWork = []; renderTeam()", context);
 const row = grid.children[0];
 assert.equal(row.dataset.member, "sam");
 assert.deepEqual(row.children.map(n => n.className), [
-  "member-identity", "member-facts", "member-status", "member-work work-headline", "member-card-actions",
+  "member-identity", "member-status", "member-about", "member-foot",
 ]);
-const [identity, facts, status, results, actions] = row.children;
-assert.deepEqual(identity.children[1].children.map(n => n.textContent), ["sam", "Reviewer", "Reads changes."]);
-assert.deepEqual(facts.children.map(n => n.children[0].textContent), ["team.field.provider", "team.card.permissions"]);
+const [identity, status, results, foot] = row.children;
+const [facts, edit] = foot.children;
+assert.deepEqual(identity.children[1].children.map(n => n.textContent), ["sam", "Reviewer"]);
+assert.equal(facts.children[1].textContent, "team.permission.read_only");
+assert.equal(row.dataset.role, "reviewer");
+assert.equal(results.textContent, "Reads changes.", "a member without results says what it is for");
 const [live, waits] = status.children;
 assert.equal(live.tag, "p");
 assert.equal(waits.hidden, false);
 assert.equal(results.tag, "p");
-assert.deepEqual([waits, actions.children[0]].map(n => n.type), ["button", "button"]);
-assert.equal(actions.children[0].dataset.editMember, "sam");
-assert.match(actions.children[0].attributes["aria-label"], /sam/);
+assert.deepEqual([waits, edit].map(n => n.type), ["button", "button"]);
+assert.equal(edit.dataset.editMember, "sam");
+assert.match(edit.attributes["aria-label"], /sam/);
 waits.onclick();
 context.memberWaits([{ id: "one" }, { id: "two" }]).onclick();
 assert.deepEqual(calls, ["one", "work"]);
@@ -87,10 +90,7 @@ func TestTeamPhoneLayout(t *testing.T) {
 const css = fs.readFileSync(process.argv[1], "utf8");
 assert.match(css, /\.team-panel :is\(button, select\)\s*\{[^}]*min-height: var\(--team-target\)/);
 assert.match(css, /@media \(max-width: 520px\)\s*\{\s*\.team-panel\s*\{[^}]*--team-target: 44px/);
-assert.match(css, /@media \(max-width: 680px\)\s*\{\s*\.member-card\s*\{[^}]*minmax\(0, 1fr\) auto/);
-assert.match(css, /\.member-identity, \.member-facts, \.member-status\s*\{[^}]*grid-column: 1 \/ -1/);
-assert.match(css, /\.member-card:has\(\.member-activity\.tone-amber, \.member-waits:not\(\[hidden\]\)\)/);
-assert.match(css, /\.member-card:has\(\.member-activity\.tone-blue\)/);
+assert.match(css, /\.team-grid\s*\{[^}]*auto-fill, minmax\(min\(100%, 272px\), 1fr\)/);
 `, "style.css")
 }
 

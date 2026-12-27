@@ -134,6 +134,9 @@ function memberActivityNode(activity) {
   glyph.append(icon(style.glyph));
   const detail = memberActivityText(activity ?? { state });
   node.append(glyph, element("span", "member-activity-text", style.label ? t(style.label) : detail));
+  const since = state === "working" && Number.isFinite(activity.elapsedMs) ? ageText(activity.elapsedMs)
+    : state === "paused" && activity.resumeAt ? t("crew.resume_at", { time: dateFormatter({ hour: "2-digit", minute: "2-digit" }).format(new Date(activity.resumeAt)) }) : "";
+  if (since) node.append(element("small", "numeric", since));
   if (activity?.taskId) {
     node.type = "button";
     node.title = `${detail} · ${t("team.activity.open", { id: activity.taskId })}`;
@@ -147,7 +150,7 @@ function memberWaits(waiting = []) {
   const button = element("button", "member-waits");
   button.type = "button";
   button.hidden = waiting.length === 0;
-  button.append(icon("approval"), element("span", "", waiting.length ? tn("needs.member", { count: waiting.length }) : ""));
+  button.append(icon("approval"), element("span", "", waiting.length ? tn("needs.member", { count: waiting.length }) : ""), icon("chevron"));
   button.onclick = () => waiting.length === 1 ? openTask(waiting[0].id) : setTab("work");
   return button;
 }
@@ -163,7 +166,6 @@ function refreshTeamActivity() {
     const focused = current && current === document.activeElement;
     const next = memberActivityNode(activity.get(name));
     current?.replaceWith(next);
-    card.querySelector(".member-avatar")?.setAttribute("data-state", next.dataset.state);
     card.querySelector(".member-waits")?.replaceWith(memberWaits(waiting.get(name)));
     if (focused && next.tagName === "BUTTON") next.focus({ preventScroll: true });
   }
@@ -199,43 +201,41 @@ function renderTeam() {
 
   const activity = teamActivity();
   const waiting = waitingMembers();
-  for (const member of members) {
+  // Who waits for the person comes first, then who works, then who is paused.
+  const place = ({ name }) => waiting.get(name)?.length ? 0 : { working: 1, coordinating: 1, paused: 2 }[activity.get(name)?.state] ?? 3;
+  for (const member of [...members].sort((a, b) => place(a) - place(b))) {
     const card = element("article", "member-card member-card-item");
     card.dataset.member = member.name;
+    card.dataset.role = GoWorkerLogic.standardRole(member.role ?? "");
 
     const identity = element("div", "member-identity");
     const avatar = element("span", "member-avatar", (member.name[0] || "?").toUpperCase());
     avatar.setAttribute("aria-hidden", "true");
     const titles = element("div", "member-titles");
-    titles.append(element("h3", "member-name", member.name));
+    const name = element("h3", "member-name", member.name);
+    name.title = member.name;
+    titles.append(name);
     // A member called like its role says it once.
-    if (member.role?.toLowerCase() !== member.name.toLowerCase()) titles.append(element("p", "member-role", member.role ? roleLabel(member.role) : "—"));
-    if (member.description) titles.append(element("p", "member-description", member.description));
+    const role = member.role ? roleLabel(member.role) : "—";
+    if (role.toLowerCase() !== member.name.toLowerCase()) titles.append(element("p", "member-role", role));
     identity.append(avatar, titles);
 
-    const facts = element("dl", "member-facts");
-    const providerRow = element("div", "member-fact");
-    providerRow.append(element("dt", "", t("team.field.provider")), element("dd", "", memberProvidersText(member)));
-    const permRow = element("div", "member-fact");
-    permRow.append(
-      element("dt", "", t("team.card.permissions")),
-      element("dd", "member-permission", t(GoWorkerLogic.permissionLabelKey(member.access, member.network))),
-    );
-    facts.append(providerRow, permRow);
     const status = element("div", "member-status");
     const live = memberActivityNode(activity.get(member.name));
-    avatar.dataset.state = live.dataset.state;
     status.append(live, memberWaits(waiting.get(member.name)));
-    card.append(identity, facts, status, memberPerformance(member.name));
 
-    const actions = element("div", "member-card-actions");
-    const editBtn = element("button", "action-button member-edit-button", t("team.card.edit"));
+    const foot = element("div", "member-foot");
+    const facts = element("p", "member-facts");
+    const permission = element("span", "member-permission", t(GoWorkerLogic.permissionLabelKey(member.access, member.network)));
+    facts.append(element("span", "", memberProvidersText(member)), permission);
+    for (const fact of facts.children) fact.title = fact.textContent;
+    const editBtn = element("button", "text-button member-edit-button", t("team.card.edit"));
     editBtn.type = "button";
     editBtn.dataset.editMember = member.name;
     editBtn.setAttribute("aria-label", t("team.card.edit_member", { name: member.name }));
     editBtn.addEventListener("click", () => openTeamDrawer(member.name, editBtn));
-    actions.append(editBtn);
-    card.append(actions);
+    foot.append(facts, editBtn);
+    card.append(identity, status, memberPerformance(member.name, member.description), foot);
 
     grid.append(card);
   }
