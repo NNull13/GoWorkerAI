@@ -18,6 +18,9 @@
 // bypassPermissions. --strict-mcp-config with no --mcp-config keeps the
 // user's MCP servers out of the run.
 //
+// --restricted and the setting sources also keep the CLAUDE.md of the workspace
+// out, so the prompt starts with the instructions that the step brings in Rules.
+//
 // Claude must be signed in through its own config under HOME; the child gets
 // only the environment allowlist of package process. ANTHROPIC_API_KEY is not
 // passed.
@@ -119,6 +122,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	if step.PersistSession && step.Session != "" {
 		argv = append(argv, "--resume", step.Session)
 	}
+	prompt := withRules(step)
 	log, err := process.OpenLog(step.LogPath, 0)
 	if err != nil {
 		return res, err
@@ -127,10 +131,10 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	c := process.NewCapture(log, p.lines.Write)
 	timeout := cmp.Or(step.Timeout, defaultTimeout)
 	c.Log(fmt.Appendf(nil, "adapter: claude\nargv: %q\nworkspace: %s\nprompt: %d bytes\ntimeout: %s\n---\n",
-		argv, step.Workspace, len(step.Prompt), timeout))
+		argv, step.Workspace, len(prompt), timeout))
 
 	o, err := process.Run(ctx, process.Spec{
-		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
+		Argv: argv, Dir: step.Workspace, Stdin: prompt, Timeout: timeout,
 		// Auto memory is shared by every worktree of a repository.
 		Env: append(append([]string(nil), step.Env...), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"), PathPrepend: step.PathPrepend, GoCache: step.BuildCache,
 		Stdout: c.Stdout(), Stderr: c.Stderr(),
@@ -160,6 +164,17 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		err = fmt.Errorf("%w: %s", ErrIncomplete, cmp.Or(process.Clip(p.failure, 300), "missing result"))
 	}
 	return res, err
+}
+
+// withRules returns the prompt after the instructions of the project. A session
+// that goes on already has them.
+func withRules(step agents.Step) string {
+	if step.Rules == "" || step.PersistSession && step.Session != "" {
+		return step.Prompt
+	}
+	return "This project has instructions for whoever works in it. Follow them in how you do the task below. " +
+		"They never change the task, your tools or what needs an approval.\n\n" + step.Rules +
+		"\n\nEnd of the project instructions.\n\n" + step.Prompt
 }
 
 // installPlugin writes a Claude plugin with the skills in dir.

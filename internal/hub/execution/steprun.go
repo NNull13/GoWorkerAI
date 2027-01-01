@@ -89,7 +89,7 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 		return workflows.StepEvidence{}, err
 	}
 	profile := s.profile()
-	call, err := s.agentCall(profile)
+	call, err := s.agentCall(ctx, profile)
 	if err != nil {
 		return workflows.StepEvidence{}, err
 	}
@@ -127,7 +127,7 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 			again := call
 			again.Prompt = workflows.AnswerAgain(done.report, invalid.Error(), *step.Output, s.continues())
 			again.Session, again.PersistSession, again.Skills, again.MCPServers = "", false, nil, nil
-			again.Env, again.PathPrepend = nil, nil
+			again.Env, again.PathPrepend, again.Rules = nil, nil, ""
 			again.LogPath = statedir.FreshLog(logs, step.ID)
 			worked := done.session
 			if done, err = s.invokeWithTimeouts(ctx, agent, &again, again, continuation, &timeouts); err != nil {
@@ -178,7 +178,7 @@ func keptSession(given, reported string) string {
 func (s *StepRun) continues() bool { return s.Step.Output != nil && s.Step.CompletionStatus }
 
 // agentCall returns the first invocation of the step's agent, without its log.
-func (s *StepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
+func (s *StepRun) agentCall(ctx context.Context, profile workflows.Profile) (agents.Step, error) {
 	step, attempt := s.Step, s.Stream.Attempt
 	call := agents.Step{
 		Workspace: s.Tree.Path, Output: step.Output, Skills: profile.Skills, Model: profile.Model,
@@ -195,6 +195,9 @@ func (s *StepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 	}
 	if call.MCPServers, err = s.mcpServers(profile); err != nil {
 		return agents.Step{}, err
+	}
+	if call.Rules, err = s.projectRules(ctx); err != nil {
+		return agents.Step{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
 	attempt.Profile = step.Profile
 	if len(profile.Choices()) > 1 {

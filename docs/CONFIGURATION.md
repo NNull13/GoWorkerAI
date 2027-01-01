@@ -1353,6 +1353,13 @@ profiles:
 
 By default the step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules. `--restricted` ignores your own `~/.claude/settings.json` too, so your hooks do not run in agent steps. `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
 
+These options also keep Claude Code from reading the `CLAUDE.md` and `AGENTS.md` of the project, so the daemon puts them before the prompt when a conversation starts:
+
+- It takes the first that exists of `CLAUDE.md`, `.claude/CLAUDE.md` and `AGENTS.md`, and the files that it imports with `@path`, such as `@AGENTS.md`. An import outside the repository, or inside code, is ignored.
+- It reads them from the commit where the task starts. Commit a rule for the agents to follow it. Neither the task nor the branch or pull request that it reviews can change the rules of its own agents.
+- It sends up to 32 KiB of up to 16 files, and looks up at most 64 imports. What does not fit is named, so that the agent can read it in the workspace.
+- It leaves out the `CLAUDE.md` files of subfolders, `.claude/rules`, and your own `~/.claude/CLAUDE.md`.
+
 Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 
 ## Example: Codex profile
