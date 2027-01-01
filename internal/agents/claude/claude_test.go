@@ -427,6 +427,42 @@ func TestAutoMemoryDisabled(t *testing.T) {
 	}
 }
 
+func TestProjectRules(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		step agents.Step
+		want bool
+	}{
+		{"new conversation", agents.Step{Rules: "use tabs"}, true},
+		{"kept conversation starts", agents.Step{Rules: "use tabs", PersistSession: true}, true},
+		{"conversation goes on", agents.Step{Rules: "use tabs", PersistSession: true, Session: "s"}, false},
+		{"no rules", agents.Step{}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.step.Prompt = "do it"
+			got := withRules(tt.step)
+			if !tt.want && got != "do it" || tt.want && (!strings.Contains(got, "\n\nuse tabs\n\n") || !strings.HasSuffix(got, "\n\ndo it")) {
+				t.Errorf("prompt = %q", got)
+			}
+		})
+	}
+	// The rules reach the CLI on stdin, and the repository's settings stay out.
+	workspace := t.TempDir()
+	a, err := New(agenttest.RecordingCLI(t, "claude", successResult))
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := agents.Step{Workspace: workspace, LogPath: filepath.Join(t.TempDir(), "run.log"), Prompt: "do it", Rules: "use tabs"}
+	if _, err := a.Run(t.Context(), step, nil); err != nil {
+		t.Fatal(err)
+	}
+	agenttest.CheckInvocation(t, workspace, withRules(step), []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--restricted",
+		"--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob", "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
+		"--strict-mcp-config", "--setting-sources", "user", "--no-session-persistence"})
+}
+
 func TestContinuationInvocation(t *testing.T) {
 	initial, err := testdata.ReadFile("testdata/claude/v2.1.353-readonly-success.jsonl")
 	if err != nil {

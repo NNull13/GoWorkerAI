@@ -52,6 +52,11 @@ type AcceptanceWorkspace struct {
 	Delivered map[string]bool
 }
 
+// Rules are the instructions of every project.
+func (*AcceptanceWorkspace) Rules(context.Context, string, string) (string, error) {
+	return "use tabs", nil
+}
+
 func (w *AcceptanceWorkspace) Evidence(context.Context, string, string, string, string) ([]byte, error) {
 	w.Mu.RLock()
 	defer w.Mu.RUnlock()
@@ -90,6 +95,7 @@ func IsolationHub(t *testing.T, script string) (h *hub.Hub, root string) {
 			return FuncAgent(func(ctx context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
 				cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", script)
 				cmd.Dir = step.Workspace
+				cmd.Env = append(os.Environ(), "RULES="+step.Rules)
 				if out, err := cmd.CombinedOutput(); err != nil {
 					return agents.Result{}, fmt.Errorf("%w: %s", err, out)
 				}

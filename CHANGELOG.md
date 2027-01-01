@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Claude Code follows the rules of your project.** Agents on Claude Code get the `CLAUDE.md` of the project, or its `AGENTS.md`, with the files that it imports. The options that keep the hooks of a repository off had also left these rules out; the hooks stay off. The rules come from the commit where the task starts, so a pull request under review cannot change them. See [Claude Code](docs/CONFIGURATION.md#claude-code).
+
 ## 2.0.0 - 2026-12-27
 
 A new program. Version 1 was a framework of workers that called a language model itself. Version 2 runs the agent tools you already have (Claude Code, Codex and Antigravity) on your Git repositories, and you decide what lands. Nothing of a version 1 configuration carries over; its code stays in the history of `master`.

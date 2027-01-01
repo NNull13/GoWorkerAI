@@ -73,6 +73,7 @@ type Step struct {
 	MCPServers     []MCPServer       // directly granted servers
 	Workspace      string            // absolute working directory
 	Prompt         string            // instructions and task data
+	Rules          string            // the instructions that the project has for its contributors, for an adapter whose CLI is kept from reading them
 	Model          string            // optional provider model name
 	Access         string            // workflows.Access* level; empty means workflows.AccessReadOnly
 	Network        bool              // whether the agent's own tools and commands may use the network

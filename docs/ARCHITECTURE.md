@@ -42,7 +42,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/agents/{fake,command,codex,claude,antigravity}` | One agent per CLI. `fake` is scriptable and needs no credentials. `command` runs the configured checks. `codex`, `claude` and `antigravity` run the provider CLIs. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
 | `internal/tools` | The tool broker, which checks grants and runs tools, and its input validation. `tools/hub`, `tools/mcp`, `tools/mail`, `tools/webhook`, `tools/script` and `tools/code` run the kinds of tool. `tools/code` also compiles and rehearses the ones that a person writes, behind the port `tools.Workshop`. |
 | `internal/workspaces` | The `Workspace` port: isolated task files and diff evidence. |
-| `internal/workspaces/git` | One Git repository per task, base commit, diff evidence, and delivery behind `workspaces.Workspace`. |
+| `internal/workspaces/git` | One Git repository per task, base commit, project instructions, diff evidence, and delivery behind `workspaces.Workspace`. |
 | `internal/storage` | The `Store` and `Reader` ports, task `Request`, and store sentinel errors. |
 | `internal/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events behind `storage.Store`. |
 | `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `agents.ErrUncertain`, and bounded output and logs shared by adapters. |

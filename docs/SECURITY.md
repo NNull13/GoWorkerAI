@@ -46,6 +46,7 @@ Each agent attempt gets its own bearer token. It is accepted only on the `/agent
 - A tool definition that names either one in `env`, as a variable or as an `env:` source, fails validation when the configuration is published.
 - A revision stored before that rule still loads, and the operator can publish a corrected one over it. The daemon withholds those entries when it starts the script or MCP server, brokered or direct, and logs the withheld names.
 - The hub that launches agents never holds the operator token.
+- Claude Code gets the text of the project's `CLAUDE.md` or `AGENTS.md`, from the commit where the task starts, without the hooks and permissions of the repository's `.claude/settings.json`. It is guidance for the model and grants nothing. See [Claude Code](CONFIGURATION.md#claude-code).
 
 ## Git writes
 

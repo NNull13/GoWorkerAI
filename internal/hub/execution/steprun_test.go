@@ -414,6 +414,9 @@ func TestMalformedAnswerIsAskedForAgain(t *testing.T) {
 	if !strings.Contains(again.Prompt, "The work is done.") || !strings.Contains(again.Prompt, "handoff invalid") || again.Session != "" || again.PersistSession || len(again.Env) != 0 {
 		t.Fatalf("second step = %+v", again)
 	}
+	if steps[0].Rules != "use tabs" || again.Rules != "" {
+		t.Errorf("project rules = %q, then %q: only the work needs them", steps[0].Rules, again.Rules)
+	}
 }
 
 func TestContinuationNeedsTheReportedSession(t *testing.T) {
