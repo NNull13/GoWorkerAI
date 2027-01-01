@@ -137,7 +137,7 @@ This builds `GoWorkerAI.app` for your architecture, with the `goworker` command 
 
 ## Development
 
-The window is a [Wails](https://v3.wails.io) v3.1.0 application in a Go module of its own. The page is plain HTML, CSS and JavaScript in `frontend/`, embedded at build time: no Node.js and no Wails CLI. It talks to `internal/app`, which reaches the daemon through the public [`client`](../client/README.md) package.
+The window is a [Wails](https://v3.wails.io) v3.2.0 application in a Go module of its own. The page is plain HTML, CSS and JavaScript in `frontend/`, embedded at build time: no Node.js and no Wails CLI. It talks to `internal/app`, which reaches the daemon through the public [`client`](../client/README.md) package.
 
 ```sh
 cd desktop

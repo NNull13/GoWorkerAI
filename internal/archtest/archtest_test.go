@@ -116,7 +116,7 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 	if target == modulePrefix+"internal/rules" && (source == modulePrefix+"internal/workflows" || source == modulePrefix+"internal/triggers") {
 		return true
 	}
-	if source == modulePrefix+"internal/skills" && target == "gopkg.in/yaml.v3" {
+	if source == modulePrefix+"internal/skills" && target == "go.yaml.in/yaml/v3" {
 		return true
 	}
 	switch from.class {
