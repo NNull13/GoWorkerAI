@@ -72,6 +72,36 @@ func TestFailedWorkPreservedBeforeRemoval(t *testing.T) {
 	}
 }
 
+// What a patch cannot hold stays on a branch, and the project goes on.
+func TestFailedWorkTooLargeStaysOnABranch(t *testing.T) {
+	ctx := t.Context()
+	db, h, task := hubtest.OpenCapTestTask(t)
+	project := t.TempDir()
+	hubtest.FailureGit(t, project, "init", "-q")
+	hubtest.FailureGit(t, project, "commit", "-q", "--allow-empty", "-m", "base")
+	h.Deliverer.Workspaces = gitws.New()
+	workspace := h.Deliverer.Files.Workspace(task.ID)
+	if _, err := h.Deliverer.Workspaces.Ensure(ctx, project, workspace, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Deliverer.Workspaces.Base(ctx, project, workspace, h.Deliverer.Files.TaskArtifacts(task.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "data.csv"), []byte(strings.Repeat("row\n", 2<<20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.Complete(task, project, tasks.Failed, errors.New("agent failed"))
+	got, err := db.Get(ctx, task.ID)
+	if err != nil || got.Status != tasks.Failed {
+		t.Fatalf("task %+v: %v", got, err)
+	}
+	events, err := db.Events(ctx, task.ID, tasks.PartialWorkSaved)
+	if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"branch":"goworker/`+task.ID+`-recovered"`) {
+		t.Fatalf("events %v: %v", events, err)
+	}
+	hubtest.FailureGit(t, project, "cat-file", "-e", "goworker/"+task.ID+"-recovered:data.csv")
+}
+
 func TestFailedWorkMissingBaseInterrupts(t *testing.T) {
 	ctx := context.Background()
 	db, h, task := hubtest.OpenCapTestTask(t)

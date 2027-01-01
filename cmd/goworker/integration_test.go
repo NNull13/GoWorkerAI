@@ -401,7 +401,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 
 // A step whose workspace diff exceeds the evidence capture limit must stop the
 // task instead of storing or approving truncated evidence.
-func TestDaemonInterruptsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
+func TestDaemonFailsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 	d := startDaemonTest(t)
 
 	// The check writes a 5 MB file, larger than the 4 MiB capture limit once diffed.
@@ -409,17 +409,19 @@ func TestDaemonInterruptsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 	d.publish(t, "none", "demo", "Implement the request.")
 	task := d.submit(t, "oversize", "produces oversized evidence")
 
-	failed := d.awaitTask(t, task.ID, client.TaskInterrupted)
-	if _, err := os.Stat(filepath.Join(d.state, "workspaces", task.ID)); err != nil {
-		t.Fatalf("workspace not retained: %v", err)
-	}
+	failed := d.awaitTask(t, task.ID, client.TaskFailed)
 	if _, err := os.Stat(filepath.Join(d.state, "artifacts", task.ID, "partial-work.diff")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected partial patch: %v", err)
 	}
-	for _, want := range []string{"capture workspace", "capture limit", "preserve failed workspace"} {
+	for _, want := range []string{"capture workspace", "capture limit"} {
 		if !strings.Contains(failed.Reason, want) {
 			t.Errorf("failure reason %q lacks %q", failed.Reason, want)
 		}
+	}
+	if !slices.ContainsFunc(d.events(t, task.ID), func(ev client.Event) bool {
+		return ev.Kind == string(tasks.PartialWorkSaved) && strings.Contains(string(ev.Data), task.ID+"-recovered")
+	}) {
+		t.Error("the work is not on a branch")
 	}
 	for _, ev := range d.events(t, task.ID) {
 		if (strings.Contains(ev.Kind, "complete") || strings.Contains(ev.Kind, "approved")) && ev.Step > 0 {

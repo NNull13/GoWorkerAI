@@ -73,3 +73,23 @@ func TestChangedFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestOmitsBinary(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, diff string
+		want       bool
+	}{
+		{"nothing", "", false},
+		{"named", "diff --git a/v b/v\nindex 0..1\nBinary files /dev/null and b/v differ\n", true},
+		{"held", "diff --git a/v b/v\nGIT binary patch\nliteral 3\n", false},
+		{"text that says so", "diff --git a/t b/t\n@@ -0,0 +1 @@\n+Binary files a and b differ\n", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := OmitsBinary([]byte(tt.diff)); got != tt.want {
+				t.Errorf("OmitsBinary = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}

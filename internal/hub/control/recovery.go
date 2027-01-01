@@ -214,7 +214,7 @@ func (h *Control) reconcileWorkspace(ctx context.Context, id, root, path, action
 		return err
 	}
 	h.GitLock.Lock()
-	branch, commit, err := ws.RecoverCommit(ctx, root, path, artifacts, delivery.BranchPrefix+"/"+id+"-recovered")
+	branch, commit, err := ws.RecoverCommit(ctx, root, path, artifacts, delivery.RecoveredBranch(id))
 	h.GitLock.Unlock()
 	if err != nil {
 		return err

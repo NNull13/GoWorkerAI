@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -345,6 +346,35 @@ func TestEvidenceLimit(t *testing.T) {
 	_, err := w.Evidence(ctx, project, project, artifacts, base)
 	if err == nil || !strings.Contains(err.Error(), "capture limit") {
 		t.Errorf("oversized evidence = %v", err)
+	}
+}
+
+// A binary file too large for a patch is named by its content, so each version
+// of it still gives other evidence.
+func TestEvidenceOfALargeBinaryFile(t *testing.T) {
+	project, artifacts, w := repo(t), t.TempDir(), New()
+	base := gitIn(t, project, "rev-parse", "HEAD")
+	evidence := func(seed byte) string {
+		video := make([]byte, maxEvidence+1<<20)
+		_, _ = rand.NewChaCha8([32]byte{seed}).Read(video) // it does not compress
+		if err := os.WriteFile(filepath.Join(project, "video.mp4"), video, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		diff, err := w.Evidence(t.Context(), project, project, artifacts, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(diff)
+	}
+	first, second := evidence(1), evidence(2)
+	if first == second {
+		t.Error("two contents gave the same evidence")
+	}
+	if first != evidence(1) {
+		t.Error("the same content gave other evidence")
+	}
+	if !strings.Contains(first, "video.mp4 differ") || len(first) > 1<<10 {
+		t.Errorf("evidence = %.300s", first)
 	}
 }
 

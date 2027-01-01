@@ -13,6 +13,9 @@ var ErrNoChanges = errors.New("no changes to deliver")
 // ErrMoved reports that a branch no longer has the tip a merge was built on.
 var ErrMoved = errors.New("the target branch moved")
 
+// ErrTooLarge reports changes of text that are too large to keep as evidence.
+var ErrTooLarge = errors.New("git evidence exceeds capture limit")
+
 // ConflictError reports that a merge has conflicts in Files.
 type ConflictError struct{ Files []string }
 

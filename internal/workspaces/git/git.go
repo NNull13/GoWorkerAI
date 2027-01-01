@@ -194,6 +194,8 @@ func (*Workspace) Base(ctx context.Context, project, path, artifacts string) (st
 
 // Evidence returns the patch from base to the workspace, untracked files
 // included. Its format does not depend on the project's diff or color settings.
+// A patch that is too large with its binary files names them by their hashes
+// instead of holding them, so it still tells any two contents apart.
 func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
@@ -202,7 +204,14 @@ func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base s
 		return nil, err
 	}
 	defer cleanup()
-	return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
+	patch := func(binary string) ([]byte, error) {
+		return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", binary, base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
+	}
+	diff, err := patch("--binary")
+	if errors.Is(err, workspaces.ErrTooLarge) {
+		return patch("--full-index")
+	}
+	return diff, err
 }
 
 // ChangedPaths lists paths that differ from base using the evidence index.
@@ -445,7 +454,7 @@ func run(ctx context.Context, dir string, env []string, args ...string) ([]byte,
 	var stdout boundedBuffer
 	err := runTo(ctx, &stdout, dir, env, args...)
 	if err == nil && stdout.exceeded {
-		return nil, errors.New("git evidence exceeds capture limit")
+		return nil, workspaces.ErrTooLarge
 	}
 	return stdout.buf.Bytes(), err
 }

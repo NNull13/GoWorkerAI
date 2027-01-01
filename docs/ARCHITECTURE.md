@@ -156,7 +156,7 @@ Each task works in its own Git repository, checked out detached at the commit th
 - The daemon never opens the repository of a workspace once it exists. Evidence and delivery read the workspace files through the project's own repository with a temporary index. Nothing an agent does with Git in its workspace changes them.
 - Git runs with an argument vector and the allowlisted environment, so filters never see daemon secrets. It runs no hooks.
 - Agent adapters start commands the same way. Each command runs in its own process group with bounded output, a deadline and signal escalation.
-- The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB. A larger diff fails the task.
+- The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB. Large binary files count only by their hash. A larger diff of text fails the task.
 - The agent CLI gets instructions, inputs and evidence in its prompt.
 
 ### Concurrency

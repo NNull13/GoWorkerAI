@@ -482,7 +482,8 @@ const (
 	// TaskRepinned records that the operator moved a held task to the active
 	// revision; its data holds the previous and the new revision.
 	TaskRepinned EventKind = "repinned"
-	// PartialWorkSaved records the state-relative path of a failed task patch.
+	// PartialWorkSaved records the state-relative path of a failed task patch, or the
+	// branch that holds the work when a patch cannot.
 	PartialWorkSaved EventKind = "partial_work_saved"
 	// Mailbox records a child task's outcome on its parent, in the same
 	// transaction as the child's transition. It carries no transcript.

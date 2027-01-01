@@ -4,6 +4,9 @@
 
 - **Claude Code follows the rules of your project.** Agents on Claude Code get the `CLAUDE.md` of the project, or its `AGENTS.md`, with the files that it imports. The options that keep the hooks of a repository off had also left these rules out; the hooks stay off. The rules come from the commit where the task starts, so a pull request under review cannot change them. See [Claude Code](docs/CONFIGURATION.md#claude-code).
 - **Dependencies reviewed.** The YAML reader moves to its maintained successor, `go.yaml.in/yaml/v3`; the previous one is archived. SQLite runs again with the exact `modernc.org/libc` version that it is validated with. The window uses Wails 3.2.0.
+### Fixed
+
+- **Large files no longer stop a project.** A task that made a video or another binary file over 4 MiB was interrupted and held its project. Now it goes on and the evidence names the file by its content. Work that fails and does not fit in a patch stays on the branch `goworker/TASK-recovered`.
 
 ## 2.0.0 - 2026-12-27
 

@@ -102,6 +102,12 @@ func Parse(diff []byte) Change {
 	return change
 }
 
+// OmitsBinary reports whether the patch names a binary file without its content.
+func OmitsBinary(diff []byte) bool {
+	// Every line of text in a hunk starts with a space, + or -.
+	return bytes.HasPrefix(diff, []byte("Binary files ")) || bytes.Contains(diff, []byte("\nBinary files "))
+}
+
 // headerPaths returns the two paths of a diff --git header: "a/x b/y", with
 // each side quoted by Git when it has special characters.
 func headerPaths(header string) (string, string) {
