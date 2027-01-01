@@ -134,6 +134,12 @@ func wireApproval(value tasks.Approval) client.Approval {
 		State: client.ApprovalState(value.State), ExpiresAt: value.Expires,
 		Revisions: value.Revisions, MaxRevisions: value.MaxRevisions, Feedback: value.Feedback,
 	}
+	var action struct {
+		Action *client.ApprovalAction `json:"action"`
+	}
+	if json.Unmarshal(value.Subject, &action) == nil {
+		result.Action = action.Action
+	}
 	var subject tasks.Subject[workflows.StepEvidence]
 	if json.Unmarshal(value.Subject, &subject) == nil {
 		var findings string

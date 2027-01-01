@@ -198,7 +198,7 @@ func readBounded(f *os.File, limit int64, path string) ([]byte, *Error) {
 }
 
 // Warnings reports direct servers granted to profiles, projects without the
-// check that a workflow has, values that a workflow step passes on and its target
+// check that a workflow has, steps that act outside without asking, values that a workflow step passes on and its target
 // can refuse, a team where nobody can launch tasks, and dispatch limits that
 // leave team members idle or parallel branches in a queue, in a validated catalog.
 func Warnings(c workflows.Catalog) []string {
@@ -210,7 +210,7 @@ func Warnings(c workflows.Catalog) []string {
 			}
 		}
 	}
-	return slices.Concat(warnings, sendWarnings(c), parallelWarnings(c), uncheckedWarnings(c), launchWarnings(c), memberSizingWarnings(c))
+	return slices.Concat(warnings, sendWarnings(c), parallelWarnings(c), uncheckedWarnings(c), launchWarnings(c), unaskedWarnings(c), memberSizingWarnings(c))
 }
 
 // uncheckedWarnings names the projects whose tasks leave out the check step

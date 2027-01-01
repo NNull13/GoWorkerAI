@@ -62,6 +62,8 @@ func validateRework(errs *Errors, path string, w Workflow, pos int, s Step, firs
 		errs.add(CodeInvalidValue, stepPath, "rework must name an agent step")
 	case !order.sure(r.Step, s.ID):
 		errs.add(CodeInvalidValue, stepPath, "step %q does not always run before this step", r.Step)
+	case actsBetween(w, i, pos) != "":
+		errs.add(CodeInvalidValue, stepPath, goesBackOverAction, r.Step, actsBetween(w, i, pos))
 	}
 	if r.MaxRounds != nil && (*r.MaxRounds < 1 || *r.MaxRounds > workflows.MaxReworkRounds) {
 		errs.add(CodeInvalidValue, joinPath(path, "max_rounds"), "max_rounds must be from 1 to %d", workflows.MaxReworkRounds)

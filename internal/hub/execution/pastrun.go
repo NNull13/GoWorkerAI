@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/prompts"
@@ -21,6 +22,25 @@ type pastRun struct {
 	revision *evidence.Revision
 }
 
+// restore rebuilds what the earlier attempts of a task left.
+func (h *Runner) restore(ctx context.Context, id string, workflow workflows.Workflow) (*pastRun, error) {
+	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
+		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.ReviewRevise, tasks.EventKind(tasks.Paused), tasks.EventKind(tasks.Ready), tasks.TaskRepinned,
+		tasks.StepDecided, tasks.StepSkipped, tasks.ToolStarted}, evidence.RoundKinds...)
+	events, err := h.Store.Events(ctx, id, kinds...)
+	if err != nil {
+		return nil, err
+	}
+	past := &pastRun{hub: h, workflow: workflow,
+		evidence: evidence.Results{Latest: make(map[string]workflows.StepEvidence), Taken: make(workflows.Taken)}}
+	for _, event := range events {
+		if err := past.observe(ctx, event); err != nil {
+			return nil, err
+		}
+	}
+	return past, nil
+}
+
 // observe applies the next event of the task.
 func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 	switch event.Kind {
@@ -30,6 +50,7 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 		if event.Step < len(p.workflow.Steps) {
 			p.evidence.Started = p.workflow.Steps[event.Step].ID
 		}
+		p.evidence.Permit = nil
 	case tasks.StepSkipped:
 		// Neither a skipped step nor a decision changes the workspace, so an
 		// approval before it still holds.
@@ -43,9 +64,9 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 			return err
 		}
 		p.evidence.Add(step)
-		p.evidence.Started = ""
-		if _, i, ok := p.workflow.Step(step.Step); !ok || (p.workflow.Steps[i].Kind != workflows.StepTool && p.workflow.Steps[i].Kind != workflows.StepWorkflow) {
-			// Tool and workflow steps leave this workspace alone.
+		p.evidence.Started, p.evidence.Permit = "", nil
+		if _, i, ok := p.workflow.Step(step.Step); !ok || !slices.Contains([]workflows.StepKind{workflows.StepTool, workflows.StepAction, workflows.StepWorkflow}, p.workflow.Steps[i].Kind) {
+			// Tool, action and workflow steps leave this workspace alone.
 			p.approved = nil
 		}
 		if event.Kind == tasks.StepCompleted && p.revision != nil && p.revision.Step == step.Step {
@@ -65,7 +86,7 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 	case tasks.ApprovalSuperseded, tasks.TaskRepinned:
 		// A repin moves the task to the active revision on the operator's
 		// decision, so an approval pinned to the prior revision no longer gates it.
-		p.approved = nil
+		p.approved, p.evidence.Permit = nil, nil
 	case tasks.EventKind(tasks.Paused):
 		reason, err := reasonOf(event)
 		if err != nil {
@@ -115,7 +136,11 @@ func (p *pastRun) approve(ctx context.Context, event tasks.Event) error {
 		return err
 	}
 	p.approved = &subject
-	return nil
+	if subject.Action == nil {
+		return nil
+	}
+	p.evidence.Started, p.evidence.Permit = "", &evidence.Permit{Action: *subject.Action}
+	return json.Unmarshal(event.Data, &p.evidence.Permit.Answer)
 }
 
 func (p *pastRun) requestChanges(ctx context.Context, event tasks.Event) error {
@@ -139,6 +164,7 @@ func (p *pastRun) requestChanges(ctx context.Context, event tasks.Event) error {
 	case tasks.ActorAuto:
 		p.evidence.Railed = append(p.evidence.Railed, row.Feedback)
 	}
+	p.evidence.Started, p.evidence.Permit = "", nil
 	// The next approval shows the revision's attempts, not the history it replaces.
 	p.approved, p.evidence.Ordered = nil, nil
 	p.revision = &evidence.Revision{Step: p.workflow.Steps[index].ID, Feedback: row.Feedback, Named: p.workflow.Steps[event.Step].Revise != ""}

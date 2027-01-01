@@ -240,7 +240,7 @@ func TestRequestLimits(t *testing.T) {
 	ctx := t.Context()
 	_, publishErr := c.PublishConfig(ctx, client.PublishConfigRequest{Config: json.RawMessage(`"` + strings.Repeat("a", 2<<20) + `"`)})
 	_, submitErr := c.SubmitTask(ctx, client.SubmitTaskRequest{Inputs: json.RawMessage(`"` + strings.Repeat("a", 128<<10) + `"`)})
-	_, decideErr := c.Decide(ctx, "ap1", client.DecisionRequest{Reason: strings.Repeat("<", 8<<10)})
+	_, decideErr := c.Decide(ctx, "ap1", client.DecisionRequest{Reason: strings.Repeat("<", 24<<10)})
 	for method, err := range map[string]error{"publish": publishErr, "submit": submitErr, "decide": decideErr} {
 		if !errors.Is(err, client.ErrRequestTooLarge) {
 			t.Errorf("%s: expected ErrRequestTooLarge, got %v", method, err)

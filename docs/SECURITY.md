@@ -50,7 +50,9 @@ Each agent attempt gets its own bearer token. It is accepted only on the `/agent
 
 ## Git writes
 
-The daemon writes only to local repositories and has no push operation. It creates `goworker/` branches and `refs/goworker/` refs.
+The daemon writes only to local repositories, unless you allow an action to push. It creates `goworker/` branches and `refs/goworker/` refs.
+
+An [`open_pull_request` action](CONFIGURATION.md#actions) is the only thing that pushes. It needs `rails.git.push: allow`, off by default, and a publication that turns it on for an existing workflow needs your confirmation. It pushes the branch of the task to `origin` without force and never pushes another branch. It uses the access that Git and the `gh` command of your user already have, which GoWorkerAI does not read or store. `ready_pull_request` only uses `gh`, and only on an open pull request.
 
 It moves another branch only to [deliver work](CONFIGURATION.md#delivery-into-a-branch). It moves a protected branch only when the request repeats its name, which the hub never does on its own. If your checkout has the target branch, it is fast-forwarded and your files change.
 
@@ -61,7 +63,7 @@ A delivery runs the project check on the merged work with your user's permission
 **Clone from a URL…** in the window runs `git clone` as the user of the window, with the access that Git already has there.
 
 - It takes only `https://` and SSH addresses. The other forms can read local files or run programs.
-- It refuses an address with a password, drops the user name of an HTTPS one, creates no keys and asks for none. A key that you add for it is a file of yours, which agents may be able to read; see [Residual risk](#residual-risk). A deploy key that can only read one repository is enough, because GoWorkerAI pushes nothing.
+- It refuses an address with a password, drops the user name of an HTTPS one, creates no keys and asks for none. A key that you add for it is a file of yours, which agents may be able to read; see [Residual risk](#residual-risk). A deploy key that can only read one repository is enough, unless a workflow opens pull requests.
 
 ## Task workspaces
 
@@ -95,6 +97,7 @@ A [tool](CONFIGURATION.md#tools) can sign in with a key that the configuration n
 - The daemon keeps it in `STATE_DIR/secrets`, in a file with mode 0600 that is not encrypted. It is not in the configuration, the database, the logs, or any answer of the API, which only lists names. It is deleted when no tool names it.
 - For a brokered server, for mail and for a webhook, whose address is the secret, the daemon uses the key and the agent never gets it. A `direct` server gets its environment from the agent CLI. What can read files as you can read it; see [Residual risk](#residual-risk).
 - A webhook takes whatever the agent writes to the one address that you gave. The agent cannot choose another.
+- An [action step](CONFIGURATION.md#actions) asks for one exact use of a tool, and the approval does not serve for another. With `approval: never` it acts on what an agent wrote without anybody reading it first.
 - A tool with `effect: false` acts without asking you. What an agent reads, such as an issue or a web page, can try to make it misuse a tool. Expose only the tools that the team needs, use keys with few permissions, and keep the recipients of a mail tool short.
 
 ## A setup from someone else

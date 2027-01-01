@@ -92,7 +92,9 @@ func (h *Deliverer) Settle(task tasks.Task, project string, status tasks.Status,
 		delivery, err = h.deliver(task, project, workspace)
 		switch {
 		case errors.Is(err, workspaces.ErrNoChanges):
-			cause = workspaces.ErrNoChanges
+			if !h.acted(task.ID) {
+				cause = workspaces.ErrNoChanges
+			}
 		case errors.Is(err, storage.ErrCancelRequested):
 			status, cause = tasks.Cancelled, err
 		case err != nil:
@@ -110,6 +112,19 @@ func (h *Deliverer) Settle(task tasks.Task, project string, status tasks.Status,
 		reason = cause.Error()
 	}
 	return status, reason, delivery, hold
+}
+
+// acted reports whether a step of the task used something that acts outside, so
+// it did its work even without changing a file.
+func (h *Deliverer) acted(id string) bool {
+	events, err := h.Store.Events(context.Background(), id, tasks.ToolStarted)
+	return err == nil && len(events) > 0
+}
+
+// Publish creates the branch with the work of a task that is still running. The
+// end of the task finds that branch again.
+func (h *Deliverer) Publish(task tasks.Task, project, workspace string) (tasks.Delivery, error) {
+	return h.deliver(task, project, workspace)
 }
 
 func (h *Deliverer) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {

@@ -18,6 +18,8 @@ type StepEvidence struct {
 	// Handoff marks Output as the validated typed handoff of the step: a
 	// canonical JSON object instead of the agent's report text.
 	Handoff bool `json:"handoff,omitempty"`
+	// Skipped marks an action that a person left out or that had nothing to do.
+	Skipped bool `json:"skipped,omitempty"`
 	// Changed lists the files the workspace differs from the task's base in
 	// after the step. The hub fills it in memory for a read-only step's prompt;
 	// it is never stored or sent as part of the entry.

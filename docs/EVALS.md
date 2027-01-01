@@ -88,7 +88,7 @@ Each line of the results file is one run:
 | Field | Meaning |
 | --- | --- |
 | `case`, `repeat`, `expect`, `label`, `workflow`, `profile` | What ran. |
-| `acted` | The tools that the run used and that act outside the project, such as a mail. Nothing checks what they did. |
+| `acted` | The tools that the run used and that act outside the project, such as a mail or a pull request. Nothing checks what they did. |
 | `outcome`, `detail` | How it ended, and why it is not correct. A correct run of an `either` case that stopped says how. |
 | `started_at`, `wall_time_ms` | When it started, and how long the task took. |
 | `goworker`, `machine`, `models` | Version, commit and Go version of the command, and whether it was built from uncommitted changes. Operating system, architecture and CPUs. The provider, CLI version and model of the steps. An omitted `model` is the CLI's default. |

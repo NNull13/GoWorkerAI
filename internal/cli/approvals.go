@@ -26,8 +26,25 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	flags.SetOutput(io.Discard)
 	hash := flags.String("hash", "", "subject hash or a prefix of at least 12 characters")
 	reason := flags.String("reason", "", "decision reason")
-	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (!approve && *reason == "") {
+	request := client.DecisionRequest{Decision: client.DecisionReject}
+	var dataFile string
+	var skip, happened bool
+	if approve {
+		request.Decision = client.DecisionApprove
+		flags.StringVar(&dataFile, "data", "", "JSON file with the corrected data of the action, or - for stdin")
+		flags.StringVar(&request.ConfirmProtected, "confirm-protected", "", "the protected branch that the action changes")
+		flags.BoolVar(&skip, "skip", false, "go on without the action")
+		flags.BoolVar(&happened, "done", false, "the action already happened")
+	}
+	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (!approve && *reason == "") ||
+		skip && happened || (skip || happened) && (dataFile != "" || request.ConfirmProtected != "") {
 		return usage(Usage(args[0]))
+	}
+	switch {
+	case skip:
+		request.Decision = client.DecisionSkip
+	case happened:
+		request.Decision = client.DecisionDone
 	}
 	askUser := approve && *hash == ""
 	blind := askUser && !promptIsTTY()
@@ -45,18 +62,20 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	if blind {
 		return usage(needsHash)
 	}
+	if dataFile != "" {
+		if request.Data, err = readInput(dataFile); err != nil {
+			return usage(err.Error())
+		}
+	}
 	if askUser {
-		if !confirmApproval(approval) {
+		if !confirmApproval(approval, request) {
 			return ExitError{Code: 1, Message: "approval not confirmed"}
 		}
 	} else if err := checkHash(approval, *hash); err != nil {
 		return err
 	}
-	decision := client.DecisionReject
-	if approve {
-		decision = client.DecisionApprove
-	}
-	response, err := c.Decide(ctx, approval.ID, client.DecisionRequest{Decision: decision, Hash: approval.Hash, Reason: *reason})
+	request.Hash, request.Reason = approval.Hash, *reason
+	response, err := c.Decide(ctx, approval.ID, request)
 	if err != nil {
 		return err
 	}
@@ -157,8 +176,8 @@ func checkHash(approval client.Approval, given string) error {
 	return nil
 }
 
-// confirmApproval shows what approving authorizes and asks y/N.
-func confirmApproval(approval client.Approval) bool {
+// confirmApproval shows what the request authorizes and asks y/N.
+func confirmApproval(approval client.Approval, request client.DecisionRequest) bool {
 	var subject struct {
 		Evidence []struct {
 			Step string `json:"step"`
@@ -169,11 +188,55 @@ func confirmApproval(approval client.Approval) bool {
 	for i, e := range subject.Evidence {
 		steps[i] = e.Step
 	}
-	fmt.Fprintf(promptOut, "Approve task %s (%s), after step %d\nevidence: %s\nhash: %.*s\nApprove? [y/N] ",
-		approval.TaskID, approval.ID, approval.Step, strings.Join(steps, ", "), minHashPrefix, approval.Hash)
+	fmt.Fprintf(promptOut, "Approve task %s (%s), after step %d\n", approval.TaskID, approval.ID, approval.Step)
+	question := "Approve?"
+	if action := approval.Action; action != nil {
+		var shown strings.Builder
+		writeAction(&shown, "", *action, request.Data)
+		_, _ = io.WriteString(promptOut, shown.String())
+		switch request.Decision {
+		case client.DecisionSkip:
+			question = "Go on without " + action.Name + "?"
+		case client.DecisionDone:
+			question = "Did " + action.Name + " already happen?"
+		default:
+			question = "Do " + action.Name + " now?"
+		}
+	}
+	fmt.Fprintf(promptOut, "evidence: %s\nhash: %.*s\n%s [y/N] ", strings.Join(steps, ", "), minHashPrefix, approval.Hash, question)
 	var answer string
 	_, _ = fmt.Fscanln(promptIn, &answer)
 	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+}
+
+// writeAction writes what an approval carries out, with the corrected data if any.
+func writeAction(b *strings.Builder, indent string, a client.ApprovalAction, corrected json.RawMessage) {
+	w := new(strings.Builder)
+	for _, done := range a.Done {
+		fmt.Fprintf(w, "already done: %s %s\n", done.Name, done.Result)
+	}
+	data := a.Data
+	if len(corrected) > 0 {
+		data = corrected
+	}
+	fmt.Fprintf(w, "action: %s\ndata: %s\n", a.Name, data)
+	if t := a.Target; t != nil {
+		where := slices.DeleteFunc([]string{t.Title, t.URL, t.Branch, t.Commit}, func(s string) bool { return s == "" })
+		if len(where) > 0 {
+			fmt.Fprintf(w, "changes: %s\n", strings.Join(where, " "))
+		}
+		if t.Protected != "" {
+			fmt.Fprintf(w, "protected branch: %s\n", t.Protected)
+		}
+	}
+	fmt.Fprintf(w, "asks because: %s", a.Why)
+	if a.Detail != "" {
+		fmt.Fprintf(w, ": %s", a.Detail)
+	}
+	for _, next := range a.Next {
+		fmt.Fprintf(w, "\nthen: %s", next.Name)
+	}
+	block(b, indent, w.String())
 }
 
 // PrintDecisionHints writes the copy-pasteable decision commands for a pending
@@ -181,8 +244,18 @@ func confirmApproval(approval client.Approval) bool {
 // machine-readable. globals is inserted after "goworker" and is empty or ends
 // with a space.
 func PrintDecisionHints(w io.Writer, a client.Approval, globals string) {
-	fmt.Fprintf(w, "approve: goworker %sapprove %s --hash %s\nreject:  goworker %sreject %s --reason \"...\"\n",
-		globals, a.ID, a.Hash, globals, a.ID)
+	confirm := ""
+	if a.Action != nil && a.Action.Target != nil && a.Action.Target.Protected != "" {
+		confirm = " --confirm-protected " + a.Action.Target.Protected
+	}
+	fmt.Fprintf(w, "approve: goworker %sapprove %s --hash %s%s\nreject:  goworker %sreject %s --reason \"...\"\n",
+		globals, a.ID, a.Hash, confirm, globals, a.ID)
+	if a.Action != nil {
+		fmt.Fprintf(w, "skip:    goworker %sapprove %s --hash %s --skip\n", globals, a.ID, a.Hash)
+		if a.Action.Why == tasks.AskUncertain {
+			fmt.Fprintf(w, "done:    goworker %sapprove %s --hash %s --done\n", globals, a.ID, a.Hash)
+		}
+	}
 	if a.MaxRevisions == 0 {
 		return
 	}

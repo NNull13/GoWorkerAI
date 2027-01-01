@@ -78,7 +78,7 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 // not come from the manifest.
 func (c configDTO) withOutput(s Step) Step {
 	switch s.Type {
-	case StepTool:
+	case StepTool, StepAction:
 		s.Output = c.toolOutput(s)
 	case StepWorkflow, StepParallel:
 		s.Output = sendOutput(s)
@@ -175,11 +175,13 @@ func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, 
 		c.validateSend(errs, path, w, pos, s, first, order)
 	case StepTool:
 		c.validateToolStep(errs, path, w, pos, s, first, order)
+	case StepAction:
+		c.validateAction(errs, path, w, pos, s, first, order)
 	case "":
 		errs.add(CodeRequired, joinPath(path, "type"), "step type is required")
 	default:
-		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q, %q, %q, %q, %q or %q",
-			s.Type, StepAgent, StepCheck, StepTool, StepWorkflow, StepParallel, StepApproval, StepDecision)
+		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q, %q, %q, %q, %q, %q or %q",
+			s.Type, StepAgent, StepCheck, StepTool, StepAction, StepWorkflow, StepParallel, StepApproval, StepDecision)
 	}
 }
 
@@ -200,6 +202,11 @@ func (s Step) validateKeys(errs *Errors, path string) {
 	if s.Type != StepTool {
 		forbid(errs, path, "tool", s.Type, s.Tool != "")
 	}
+	if s.Type != StepAction {
+		forbid(errs, path, "action", s.Type, s.Action != "")
+		forbid(errs, path, "approval", s.Type, s.Approval != "")
+		forbid(errs, path, "ask_when", s.Type, s.AskWhen != nil)
+	}
 	if s.Type != StepWorkflow {
 		forbid(errs, path, "workflow", s.Type, s.Workflow != "")
 		forbid(errs, path, "project", s.Type, s.Project != "")
@@ -209,7 +216,7 @@ func (s Step) validateKeys(errs *Errors, path string) {
 	if s.Type != StepParallel {
 		forbid(errs, path, "branches", s.Type, s.Branches != nil)
 	}
-	if s.Type != StepTool && s.Type != StepWorkflow {
+	if s.Type != StepTool && s.Type != StepWorkflow && s.Type != StepAction {
 		forbid(errs, path, "with", s.Type, len(s.With) > 0)
 		if s.Type != StepParallel {
 			forbid(errs, path, "on_failure", s.Type, s.OnFailure != "")
@@ -436,6 +443,8 @@ func validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, firs
 		errs.add(CodeInvalidValue, path, "revise must name an agent step")
 	case !order.sure(s.Revise, s.ID):
 		errs.add(CodeInvalidValue, path, "step %q does not always run before this step", s.Revise)
+	case actsBetween(w, i, pos) != "":
+		errs.add(CodeInvalidValue, path, goesBackOverAction, s.Revise, actsBetween(w, i, pos))
 	}
 }
 

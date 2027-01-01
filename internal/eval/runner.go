@@ -32,6 +32,25 @@ const (
 	checkFailedPrefix = "check_failed"
 )
 
+// remoteActions are the built-in actions that change the remote of a project.
+var remoteActions = []string{"open_pull_request", "ready_pull_request"}
+
+// actedWith returns the tool or the built-in action that an event used outside
+// the project, or "". A built-in action is not a call of a tool.
+func actedWith(event client.Event) (string, error) {
+	var used struct {
+		Tool string `json:"tool"`
+		Acts bool   `json:"acts"`
+	}
+	if err := json.Unmarshal(event.Data, &used); err != nil {
+		return "", fmt.Errorf("read what %s used: %w", event.Kind, err)
+	}
+	if used.Acts || event.Kind == "tool_started" && slices.Contains(remoteActions, used.Tool) {
+		return used.Tool, nil
+	}
+	return "", nil
+}
+
 // runner evaluates one case at a time on a running daemon. It plays the person
 // who uses GoWorkerAI: it submits the task, accepts the work when asked to if
 // approve is set, and delivers it into the branch of the scratch repository.
@@ -472,16 +491,13 @@ func (r *runner) collect(ctx context.Context, id string, repo scratchRepo, end *
 				res.FixAttempts++
 			case "review_revise", "approval_changes_requested":
 				res.Rounds++
-			case "broker_call":
-				var call struct {
-					Tool string `json:"tool"`
-					Acts bool   `json:"acts"`
+			case "broker_call", "tool_started":
+				tool, err := actedWith(event)
+				if err != nil {
+					return fmt.Errorf("task %s: %w", task.ID, err)
 				}
-				if err := json.Unmarshal(event.Data, &call); err != nil {
-					return fmt.Errorf("task %s: read a tool call: %w", task.ID, err)
-				}
-				if call.Acts && !slices.Contains(res.Acted, call.Tool) {
-					res.Acted = append(res.Acted, call.Tool)
+				if tool != "" && !slices.Contains(res.Acted, tool) {
+					res.Acted = append(res.Acted, tool)
 				}
 			}
 		}

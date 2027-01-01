@@ -288,7 +288,7 @@ func (r *TaskRun) childAnswer(ctx context.Context, child tasks.Task) (string, er
 		}
 		switch flow.Steps[event.Step].Kind {
 		case workflows.StepAgent:
-		case workflows.StepWorkflow, workflows.StepTool:
+		case workflows.StepWorkflow, workflows.StepTool, workflows.StepAction:
 			// A branch can end with one, and its parent has no other way to read it.
 			if !tasks.IsParallelWorkflow(child.Workflow) {
 				continue

@@ -59,9 +59,11 @@ type serveDeps struct {
 	NewAgent agents.Factory
 	// GitHubAPI and OpenMail read what the github and mail triggers watch.
 	GitHubAPI github.API
-	OpenMail  mail.Opener
-	ProbeTool access.ToolProbe
-	Workshop  tools.Workshop
+	// PullRequests opens and changes pull requests for the actions of workflows.
+	PullRequests workspaces.PullRequests
+	OpenMail     mail.Opener
+	ProbeTool    access.ToolProbe
+	Workshop     tools.Workshop
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
 	Specs manifest.Adapters
@@ -121,7 +123,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	}
 	app = hub.New(hub.Deps{
 		ProviderProbes: deps.ProviderProbes, LimitReaders: deps.LimitReaders, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
-		GitHubAPI: deps.GitHubAPI, OpenMail: deps.OpenMail, ProbeTool: deps.ProbeTool, Workshop: deps.Workshop,
+		GitHubAPI: deps.GitHubAPI, PullRequests: deps.PullRequests, OpenMail: deps.OpenMail, ProbeTool: deps.ProbeTool, Workshop: deps.Workshop,
 		Uncertain: leftErr != nil,
 		FreeSpace: deps.FreeSpace,
 	})

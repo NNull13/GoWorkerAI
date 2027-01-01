@@ -34,7 +34,7 @@ Decide
   next             Show the first thing that needs you
   inbox            List everything that needs you, with the commands
   approvals        List the pending approvals, or show one
-  approve          Accept the work that waits for approval
+  approve          Accept the work or the action that waits for approval
   request-changes  Send the work back to the agent with feedback
   reject           End a task by rejecting its approval
   choose           Choose the path of a task when a value is missing

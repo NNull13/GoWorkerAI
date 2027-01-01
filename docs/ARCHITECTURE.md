@@ -20,6 +20,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/hub/execution` | Runs the steps of a task: workspace, agents, checks, decisions, workflow sends, parallel branches, pauses and restores. `members` and `models` choose who runs a step, `prompts` writes what an agent reads, `output` stores what it reports, and `handoff` reads its answer. |
 | `internal/hub/{checks,patch,slots}` | What a check printed, what a Git patch changes, and how many tasks and commands run at once. |
 | `internal/hub/{approval,guard,evidence}` | Approvals with their automatic part in `approval/risk`, whether a task keeps the authority it started with, and what the steps of a task gave so far. |
+| `internal/hub/actions` | The built-in actions of a workflow: what each one would change, and doing it once. |
 | `internal/hub/{delivery,retention}` | Delivery of finished work and the end of a task, and the removal of old files and events. |
 | `internal/hub/{control,autonomy,access}` | Pause, cancel, recovery and keep-awake; the switch of the automatic decisions; and the tokens and secrets. |
 | `internal/hub/{coordination,sessions}` | When a coordinator wakes and what it reads, and the tool sessions of the agents at work. |
@@ -42,7 +43,8 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/agents/{fake,command,codex,claude,antigravity}` | One agent per CLI. `fake` is scriptable and needs no credentials. `command` runs the configured checks. `codex`, `claude` and `antigravity` run the provider CLIs. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
 | `internal/tools` | The tool broker, which checks grants and runs tools, and its input validation. `tools/hub`, `tools/mcp`, `tools/mail`, `tools/webhook`, `tools/script` and `tools/code` run the kinds of tool. `tools/code` also compiles and rehearses the ones that a person writes, behind the port `tools.Workshop`. |
 | `internal/workspaces` | The `Workspace` port: isolated task files and diff evidence. |
-| `internal/workspaces/git` | One Git repository per task, base commit, project instructions, diff evidence, and delivery behind `workspaces.Workspace`. |
+| `internal/workspaces/git` | One Git repository per task, base commit, project instructions, diff evidence, delivery, and the push of a task branch behind `workspaces.Workspace`. |
+| `internal/workspaces/github` | Pull requests, through the logged-in `gh` command line. |
 | `internal/storage` | The `Store` and `Reader` ports, task `Request`, and store sentinel errors. |
 | `internal/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events behind `storage.Store`. |
 | `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `agents.ErrUncertain`, and bounded output and logs shared by adapters. |
@@ -174,6 +176,15 @@ An approval gate reviews evidence from earlier steps.
 - The hub checks the workspace before it takes the policy lock for the active-policy check and the decision.
 - Execution restores step evidence and approval state from the audit events. Before it continues approved work, it checks the workspace and the active policy again.
 - A stale hash or a changed workspace returns a conflict on approval.
+
+### Actions
+
+An action step is its own gate. It does not review earlier steps; it proposes one action.
+
+- The subject binds the exact data and the target that a person saw, besides the workspace and the policy.
+- An approved action keeps the task at its step, and the next attempt carries it out once. It checks the target again first and asks again when it changed.
+- A failure or a doubt opens a new approval at the same step. Earlier actions are never repeated.
+- A built-in action plans before it acts, so it finds what is already done. A tool cannot, so a person says what happened.
 
 ### Requested changes
 

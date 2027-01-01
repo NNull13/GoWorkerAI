@@ -42,7 +42,7 @@ var commandUsage = map[string]string{
 	"deliver":         usagePrefix + "deliver TASK [--into BRANCH] [--squash|--merge] [--keep-branch] [--dry-run] [--confirm-protected BRANCH]",
 	"resolve":         usagePrefix + "resolve TASK [--into BRANCH]",
 	"approvals":       usagePrefix + "approvals list | show TASK|APPROVAL",
-	"approve":         usagePrefix + "approve TASK|APPROVAL [--hash HASH] [--reason TEXT]",
+	"approve":         usagePrefix + "approve TASK|APPROVAL [--hash HASH] [--reason TEXT] [--data FILE|-] [--confirm-protected BRANCH] [--skip|--done]",
 	"reject":          usagePrefix + "reject TASK|APPROVAL --reason REASON [--hash HASH]",
 	"request-changes": usagePrefix + "request-changes TASK|APPROVAL [--hash HASH] --feedback TEXT|- | --feedback-file FILE|-",
 	"recover":         usagePrefix + "recover show|discard|keep|retry TASK",

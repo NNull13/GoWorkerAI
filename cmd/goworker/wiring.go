@@ -32,6 +32,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/mail/imap"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 	gitworkspace "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces/github"
 )
 
 // daemonDeps is the composition root: it picks the adapters the daemon runs on.
@@ -67,14 +68,15 @@ func daemonDeps(stateDir string) serveDeps {
 			}
 			return store, nil
 		},
-		Workspace: gitworkspace.New(),
-		GitHubAPI: gh.Read,
-		OpenMail:  imap.Opener(nil),
-		ProbeTool: probeTool,
-		Workshop:  workshop,
-		NewAgent:  registry.New,
-		Specs:     manifestAdapters(),
-		FreeSpace: disk.Free,
+		Workspace:    gitworkspace.New(),
+		GitHubAPI:    gh.Read,
+		PullRequests: github.PullRequests{},
+		OpenMail:     imap.Opener(nil),
+		ProbeTool:    probeTool,
+		Workshop:     workshop,
+		NewAgent:     registry.New,
+		Specs:        manifestAdapters(),
+		FreeSpace:    disk.Free,
 	}
 }
 

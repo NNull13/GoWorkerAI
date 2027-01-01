@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/functions"
+	"github.com/NNull13/GoWorkerAI/v2/internal/rules"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -506,7 +507,10 @@ const (
 
 // stepTool returns the tool of a step, or that the step cannot use it.
 func (c configDTO) stepTool(s Step) (workflows.Tool, bool) {
-	i := slices.IndexFunc(c.Tools, func(t Tool) bool { return t.Name == s.Tool })
+	if builtin, ok := workflows.BuiltinAction(s.Action); ok {
+		return builtin, true
+	}
+	i := slices.IndexFunc(c.Tools, func(t Tool) bool { return t.Name == s.Tool+s.Action })
 	if i < 0 || !slices.Contains([]string{"code", "mail", "webhook"}, c.Tools[i].Kind) {
 		return workflows.Tool{}, false
 	}
@@ -548,6 +552,11 @@ func (c configDTO) validateToolStep(errs *Errors, path string, w Workflow, pos i
 		errs.add(CodeInvalidValue, toolPath, "there is no tool %q made of code, or that sends mail or to a webhook", s.Tool)
 		return
 	}
+	validateToolData(errs, path, w, pos, s, tool, first, order)
+}
+
+// validateToolData checks what the step gives to its tool.
+func validateToolData(errs *Errors, path string, w Workflow, pos int, s Step, tool workflows.Tool, first map[string]int, order ways) {
 	if s.OnFailure == onFailureContinue && slices.ContainsFunc(tool.Outputs, func(f functions.Field) bool {
 		return f.Name == workflows.FieldOK || f.Name == workflows.FieldError
 	}) {
@@ -556,7 +565,7 @@ func (c configDTO) validateToolStep(errs *Errors, path string, w Workflow, pos i
 	withPath := joinPath(path, "with")
 	for _, name := range sortedKeys(s.With) {
 		if !slices.ContainsFunc(tool.Inputs, func(f functions.Field) bool { return f.Name == name }) {
-			errs.add(CodeInvalidValue, joinPath(withPath, name), "the tool %q does not take %q", s.Tool, name)
+			errs.add(CodeInvalidValue, joinPath(withPath, name), "the tool %q does not take %q", tool.Name, name)
 		}
 	}
 	for _, field := range tool.Inputs {
@@ -615,7 +624,7 @@ func sourceKind(w Workflow, pos int, step, from string, first map[string]int, or
 		return "", fmt.Sprintf("step %q is not declared before this step", source)
 	case !order.sure(source, step):
 		return "", fmt.Sprintf("step %q does not always run before this step, so its answer may not exist", source)
-	case name == "" && w.Steps[at].Type != StepAgent && w.Steps[at].Type != StepTool && w.Steps[at].Type != StepWorkflow && w.Steps[at].Type != StepParallel:
+	case name == "" && w.Steps[at].Type != StepAgent && w.Steps[at].Type != StepTool && w.Steps[at].Type != StepAction && w.Steps[at].Type != StepWorkflow && w.Steps[at].Type != StepParallel:
 		return "", fmt.Sprintf("step %q gives no answer", source)
 	case name == "":
 		return functions.Text, ""
@@ -631,4 +640,105 @@ func sourceKind(w Workflow, pos int, step, from string, first map[string]int, or
 		}
 	}
 	return "", fmt.Sprintf("the output of step %q has no field %q", source, name)
+}
+
+// goesBackOverAction refuses to run a step again when that would repeat an action.
+const goesBackOverAction = "the work cannot go back to %q over the action %q, which would happen twice"
+
+// actsBetween returns the first action step between two positions, or "".
+func actsBetween(w Workflow, from, to int) string {
+	for _, s := range w.Steps[from:to] {
+		if s.Type == StepAction {
+			return s.ID
+		}
+	}
+	return ""
+}
+
+// validateAction checks an action step: what it does, with which data, and when
+// it asks a person.
+func (c configDTO) validateAction(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
+	forbid(errs, path, "profile", s.Type, s.Profile != "")
+	forbid(errs, path, "prompt", s.Type, s.Prompt != "")
+	forbid(errs, path, "from", s.Type, len(s.From) > 0)
+	forbid(errs, path, "of", s.Type, len(s.Of) > 0)
+	if s.OnFailure != "" && s.OnFailure != onFailureStop && s.OnFailure != onFailureContinue {
+		errs.add(CodeInvalidValue, joinPath(path, "on_failure"), "on_failure is %q, want %q or %q", s.OnFailure, onFailureStop, onFailureContinue)
+	}
+	validateAsk(errs, path, w, s, first, order)
+	actionPath := joinPath(path, "action")
+	_, builtin := workflows.BuiltinAction(s.Action)
+	tool, ok := c.stepTool(s)
+	switch {
+	case s.Action == "":
+		errs.add(CodeRequired, actionPath, "name the built-in action or the tool that the step carries out")
+		return
+	case builtin && slices.ContainsFunc(c.Tools, func(t Tool) bool { return t.Name == s.Action }):
+		errs.add(CodeConflict, actionPath, "%q is a built-in action and a tool; give the tool another name", s.Action)
+	case !ok:
+		errs.add(CodeInvalidValue, actionPath, "there is no built-in action %q, and no tool with that name made of code, or that sends mail or to a webhook", s.Action)
+		return
+	}
+	if s.domain(workflows.Profile{}).TakesWork() {
+		if order.outer > 0 {
+			errs.add(CodeInvalidValue, actionPath, "%q cannot be inside a branch: the work of the branches is joined after the parallel step", s.Action)
+		}
+		for _, later := range w.Steps[pos+1:] {
+			if (c.edits(later) || later.Type == StepParallel && c.branchesEdit(later)) && order.can(s.ID, later.ID) {
+				errs.add(CodeInvalidValue, actionPath, "step %q can change files after this action, which takes them as they are; put the action after it", later.ID)
+			}
+		}
+	}
+	validateToolData(errs, path, w, pos, s, tool, first, order)
+}
+
+// validateAsk checks when an action step asks a person.
+func validateAsk(errs *Errors, path string, w Workflow, s Step, first map[string]int, order ways) {
+	whenPath := joinPath(path, "ask_when")
+	switch s.Approval {
+	case "", workflows.AskNever:
+		if s.AskWhen != nil {
+			errs.add(CodeInvalidValue, whenPath, "ask_when needs approval %q", workflows.AskByRule)
+		}
+		return
+	case workflows.AskByRule:
+	default:
+		errs.add(CodeInvalidValue, joinPath(path, "approval"), "unknown approval %q, want %q, %q or %q", s.Approval, workflows.AskAlways, workflows.AskByRule, workflows.AskNever)
+		return
+	}
+	if s.AskWhen == nil || len(s.AskWhen.Rules) == 0 {
+		errs.add(CodeRequired, joinPath(whenPath, "rules"), "approval %q needs at least one rule", workflows.AskByRule)
+		return
+	}
+	if len(s.AskWhen.Rules) > rules.MaxRules {
+		errs.add(CodeTooLarge, joinPath(whenPath, "rules"), "%d rules declared, more than %d", len(s.AskWhen.Rules), rules.MaxRules)
+	}
+	if s.AskWhen.Match != "" && s.AskWhen.Match != rules.MatchAny {
+		errs.add(CodeInvalidValue, joinPath(whenPath, "match"), "unknown match %q, want %q or %q", s.AskWhen.Match, rules.MatchAll, rules.MatchAny)
+	}
+	for i, rule := range s.AskWhen.Rules {
+		at := indexPath(joinPath(whenPath, "rules"), i)
+		if rule.Field == workflows.FilesField {
+			errs.add(CodeInvalidValue, joinPath(at, "field"), "an action cannot ask by the changed files; the rails do, with paths.require_approval")
+			continue
+		}
+		validateRule(errs, at, w, s.ID, rule, first, order)
+	}
+}
+
+// unaskedWarnings names the steps that act outside the project without asking
+// anybody before.
+func unaskedWarnings(c workflows.Catalog) []string {
+	var warnings []string
+	for _, name := range sortedKeys(c.Workflows) {
+		asked := false
+		for _, step := range c.Workflows[name].AllSteps() {
+			asked = asked || step.Kind == workflows.StepApproval
+			tool, ok := c.ToolByName(step.Tool)
+			if step.Kind == workflows.StepTool && ok && tool.Acts() && !asked {
+				warnings = append(warnings, fmt.Sprintf("workflow %s uses %s in step %s without asking anybody; make it an action step to approve what it sends", name, step.Tool, step.ID))
+			}
+		}
+	}
+	return warnings
 }

@@ -251,11 +251,21 @@ func TestApprovalActionsAskForAReasonOverARailsBlock(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := approvalActions("t_1", approval, tt.risk)
+			got := approvalActions("t_1", approval, tt.risk, nil)
 			if want := []string{tt.want, `goworker reject t_1 --reason "..."`}; !slices.Equal(got, want) {
 				t.Fatalf("approvalActions = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestApprovalActionsOfAnAction(t *testing.T) {
+	t.Parallel()
+	action := &client.ApprovalAction{Why: tasks.AskUncertain, Target: &client.ActionTarget{Protected: "main"}}
+	got := approvalActions("t_1", tasks.Approval{}, nil, action)
+	want := []string{"goworker approve t_1 --confirm-protected main", "goworker approve t_1 --done", "goworker approve t_1 --skip", `goworker reject t_1 --reason "..."`}
+	if !slices.Equal(got, want) {
+		t.Errorf("approvalActions = %q, want %q", got, want)
 	}
 }
 

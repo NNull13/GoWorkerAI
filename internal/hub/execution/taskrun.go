@@ -145,6 +145,9 @@ func (r *TaskRun) advance(ctx context.Context, index int) (int, tasks.Status, er
 		r.output.FlushUsage(ctx)
 		return 0, tasks.AwaitingApproval, r.gate(ctx, index)
 	}
+	if step.Kind == workflows.StepAction {
+		return r.act(ctx, step, index)
+	}
 	if step.Send != nil {
 		return r.sendWork(ctx, step, index)
 	}
@@ -368,7 +371,7 @@ func latestSteps(steps []workflows.Step, latest map[string]workflows.StepEvidenc
 			continue
 		}
 		from = slices.Insert(from, 0, prior.ID)
-		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool && prior.Send == nil {
+		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool && prior.Kind != workflows.StepAction && prior.Send == nil {
 			return from
 		}
 	}

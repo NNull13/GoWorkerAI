@@ -62,6 +62,8 @@ type InboxItem struct {
 	Findings string `json:"findings,omitempty"`
 	// Risk is why the risk gate asks for a person, as on [Approval].
 	Risk *ApprovalRisk `json:"risk,omitempty"`
+	// Action is what approving carries out, as on [Approval].
+	Action *ApprovalAction `json:"action,omitempty"`
 	// Conflicts lists the files a failed delivery conflicts in.
 	Conflicts []string `json:"conflicts,omitempty"`
 	// Into is the branch that InboxReady work goes into by default, if there is one.

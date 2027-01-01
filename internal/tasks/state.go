@@ -368,6 +368,9 @@ type Subject[E any] struct {
 	// Risk is the risk gate's report on the change: policy, outcome, the
 	// reasons a person must decide, facts and judgement. It is data only.
 	Risk json.RawMessage `json:"risk,omitempty"`
+	// Action is what happens once it is approved. Without it the task only goes
+	// on to its next step.
+	Action *Action `json:"action,omitempty"`
 }
 
 // EventKind identifies the durable audit event.

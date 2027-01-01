@@ -108,7 +108,7 @@ func wireLog(log *statedir.Log, kinds map[string]workflows.StepKind) client.Task
 		kind = client.LogSetup
 	case kinds[log.Step] == workflows.StepCheck:
 		kind = client.LogCheck
-	case kinds[log.Step] == workflows.StepTool:
+	case kinds[log.Step] == workflows.StepTool, kinds[log.Step] == workflows.StepAction:
 		kind = client.LogTool
 	}
 	return client.TaskLog{Step: log.Step, Round: log.Round, Repair: log.Repair, Kind: kind, Size: log.Size, At: log.At}

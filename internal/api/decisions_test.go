@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 func TestTaskShowsTheDecisionItWaitsOn(t *testing.T) {
@@ -181,5 +184,39 @@ func TestTryDecision(t *testing.T) {
 	}
 	if list, err := db.List(t.Context()); err != nil || len(list) != 0 {
 		t.Errorf("tasks = %+v, %v, want none", list, err)
+	}
+}
+
+func TestDecisionOf(t *testing.T) {
+	t.Parallel()
+	data := json.RawMessage(`{"to":"ana"}`)
+	for _, tt := range []struct {
+		name    string
+		req     client.DecisionRequest
+		want    tasks.Decision
+		answer  tasks.ActionAnswer
+		wantErr string
+	}{
+		{"approve", client.DecisionRequest{Decision: "approve", Data: data, ConfirmProtected: "main"}, tasks.Approve, tasks.ActionAnswer{Data: data, ConfirmProtected: "main"}, ""},
+		{"skip", client.DecisionRequest{Decision: "skip"}, tasks.Approve, tasks.ActionAnswer{Answer: tasks.AnswerSkip}, ""},
+		{"done", client.DecisionRequest{Decision: "done"}, tasks.Approve, tasks.ActionAnswer{Answer: tasks.AnswerDone}, ""},
+		{"none", client.DecisionRequest{}, "", tasks.ActionAnswer{}, "decision is required"},
+		{"unknown", client.DecisionRequest{Decision: "maybe"}, "", tasks.ActionAnswer{}, "unknown decision"},
+		{"data when rejecting", client.DecisionRequest{Decision: "reject", Data: data}, "", tasks.ActionAnswer{}, "only valid with approve"},
+		{"feedback when skipping", client.DecisionRequest{Decision: "skip", Feedback: "x"}, tasks.Approve, tasks.ActionAnswer{}, "only valid with request_changes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := decisionOf(tt.req)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if answer := actionAnswer(tt.req); err != nil || got != tt.want || !reflect.DeepEqual(answer, tt.answer) {
+				t.Errorf("decision = %s, %+v: %v", got, answer, err)
+			}
+		})
 	}
 }

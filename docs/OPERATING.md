@@ -30,7 +30,7 @@ On a terminal the commands answer with text and name the command to run next. In
    - `goworker logs TASK` lists the logs of its steps. `goworker logs TASK --step ID [--round N] [--repair N] [--tail BYTES]` prints the end of one, at most 64 KiB.
 4. **See what needs you.** `goworker inbox` lists it in order, with the exact commands that resolve each item. After that it lists the finished work that is ready to deliver. `goworker next` prints only the first thing to do.
 5. **Decide**, after `goworker approvals show TASK` and `goworker diff TASK`:
-   - `goworker approve TASK` accepts the work. Without a terminal it needs `--hash HASH`, the full hash or at least 12 characters of it. When the rails block the change, it also needs `--reason TEXT`.
+   - `goworker approve TASK` accepts the work. Without a terminal it needs `--hash HASH`, the full hash or at least 12 characters of it. When the rails block the change, it also needs `--reason TEXT`. For an [action](CONFIGURATION.md#actions), such as a merge or a mail, `approve` does it with the data shown. `--data FILE` corrects the data, `--skip` goes on without it, and `--done` says that it did happen. A protected branch needs `--confirm-protected BRANCH`.
    - `goworker request-changes TASK --feedback "..."` sends it back to the agent that did it, up to `max_revisions` times (default 2). The feedback is at most 8 KiB.
    - `goworker reject TASK --reason "..."` ends the task.
    - A pending approval that nobody decides expires after 24 hours by default, and the task fails.

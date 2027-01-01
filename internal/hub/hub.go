@@ -9,6 +9,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/access"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/actions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/approval"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/autonomy"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/budget"
@@ -57,7 +58,8 @@ type Deps struct {
 	ArtifactsDir   string
 	SocketPath     string
 	Now            func() time.Time
-	GitHubAPI      github.API  // Reads GitHub for github triggers.
+	GitHubAPI      github.API // Reads GitHub for github triggers.
+	PullRequests   workspaces.PullRequests
 	OpenMail       mail.Opener // Opens the folder of mail triggers.
 	// ProbeTool connects a tool that need not be published.
 	ProbeTool access.ToolProbe
@@ -172,6 +174,7 @@ func New(deps Deps) *Hub {
 		Chooser:     &models.Chooser{Store: db, Now: now, Recorder: recorder, Monitor: h.Monitor},
 		Coordinator: h.Coordinator, Intake: h.Intake, Deliverer: h.Deliverer, Guard: guarded, History: h.History, Monitor: h.Monitor, Recorder: recorder,
 		Sessions: h.Sessions, Switch: h.Switch, CheckSlots: checkSlots, GitLock: git,
+		Actions: &actions.Actions{Deliverer: h.Deliverer, Workspaces: ws, PullRequests: deps.PullRequests},
 	}
 	h.caches = &retention.BuildCaches{Files: h.files, Limits: h.retentionLimits, Off: deps.Uncertain}
 	h.Runner.Caches = h.caches

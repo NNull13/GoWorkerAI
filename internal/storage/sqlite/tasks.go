@@ -429,7 +429,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 			if err != nil {
 				return err
 			}
-			return s.endApproval(ctx, tx, task, approval, tasks.ApprovalCancelledState, tasks.Cancelled, "cancel_requested")
+			return s.endApproval(ctx, tx, task, approval, tasks.ApprovalCancelledState, tasks.Cancelled, "cancel_requested", tasks.ActionAnswer{})
 		case tasks.Running:
 			attemptNum, _ := parseID(attemptPrefix, task.AttemptID)
 			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'cancelling' WHERE id = ?", taskNum); err != nil {

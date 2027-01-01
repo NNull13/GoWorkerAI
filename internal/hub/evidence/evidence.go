@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -32,6 +33,15 @@ type Results struct {
 	Cut string
 	// Started is the step whose tool was about to act outside and did not say how it ended.
 	Started string
+	// Permit is what a person decided about the action that comes next, if it
+	// asked. It holds for one try.
+	Permit *Permit
+}
+
+// Permit is an approved action with the answer of the person.
+type Permit struct {
+	Action tasks.Action
+	Answer tasks.ActionAnswer
 }
 
 // LastStep returns the last step before position index that the task ran, or "".

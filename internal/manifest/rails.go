@@ -454,8 +454,12 @@ func (c configDTO) validateRailsCeilings(errs *Errors) {
 					workflows.StricterPolicy(r.Approval.Policy, s.Policy) != s.Policy {
 					errs.add(CodeRailCeiling, joinPath(spath, "policy"), "on project %q, policy %q inside a path is looser than %q, the one of the workflow", project, s.Policy, r.Approval.Policy)
 				}
-				if s.Type == StepTool && r.Ceilings.Effects == workflows.RailDeny && effects[s.Tool] {
-					errs.add(CodeRailCeiling, spath, "on project %q, the step uses %q, which acts outside: the rails forbid it", project, s.Tool)
+				builtin, _ := workflows.BuiltinAction(s.Action)
+				if (s.Type == StepTool || s.Type == StepAction) && r.Ceilings.Effects == workflows.RailDeny && (effects[s.Tool+s.Action] || builtin.Acts()) {
+					errs.add(CodeRailCeiling, spath, "on project %q, the step uses %q, which acts outside: the rails forbid it", project, s.Tool+s.Action)
+				}
+				if s.Action == workflows.ActionOpenPullRequest && r.Git.Push != workflows.RailAllow {
+					errs.add(CodeRailCeiling, joinPath(spath, "action"), "on project %q, opening a pull request pushes the work of the task: allow it with rails.git.push: allow", project)
 				}
 				if s.Type != StepAgent {
 					continue

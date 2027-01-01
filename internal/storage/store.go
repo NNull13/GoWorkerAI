@@ -178,6 +178,8 @@ type Approvals interface {
 	// PauseApproval closes the attempt and frees the execution slot while the gate waits for a decision.
 	PauseApproval(ctx context.Context, id, attempt string, gate Gate) error
 	Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error)
+	// ApproveAction approves the action of an approval with what a person answered.
+	ApproveAction(ctx context.Context, id, hash, reason string, answer tasks.ActionAnswer) (tasks.Approval, error)
 	// RequestChanges ends a pending approval with the reviewer's feedback and
 	// readies the task to run step again. It returns ErrRevisionLimit, leaving
 	// the approval pending, when the gate has no revisions left.

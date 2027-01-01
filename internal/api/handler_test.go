@@ -35,7 +35,7 @@ func TestHandlerRejectsInvalidRequests(t *testing.T) {
 		{"malformed JSON", "/approvals/id", "{", "unexpected EOF"},
 		{"publication limit", "/config", strings.Repeat(" ", 2<<20) + "{}", "http: request body too large"},
 		{"submission limit", "/tasks", strings.Repeat(" ", 128<<10) + "{}", "http: request body too large"},
-		{"decision limit", "/approvals/id", strings.Repeat(" ", 32<<10) + "{}", "http: request body too large"},
+		{"decision limit", "/approvals/id", strings.Repeat(" ", 96<<10) + "{}", "http: request body too large"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			response := httptest.NewRecorder()

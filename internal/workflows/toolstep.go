@@ -3,6 +3,7 @@ package workflows
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -51,7 +52,15 @@ func (s Step) ToolValue(input string) Value {
 	return Value{From: InputField + input}
 }
 
-// ToolInput gathers what a tool step gives to its tool.
+// MissingError names a value that a step needs and nothing gave.
+type MissingError struct{ Field, From string }
+
+func (e *MissingError) Error() string {
+	return e.Field + " has no value: nothing gave " + e.From
+}
+
+// ToolInput gathers what a tool step gives to its tool. With a *MissingError it
+// also returns the values that it has.
 func (s Step) ToolInput(tool Tool, task, project string, inputs json.RawMessage, prior map[string]StepEvidence) (json.RawMessage, error) {
 	given := make(map[string]json.RawMessage, len(tool.Inputs))
 	var fromTask map[string]json.RawMessage
@@ -60,6 +69,7 @@ func (s Step) ToolInput(tool Tool, task, project string, inputs json.RawMessage,
 			return nil, fmt.Errorf("read the data of the task: %w", err)
 		}
 	}
+	var missing error
 	for _, field := range tool.Inputs {
 		value := s.ToolValue(field.Name)
 		raw := value.Fixed
@@ -70,7 +80,10 @@ func (s Step) ToolInput(tool Tool, task, project string, inputs json.RawMessage,
 			if field.Optional {
 				continue
 			}
-			return nil, fmt.Errorf("%s has no value: nothing gave %s", field.Name, value.From)
+			if missing == nil {
+				missing = &MissingError{Field: field.Name, From: value.From}
+			}
+			continue
 		}
 		if field.Type == functions.Text && raw[0] != '"' {
 			raw, _ = json.Marshal(string(raw))
@@ -81,7 +94,8 @@ func (s Step) ToolInput(tool Tool, task, project string, inputs json.RawMessage,
 		}
 		given[field.Name] = raw
 	}
-	return json.Marshal(given)
+	data, err := json.Marshal(given)
+	return data, errors.Join(err, missing)
 }
 
 func jsonText(raw json.RawMessage) string {

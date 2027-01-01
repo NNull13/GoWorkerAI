@@ -109,11 +109,27 @@ Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `su
 - `verdict` and `findings` come from the last reviewed step that returned a typed handoff with a string `verdict` field. `findings` is the handoff's `findings` field, or its `summary` when `findings` is empty, cut at 2 KiB.
 - `risk` is present when the risk gate assessed the approval. It holds `policy` (`always`, `by_risk`, or `never`), `outcome`, `blocked`, `reasons`, and `codes`. `outcome` is `human`, or the automatic decision that the hub could not complete. `blocked` is true when a rail blocks the change. `reasons` lists the facts and rules that need a person. `codes` holds one stable code per reason, in the same order: `rail_blocked`, `rails_require`, `judge_needs_human`, `judge_verdict`, `policy_always`, `elevated_risk`, `check_not_passed`, `unconfined`, or `autonomy_paused`.
 
+#### Actions
+
+An approval of an [action step](CONFIGURATION.md#actions) has `action`, everywhere that an approval appears and on its inbox item. Approving it carries out that action, and the task stays at the step until it ends. Without `action` the task goes on to its next step.
+
+- `step`, `name` and `kind`: the step, the built-in action or the tool, and `builtin`, `mail`, `webhook` or `code`. `about` is the description of the tool.
+- `data`: the object that the action receives. `required` names its fields that need a value. `fixed` is true when it cannot be corrected, because it names what changes.
+- `target`: the existing thing that changes, with any of `url`, `title`, `branch`, `commit`, `before`, `after`, and `checks` (`passed`, `failed` or `pending`). `protected` is a branch whose name `confirm_protected` has to repeat; without it the answer is `RAIL_BLOCKED`. `untested` says that nothing tests the result.
+- `why`: `policy` (the step always asks), `rule`, `rails`, `autonomy` (it is paused), `protected`, `changed` (the target or the data is not what was approved), `failed` (it did nothing), or `uncertain` (nobody knows whether it happened). `detail` adds the rule or the failure in words.
+- `done`: the actions that already happened, as `{step, name, result?}`.
+- `next`: the ones that follow, as `{step, name, data?, from?, asks}`. `from` names where the data that is not known yet comes from.
+
+With `approve`, `data` replaces all the data of the action, up to 48 KiB. `skip` goes on without the action. `done` counts it as done and is only valid when `why` is `uncertain`. Data that the action cannot take returns `INPUT_INVALID`.
+
+#### Approval hash
+
 The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
 
 - `policy_revision` is the digest of the selected project's checkout and check command, the approval timeout, the ordered workflow step IDs, types, profile references and evidence references, fix attempt and revision limits, and the referenced profiles' adapters, executable bindings, access and network settings, and isolation modes.
 - `snapshot` is the digest of the workspace base commit and captured diff at the gate.
 - `risk` is the risk gate's report on the change, when there is one.
+- `action` is the action that the approval is for, when there is one. A correction does not change the subject: it is in the `data` of the `approval_approved` event.
 - `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the state-relative diff path in `report`, the state-relative log path in `log` (slash-separated, such as `artifacts/t_0001/implement.log`), an optional bounded `output` excerpt, and `handoff`, present and true when `output` is the step's validated typed handoff.
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created. The branch is gone once the work was delivered into another one, unless it was kept.
@@ -127,7 +143,7 @@ Task `integration` says where the work of a succeeded task stands on its way int
 - `protected`: true when `into` is a protected branch. A delivery then needs `confirm_protected`, and a `delivered` one had it.
 - `untested`: true when `into` is protected and the project has no check, so nothing tested the work.
 - `method`, `commit`, `keep_branch`, `reason`, `conflicts`, and `at`.
-- `actor`: an [actor](#actors) of kind `operator` or `auto`.
+- `actor`: an [actor](#actors) of kind `operator`, `auto`, or `workflow`.
 - `log`: the state-relative path of the check's log.
 
 A task in `failed`, `cancelled`, or `interrupted` can be marked handled. Every task carries `handled`, which is `false` until then. A handled task also carries `handled_at` (UTC RFC 3339) and `handled_note`. Clients count only unhandled tasks of those statuses as open failures.
@@ -160,6 +176,7 @@ Event `data` has an `actor` object, `{kind, name?}`, when someone asked for what
 | `token` | the token's name | A request with a scoped token. |
 | `agent` | the task ID | An agent step, through `/agent/v1/`. |
 | `auto` | none | The daemon, by the configured approval policy or `rails.git.integrate`. |
+| `workflow` | none | An [action step](CONFIGURATION.md#actions) that did not have to ask. |
 
 An event without `actor` is the daemon moving its own work along, or was recorded before actors existed. `mailbox` events never have one. In a task report, each entry of `approvals` has `decided_by`, the actor who ended the approval.
 
@@ -218,7 +235,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `GET /inbox` | What needs the operator, as `{items}`. See [Inbox](#inbox). | `operate` |
 | `GET /approvals` | `{approvals}`, the pending ones, each with `verdict`, `findings`, and `risk` when they apply. See [Resources](#resources). | `operate` |
 | `GET /approvals/{id}` | One approval with its subject, and `verdict`, `findings`, and `risk` when they apply. | `operate` |
-| `POST /approvals/{id}` | Decide with `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. A body without it fails with `INVALID_REQUEST`. Send the full subject hash for every decision, a `reason` when rejecting, and `feedback` when requesting changes. `feedback` is only valid with `request_changes`. Answers `{"accepted":true}`. The body limit is 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. A scoped token can only request changes. | `operate` |
+| `POST /approvals/{id}` | Decide with `{decision, hash, reason?, feedback?, data?, confirm_protected?}`. `decision` is `approve`, `reject`, `request_changes`, or, on an approval with an [action](#actions), `skip` or `done`. A body without it fails with `INVALID_REQUEST`. Send the full subject hash for every decision, a `reason` when rejecting, and `feedback` when requesting changes. `feedback` is only valid with `request_changes`, and `data` and `confirm_protected` with `approve`. Answers `{"accepted":true}`. The body limit is 96 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. A scoped token can only request changes. | `operate` |
 | `GET /usage` | Per-attempt usage and daily totals by profile and by model. See [Usage](#usage). | `operate` |
 | `GET /team` | `{members}`, the team roster sorted by name. See [Provider connections](#provider-connections). Each member has `name`, `role`, `description`, `profile`, `adapter`, `model`, `models`, `model_strategy`, `alternates`, `adapter_strategy`, `model_state`, `access`, `network`, `tools`, `mcp` (server names, never env or args), `skills`, `usage_7d`, and its load. `usage_7d` holds the usage of the last 7 days, and a value is `null` when unknown. The load is `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order). A task that may run on any member of its role is queued under each of them. | `operate` |
 | `GET /team/work` | What each member did in the tasks that ended lately. See [Work of the team](#work-of-the-team). | `operate` |
@@ -260,6 +277,7 @@ Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_acti
 - A `failure` item that holds its project names it in `holds`. Its actions are `goworker recover show`, `retry`, `keep`, and `discard`.
 - Any other `failure` item has the actions `goworker handle TASK --note "..."` and `goworker resubmit TASK`, and for an interrupted task `goworker recover show TASK`.
 - An `approval` item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions`, `max_revisions`, `verdict`, `findings`, and `risk`, as on an approval. `step_id` and `member` are set when usage was recorded for the step. Its actions are `goworker approve TASK`, `goworker request-changes TASK --feedback -` while revisions remain, and `goworker reject TASK --reason "..."`.
+- An `approval` item of an [action](#actions) adds `action`. Its approve command carries `--confirm-protected BRANCH` when the branch is protected, and `goworker approve TASK --skip` follows, with `--done` before it when nobody knows whether the action happened.
 - An approval whose change the rails block has the `reason` `rail_blocked`, and its approve action is `goworker approve TASK --reason "..."`.
 - A `delivery` item has the failure as `reason` and the conflicting files as `conflicts`. Its actions repeat the delivery as it was asked for, with `goworker deliver TASK`, return a conflict with `goworker resolve TASK`, or dismiss it with `goworker handle TASK --note "..."`.
 - A `paused` item has the pause reason as `reason`. A usage limit also adds `resume_at`. The actions are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit. For `decision_needed` the item adds `step`, `step_id`, and the `question` of the [decision](#decisions), and the actions are one `goworker choose TASK PATH` for each path and `goworker cancel TASK`. For `start_approval` they are `goworker approve TASK` and `goworker reject TASK --reason "..."`.
@@ -383,7 +401,7 @@ The desktop API forwards `POST /tasks/{id}/resolve` and returns the queued task 
 
 Each item in `events` has the Event shape above. `next` is the last returned `seq`, or the requested `after` when the list is empty. `more` is `true` when later events already wait, so a client that reads a long history can refresh what it shows once, after the last page. It is absent otherwise. Save the cursor after handling the page and pass it as `after` to continue after a disconnect or daemon restart. Keep the same task filter when resuming a filtered feed.
 
-Approval decisions record `approval_approved`, `approval_rejected`, `approval_expired`, `approval_cancelled`, and `approval_superseded`. Their `data` has `approval_id`, `subject_hash`, and `reason`. `approval_changes_requested` has `data` with `approval_id`, `subject_hash`, `revision` (the number of this request at the gate), and `feedback_length`. The feedback text is stored with the approval and returned by `GET /approvals/{id}`. It is never in the event.
+Approval decisions record `approval_approved`, `approval_rejected`, `approval_expired`, `approval_cancelled`, and `approval_superseded`. Their `data` has `approval_id`, `subject_hash`, and `reason`. An answer to an action adds `answer` (`skip` or `done`), `data` and `confirm_protected` when they were given. `approval_changes_requested` has `data` with `approval_id`, `subject_hash`, `revision` (the number of this request at the gate), and `feedback_length`. The feedback text is stored with the approval and returned by `GET /approvals/{id}`. It is never in the event.
 
 A `check_passed` and a `check_failed` observation both include `duration_ms` and, when the check waited for a free check slot, `queued_ms`. `duration_ms` is the run time of the check command plus `check.lint` when it ran.
 
@@ -398,7 +416,7 @@ The result stays `unknown` when retries are disabled (`max_fix_attempts: 0`) or 
 
 The risk gate records `approval_auto` with `data` fields `approval_id`, `policy`, `outcome` (`approve` or `request_changes`), `facts` (strings such as `block secrets: private key in a.go`), and `judge` (`verdict`, `needs_human`, `risk_reasons`), at most 4 KiB. `approval_id` and `judge` can be absent. A person approving a blocked change records `approval_forced` with `approval_id`, `policy`, `outcome`, `facts`, and `reason`. See [risk-based approval](CONFIGURATION.md#risk-based-approval).
 
-A tool step whose tool acts outside records `tool_started` with `data` fields `step` (step ID) and `tool` just before it acts. A task that stops between that event and the end of the step becomes `interrupted`.
+An action step, and a tool step whose tool acts outside, record `tool_started` with `data` fields `step` (step ID) and `tool` just before it acts. A task that stops between that event and the end of the step becomes `interrupted` at a tool step, and asks again at an action step.
 
 A step with `rework` that sends the work back records `review_revise` with `data` fields `step` and `target` (step IDs), `round` (one-based), `max_rounds`, `verdict`, and `findings` (at most 600 bytes). Its event `step` is the reviewing step's index. See [review rounds](CONFIGURATION.md#review-rounds).
 

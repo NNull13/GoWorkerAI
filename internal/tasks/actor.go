@@ -10,6 +10,8 @@ const (
 	ActorToken = "token"
 	// ActorAgent is an agent step; Name is the task it runs for.
 	ActorAgent = "agent"
+	// ActorWorkflow is a step of a workflow that the operator let act without asking.
+	ActorWorkflow = "workflow"
 	// ActorAuto is the daemon deciding by its configured rules.
 	ActorAuto = "auto"
 )

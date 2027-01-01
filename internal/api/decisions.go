@@ -33,21 +33,36 @@ func handleTryDecision(w http.ResponseWriter, r *http.Request) {
 func decisionOf(req client.DecisionRequest) (tasks.Decision, error) {
 	var decision tasks.Decision
 	switch req.Decision {
-	case client.DecisionApprove:
+	case client.DecisionApprove, client.DecisionSkip, client.DecisionDone:
 		decision = tasks.Approve
 	case client.DecisionReject:
 		decision = tasks.Reject
 	case client.DecisionRequestChanges:
 		decision = tasks.RequestChanges
 	case "":
-		return "", errors.New("decision is required: approve, reject or request_changes")
+		return "", errors.New("decision is required: approve, reject, request_changes, skip or done")
 	default:
 		return "", fmt.Errorf("unknown decision %q", req.Decision)
 	}
 	if req.Feedback != "" && decision != tasks.RequestChanges {
 		return "", errors.New("feedback is only valid with request_changes")
 	}
+	if req.Decision != client.DecisionApprove && (len(req.Data) > 0 || req.ConfirmProtected != "") {
+		return "", errors.New("data and confirm_protected are only valid with approve")
+	}
 	return decision, nil
+}
+
+// actionAnswer returns what an approval says about its action.
+func actionAnswer(req client.DecisionRequest) tasks.ActionAnswer {
+	answer := tasks.ActionAnswer{Data: req.Data, ConfirmProtected: req.ConfirmProtected}
+	switch req.Decision {
+	case client.DecisionSkip:
+		answer.Answer = tasks.AnswerSkip
+	case client.DecisionDone:
+		answer.Answer = tasks.AnswerDone
+	}
+	return answer
 }
 
 func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
@@ -63,9 +78,12 @@ func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
 	if decision != tasks.RequestChanges && !allow(w, r, client.ScopeAll) {
 		return
 	}
-	if decision == tasks.RequestChanges {
+	switch decision {
+	case tasks.RequestChanges:
 		_, err = s.hub.RequestChanges(r.Context(), r.PathValue("id"), req.Hash, req.Feedback)
-	} else {
+	case tasks.Approve:
+		_, err = s.hub.AnswerAction(r.Context(), r.PathValue("id"), req.Hash, req.Reason, actionAnswer(req))
+	default:
 		_, err = s.hub.Decide(r.Context(), r.PathValue("id"), req.Hash, decision, req.Reason)
 	}
 	respond(w, client.Acceptance{Accepted: err == nil}, err)

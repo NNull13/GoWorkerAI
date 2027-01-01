@@ -183,6 +183,9 @@ func stepAuthority(cat workflows.Catalog, step workflows.Step, members rolesOf) 
 			GoOn bool                       `json:"go_on,omitempty"`
 		}{step.Tool, step.With, step.GoOn})
 	}
+	if step.Kind == workflows.StepAction {
+		fields = append(fields, step.CanonicalAsk())
+	}
 	if step.MaxFixAttempts != 0 {
 		fields = append(fields, struct {
 			MaxFixAttempts int `json:"max_fix_attempts,omitempty"`

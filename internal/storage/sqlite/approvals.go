@@ -136,6 +136,19 @@ func scanApproval(row scanner) (tasks.Approval, int64, int64, error) {
 
 // Decide requires the complete hash of the pending subject and returns the committed decision.
 func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
+	return s.decide(ctx, id, hash, decision, reason, tasks.ActionAnswer{})
+}
+
+// ApproveAction approves an action with what a person answered about it. The
+// approval keeps the action as it was proposed, and its event has the answer.
+func (s *Store) ApproveAction(ctx context.Context, id, hash, reason string, answer tasks.ActionAnswer) (tasks.Approval, error) {
+	if len(answer.Data) > tasks.MaxActionData {
+		return tasks.Approval{}, storage.Describe(storage.ErrConflict, "the data of an action is limited to %d KiB", tasks.MaxActionData>>10)
+	}
+	return s.decide(ctx, id, hash, tasks.Approve, reason, answer)
+}
+
+func (s *Store) decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string, answer tasks.ActionAnswer) (tasks.Approval, error) {
 	approvalNum, err := parseID(approvalPrefix, id)
 	if err != nil {
 		return tasks.Approval{}, err
@@ -157,14 +170,14 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 		}
 		switch decision {
 		case tasks.Approve:
-			err = s.endApproval(ctx, tx, task, approval, tasks.Approved, tasks.Ready, reason)
+			err = s.endApproval(ctx, tx, task, approval, tasks.Approved, tasks.Ready, reason, answer)
 			approval.State = tasks.Approved
 			return err
 		case tasks.Reject:
 			if reason == "" {
 				reason = "approval_rejected"
 			}
-			err = s.endApproval(ctx, tx, task, approval, tasks.Rejected, tasks.TaskRejected, reason)
+			err = s.endApproval(ctx, tx, task, approval, tasks.Rejected, tasks.TaskRejected, reason, tasks.ActionAnswer{})
 			approval.State = tasks.Rejected
 			return err
 		default:
@@ -257,7 +270,7 @@ func (s *Store) Supersede(ctx context.Context, id, hash string) error {
 			return err
 		}
 		atPendingGate := approval.State == tasks.Pending && task.Status == tasks.AwaitingApproval && task.Step == approval.Step
-		atApprovedGate := approval.State == tasks.Approved && task.Status == tasks.Ready && task.Step == approval.Step+1
+		atApprovedGate := approval.State == tasks.Approved && task.Status == tasks.Ready && task.Step == stepAfter(approval)
 		if hash != approval.Hash || (!atPendingGate && !atApprovedGate) {
 			return fmt.Errorf("%w: approval %s cannot be superseded", storage.ErrConflict, id)
 		}
@@ -280,7 +293,7 @@ func reopenGate(ctx context.Context, tx *sql.Tx, task tasks.Task, now int64) err
 		return err
 	}
 	if (approval.State == tasks.Pending && task.Status == tasks.AwaitingApproval && task.Step == approval.Step) ||
-		(approval.State == tasks.Approved && task.Status == tasks.Ready && task.Step == approval.Step+1) {
+		(approval.State == tasks.Approved && task.Status == tasks.Ready && task.Step == stepAfter(approval)) {
 		return supersede(ctx, tx, approval, num, taskNum, attemptNum, now)
 	}
 	return nil
@@ -338,7 +351,7 @@ func (s *Store) Expire(ctx context.Context, now time.Time) error {
 			if err != nil {
 				return false, err
 			}
-			if err := s.endApproval(ctx, tx, task, item.approval, tasks.Expired, tasks.Failed, "approval_expired"); err != nil {
+			if err := s.endApproval(ctx, tx, task, item.approval, tasks.Expired, tasks.Failed, "approval_expired", tasks.ActionAnswer{}); err != nil {
 				return false, err
 			}
 		}
@@ -346,7 +359,7 @@ func (s *Store) Expire(ctx context.Context, now time.Time) error {
 	})
 }
 
-func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, approval tasks.Approval, state tasks.ApprovalState, status tasks.Status, reason string) error {
+func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, approval tasks.Approval, state tasks.ApprovalState, status tasks.Status, reason string, answer tasks.ActionAnswer) error {
 	if task.Status != tasks.AwaitingApproval || task.Step != approval.Step {
 		return storage.Describe(storage.ErrConflict, "task %s no longer awaits this approval", task.ID)
 	}
@@ -364,9 +377,16 @@ func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, ap
 	if err := requireChange(result); err != nil {
 		return err
 	}
-	if err := recordFields(ctx, tx, task.Seq, attemptNum, task.Step, tasks.EventKind("approval_"+state), map[string]string{
-		"approval_id": approval.ID, "subject_hash": approval.Hash, "reason": reason,
-	}, now); err != nil {
+	data, err := json.Marshal(struct {
+		ID     string `json:"approval_id"`
+		Hash   string `json:"subject_hash"`
+		Reason string `json:"reason"`
+		tasks.ActionAnswer
+	}{approval.ID, approval.Hash, reason, answer})
+	if err != nil {
+		return err
+	}
+	if err := record(ctx, tx, task.Seq, attemptNum, task.Step, tasks.EventKind("approval_"+state), data, now); err != nil {
 		return err
 	}
 	if state == tasks.Approved || state == tasks.Rejected {
@@ -375,8 +395,20 @@ func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, ap
 		}
 	}
 	if status == tasks.Ready {
-		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = step + 1, provider_session = NULL, revise_session = NULL WHERE id = ?", task.Seq)
+		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = ?, provider_session = NULL, revise_session = NULL WHERE id = ?", stepAfter(approval), task.Seq)
 		return err
 	}
 	return s.finish(ctx, tx, task, 0, status, reason, tasks.Delivery{}, storage.HoldAll)
+}
+
+// stepAfter returns the step that an approved task runs next. An approved action
+// still has to happen, so its task stays at the step.
+func stepAfter(approval tasks.Approval) int {
+	var subject struct {
+		Action *struct{} `json:"action"`
+	}
+	if json.Unmarshal(approval.Subject, &subject) == nil && subject.Action != nil {
+		return approval.Step
+	}
+	return approval.Step + 1
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -15,6 +16,9 @@ func (s *server) handleDecideStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	decision, err := decisionOf(client.DecisionRequest{Decision: req.Decision})
+	if err == nil && (req.Decision == client.DecisionSkip || req.Decision == client.DecisionDone) {
+		err = fmt.Errorf("unknown decision %q", req.Decision)
+	}
 	if err != nil {
 		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
 		return

@@ -682,6 +682,7 @@ Step types:
 | `agent` | `id`, exactly one of `profile` or `role`, optional `prompt` (at most 16 KiB), `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, `rework`, `fresh_session`, and `allow_empty` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `tool` | `id`, `tool`, optional `with` and `on_failure` | Uses one tool of the team once, without an agent. See [Tool steps](#tool-steps). |
+| `action` | `id`, `action`, optional `with`, `approval`, `ask_when` and `on_failure` | Merges the work, opens a pull request or uses a tool, after a person approves exactly that. See [Actions](#actions). |
 | `workflow` | `id`, `workflow`, optional `project`, `for_each`, `with`, `wait`, and `on_failure` | Starts tasks in another workflow and can wait for their results. See [Sending work to another workflow](#sending-work-to-another-workflow). |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
 | `parallel` | `id`, `branches`, and optional `on_failure` | Runs two to eight branches of steps at the same time and combines their changes. See [Parallel branches](#parallel-branches). |
@@ -992,7 +993,67 @@ What the tool returns is the [handoff](#typed-handoffs) of the step: later agent
 
 `on_failure` is `stop`, the default, which ends the task with `tool_failed`, or `continue`. With `continue` the step also hands over `ok` and `error`, so that a decision can look at `tell.ok`.
 
-A tool that acts outside is never repeated by itself. If the daemon stops while one runs, or it takes too long, nobody knows whether it did its work: the task ends as `interrupted`, and you decide. The step does not ask you first, so put an approval before it when you want to see what goes out. A workflow whose rails say `effects: deny` cannot have one.
+A tool that acts outside is never repeated by itself. If the daemon stops while one runs, or it takes too long, nobody knows whether it did its work: the task ends as `interrupted`, and you decide. The step does not ask you first. To see and approve what goes out, use an [action](#actions). A workflow whose rails say `effects: deny` cannot have one.
+
+### Actions
+
+An `action` step does one thing with the result of the task: it merges the work, opens a pull request, or uses a [tool](#tools) such as a mail or a webhook. It asks a person first, and the approval is for that action alone, with the exact data that it will use. A workflow can have several, one after another.
+
+```yaml
+steps:
+  - {id: write, type: agent, role: implementer}
+  - {id: test, type: check}
+  - id: pr
+    type: action
+    action: open_pull_request
+    with:
+      title: {from: input.task}
+      body: {from: write}
+      draft: {value: true}
+  - id: tell
+    type: action
+    action: tell_team
+    with:
+      message: {from: pr.url}
+    approval: never
+    on_failure: continue
+```
+
+`action` names a tool [made of code](#tools-made-of-code), a `mail` or a `webhook` of the team, or one of these:
+
+| Action | Takes | Hands over | Behavior |
+| --- | --- | --- | --- |
+| `merge` | `into`, `method` (`merge` or `squash`) | `into`, `commit` | [Delivers](#delivery-into-a-branch) the work into a branch, with the same check and rules as `goworker deliver`. Without values it uses the default target and method. The task branch stays. |
+| `open_pull_request` | `title`, `body`, `into`, `draft` | `url`, `number`, `branch`, `commit` | Pushes the task branch and opens a pull request with it. Without `title` it uses the title of the task, and without `into` the default target. If the branch already has an open pull request, it uses that one. |
+| `ready_pull_request` | `pull_request`, its number or address | `url`, `number`, `commit` | Takes a pull request out of draft. |
+
+The last two use the [GitHub CLI](https://cli.github.com) `gh`, installed and signed in for the user of the daemon. `open_pull_request` needs [`rails.git.push: allow`](#rails), which is off by default. It never forces a push. An action that finds its work already done goes on without repeating it, and `merge` and `open_pull_request` are left out when the task changed no files.
+
+`with` works as in a [tool step](#tool-steps), and later steps read what the action hands over in the same way.
+
+**When it asks.** `approval` is one of:
+
+| Value | Meaning |
+| --- | --- |
+| `always` | Asks each time. It is the default. |
+| `by_rule` | Asks when the rules in `ask_when` are met, and also when a value that they read is missing. |
+| `never` | Acts without asking. |
+
+```yaml
+    approval: by_rule
+    ask_when:
+      match: any
+      rules:
+        - {field: review.amount, is: greater_than, value: "100"}
+```
+
+`ask_when` takes the `match` and `rules` of a [decision](#decisions), except the rules about changed files. With `by_rule` and `never` an action still asks when autonomy is paused, when it merges into a protected branch, when the rails need a person for the change that it takes, and when it failed.
+
+**What you can answer.** Approve it, correct its data first, go on without it (`skip`), send the work back, or reject it, which ends the task. Some data names the thing that changes, such as the branch of `merge`, and cannot be corrected. A protected branch needs its name typed again. If the target is different when the action is about to run, for example because the pull request has new commits, it asks again.
+
+**When it fails.** With `on_failure: stop`, the default, the task waits and asks about that action alone; what is done before it is not repeated. With `continue` it goes on and hands over `ok` and `error`. If nobody knows whether a tool did its work, because the daemon stopped or the tool took too long, it asks whatever `on_failure` says, and you can also answer that it is `done`.
+
+**Where it goes.** No later step may change files after `merge` or `open_pull_request`, and neither can be in a parallel branch. Work cannot be sent back to a step before an action that already ran. A workflow with either of them says itself where its work goes, so the daemon does not [deliver](#delivery-into-a-branch) it automatically and the window does not offer it.
 
 ### Sending work to another workflow
 
@@ -1231,7 +1292,7 @@ Each rails list (`protected_branches`, `into`, `paths`, `secrets.patterns`, `com
 
 **Confirmation.** Rails are not part of workflow authority, so changing them never fails or supersedes admitted tasks. A publication that widens the effective rails of an existing workflow on a project needs `--yes` and reports `rails/WORKFLOW/PROJECT/FIELD`, for example `rails/fix/backend/paths.deny`. Widening means removing a list entry, setting `inherit_defaults: false` (reported as `inherit_defaults` together with the lists that lose built-in entries), raising or removing a limit or ceiling, changing `approval.policy` from `always` toward `never`, lengthening `approval.timeout`, allowing `push` or `force_push`, setting `network` from `false` to `true` or unset, or adding integration targets or dropping `require_check`. Narrowing publishes without `--yes`. Changing `criteria` needs no confirmation.
 
-**Runtime.** The hub uses `approval.timeout` for each workflow's approvals and `approval.policy`, `paths`, `diff`, and `secrets` at each approval step; see [risk-based approval](#risk-based-approval). The daily budgets apply while tasks run and `paths.deny` also applies at admission; see below. `git.protected_branches` and `git.integrate` apply when work is [delivered into a branch](#delivery-into-a-branch). The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules. The hub has no push operation, whatever `git.push` says.
+**Runtime.** The hub uses `approval.timeout` for each workflow's approvals and `approval.policy`, `paths`, `diff`, and `secrets` at each approval step; see [risk-based approval](#risk-based-approval). The daily budgets apply while tasks run and `paths.deny` also applies at admission; see below. `git.protected_branches` and `git.integrate` apply when work is [delivered into a branch](#delivery-into-a-branch). `git.push` applies when a configuration is published. The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules. `git.push: allow` lets an [`open_pull_request` action](#actions) push the task branch. Nothing else pushes, and nothing ever forces a push.
 
 #### Delivery into a branch
 

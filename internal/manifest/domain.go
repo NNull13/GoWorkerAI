@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"maps"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/rules"
 	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
@@ -95,7 +97,11 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 
 func setToolOutputs(cat workflows.Catalog, steps []workflows.Step) {
 	for i, step := range steps {
-		if tool, ok := cat.ToolByName(step.Tool); ok && step.Tool != "" {
+		find := cat.ToolByName
+		if step.Kind == workflows.StepAction {
+			find = cat.ActionByName
+		}
+		if tool, ok := find(step.Tool); ok && step.Tool != "" {
 			steps[i].Output = workflows.ToolOutput(tool, step.GoOn)
 		}
 		for _, branch := range step.Parallel {
@@ -242,7 +248,11 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	flat := w.flat("")
 	implicitChecks, read := make(map[string]string), make(map[string]bool)
 	for _, s := range w.withBranches("") {
-		for _, p := range s.Paths {
+		reads := s.Paths
+		if s.AskWhen != nil {
+			reads = append(slices.Clone(reads), StepPath{Rules: s.AskWhen.Rules})
+		}
+		for _, p := range reads {
 			for _, rule := range p.Rules {
 				if step, _, ok := workflows.CutStepField(rule.Field); ok && !strings.HasPrefix(rule.Field, workflows.InputField) {
 					read[step] = true
@@ -321,10 +331,16 @@ func (s Step) domain(profile workflows.Profile) workflows.Step {
 		step.Send = &workflows.Send{Workflow: s.Workflow, Project: s.Project, ForEach: s.ForEach, Wait: s.Wait, OnFailure: s.OnFailure}
 		step.Output = step.Send.Output()
 	}
-	if s.Type == StepTool {
-		step.Tool, step.GoOn = s.Tool, s.OnFailure == onFailureContinue
+	if s.Type == StepTool || s.Type == StepAction {
+		step.Tool, step.GoOn = s.Tool+s.Action, s.OnFailure == onFailureContinue
 	}
-	if s.Type == StepTool || s.Type == StepWorkflow {
+	if s.Type == StepAction {
+		step.Ask = cmp.Or(s.Approval, workflows.AskAlways)
+		if s.AskWhen != nil {
+			step.AskWhen = rules.Set{Match: s.AskWhen.Match, Rules: slices.Clone(s.AskWhen.Rules)}
+		}
+	}
+	if s.Type == StepTool || s.Type == StepWorkflow || s.Type == StepAction {
 		for name, value := range s.With {
 			if step.With == nil {
 				step.With = make(map[string]workflows.Value, len(s.With))

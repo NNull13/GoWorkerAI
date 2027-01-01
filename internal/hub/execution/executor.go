@@ -10,6 +10,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/access"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/actions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/approval"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/autonomy"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/budget"
@@ -57,6 +58,7 @@ type Runner struct {
 	Monitor     *providers.Monitor
 	Recorder    *output.Recorder
 	Sessions    *sessions.Sessions
+	Actions     *actions.Actions
 	Switch      *autonomy.Switch
 	CheckSlots  *slots.Pool
 	GitLock     *sync.Mutex

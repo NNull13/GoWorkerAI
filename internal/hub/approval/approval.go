@@ -46,12 +46,18 @@ func (h *Approvals) Decide(ctx context.Context, approvalID, hash string, decisio
 		return tasks.Approval{}, &fault.Error{Kind: fault.ReasonRequired, Err: errors.New("give a reason to reject an approval")}
 	}
 	if decision == tasks.Approve {
-		return h.approveByPerson(ctx, approvalID, hash, reason)
+		return h.approveByPerson(ctx, approvalID, hash, reason, tasks.ActionAnswer{})
 	}
 	if decision == tasks.RequestChanges {
 		return h.RequestChanges(ctx, approvalID, hash, reason)
 	}
 	return h.recordDecision(ctx, approvalID, hash, decision, reason)
+}
+
+// AnswerAction decides about the action of an approval for a person: do it, with
+// corrected data if they give some, go on without it, or count it as done.
+func (h *Approvals) AnswerAction(ctx context.Context, id, hash, reason string, answer tasks.ActionAnswer) (tasks.Approval, error) {
+	return h.approveByPerson(ctx, id, hash, reason, answer)
 }
 
 // RequestChanges ends a pending approval and runs the agent step it reviews
@@ -106,7 +112,7 @@ func (h *Approvals) RequestChanges(ctx context.Context, id, hash, feedback strin
 // approveByPerson approves for a person. Approving a change that the rails
 // block is a forced decision: it needs a written reason and records an
 // approval_forced event with the blocking facts.
-func (h *Approvals) approveByPerson(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {
+func (h *Approvals) approveByPerson(ctx context.Context, id, hash, reason string, answer tasks.ActionAnswer) (tasks.Approval, error) {
 	item, err := h.Store.Approval(ctx, id)
 	if err != nil {
 		return tasks.Approval{}, err
@@ -116,7 +122,8 @@ func (h *Approvals) approveByPerson(ctx context.Context, id, hash, reason string
 	if json.Unmarshal(item.Subject, &subject) == nil && len(subject.Risk) > 0 {
 		_ = json.Unmarshal(subject.Risk, &report)
 	}
-	blocked := report.Blocked()
+	// Going on without the action takes the blocked change nowhere.
+	blocked := report.Blocked() && answer.Answer == tasks.AnswerDo
 	if blocked && strings.TrimSpace(reason) == "" {
 		return tasks.Approval{}, &fault.Error{Kind: fault.ReasonRequired, Err: errors.New("the rails block this change; give a reason to force the approval")}
 	}
@@ -130,11 +137,15 @@ func (h *Approvals) approveByPerson(ctx context.Context, id, hash, reason string
 			return tasks.Approval{}, err
 		}
 	}
-	return h.Approve(ctx, id, hash, reason)
+	return h.approve(ctx, id, hash, reason, answer)
 }
 
 // Approve approves a pending approval whose evidence and authority did not change.
 func (h *Approvals) Approve(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {
+	return h.approve(ctx, id, hash, reason, tasks.ActionAnswer{})
+}
+
+func (h *Approvals) approve(ctx context.Context, id, hash, reason string, answer tasks.ActionAnswer) (tasks.Approval, error) {
 	item, err := h.Store.Approval(ctx, id)
 	if err != nil {
 		return tasks.Approval{}, err
@@ -198,7 +209,14 @@ func (h *Approvals) Approve(ctx context.Context, id, hash, reason string) (tasks
 		h.Notify.Signal()
 		return tasks.Approval{}, &fault.Error{Kind: fault.EvidenceChanged, Err: errors.New("approval superseded because workspace evidence changed")}
 	}
-	return h.recordDecision(ctx, id, hash, tasks.Approve, reason)
+	if err := CheckAnswer(pinned, subject.Action, answer); err != nil {
+		return tasks.Approval{}, err
+	}
+	approval, err := h.Store.ApproveAction(ctx, id, hash, reason, answer)
+	if err == nil {
+		h.Notify.Signal()
+	}
+	return approval, err
 }
 
 func (h *Approvals) recordDecision(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {

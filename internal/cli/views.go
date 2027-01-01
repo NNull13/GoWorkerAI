@@ -251,6 +251,9 @@ func viewApproval(b *strings.Builder, approval client.Approval) {
 	if approval.State == client.ApprovalPending {
 		fmt.Fprintf(b, "  expires %s\n", moment(approval.ExpiresAt))
 	}
+	if approval.Action != nil {
+		writeAction(b, "  ", *approval.Action, nil)
+	}
 	if approval.Verdict != "" {
 		fmt.Fprintf(b, "  reviewer verdict: %s\n", cell(approval.Verdict))
 	}

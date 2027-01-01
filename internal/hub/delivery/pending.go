@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -84,9 +85,12 @@ func (h *Deliverer) HoldDelivery(task tasks.Task, root string, work tasks.Delive
 	if resolution, err := h.Resolution(ctx, task); err != nil || resolution != nil {
 		return work
 	}
-	_, rails, err := h.Catalogs.TaskRails(ctx, task)
+	pinned, rails, err := h.Catalogs.TaskRails(ctx, task)
 	if err != nil || rails.Git.Integrate == nil {
 		return work
+	}
+	if flow, _ := pinned.FindWorkflow(task.Workflow); slices.ContainsFunc(flow.Steps, workflows.Step.TakesWork) {
+		return work // The workflow says itself where its work goes.
 	}
 	h.pending.begin(task.ID, root)
 	if work.Branch != "" && !h.Switch.AutonomyPaused(ctx) {

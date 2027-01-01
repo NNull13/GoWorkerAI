@@ -101,6 +101,10 @@ const (
 	DecisionApprove        Decision = "approve"
 	DecisionReject         Decision = "reject"
 	DecisionRequestChanges Decision = "request_changes"
+	// DecisionSkip goes on without the action of an approval, and DecisionDone
+	// counts it as done when nobody knows whether it happened.
+	DecisionSkip Decision = "skip"
+	DecisionDone Decision = "done"
 )
 
 // DecisionRequest contains a decision and the full hash of the subject it applies to.
@@ -110,6 +114,12 @@ type DecisionRequest struct {
 	Hash     string   `json:"hash"`
 	Reason   string   `json:"reason,omitempty"`   // Required when rejecting, or approving what the rails block.
 	Feedback string   `json:"feedback,omitempty"` // Required, up to 8 KiB, when requesting changes.
+	// Data corrects what the action of an approval receives, up to 48 KiB. It
+	// replaces all of ApprovalAction.Data and goes only with approve.
+	Data json.RawMessage `json:"data,omitempty"`
+	// ConfirmProtected repeats ActionTarget.Protected to approve an action on a
+	// protected branch. Set it only when a person confirmed that branch.
+	ConfirmProtected string `json:"confirm_protected,omitempty"`
 }
 
 // TaskStatus identifies the daemon's current state for a task.
@@ -517,6 +527,66 @@ type Approval struct {
 	Findings string `json:"findings,omitempty"`
 	// Risk is the risk gate's assessment, when the gate made one.
 	Risk *ApprovalRisk `json:"risk,omitempty"`
+	// Action is what approving lets happen. Without it the task goes on to its
+	// next step.
+	Action *ApprovalAction `json:"action,omitempty"`
+}
+
+// ApprovalAction is the one action that an approval is for. Approving it allows
+// exactly this data on this target.
+type ApprovalAction struct {
+	Step string `json:"step"`
+	// Name is a built-in action (merge, open_pull_request or ready_pull_request)
+	// or a tool, and Kind is builtin, mail, webhook or code.
+	Name  string          `json:"name"`
+	Kind  string          `json:"kind"`
+	About string          `json:"about,omitempty"`
+	Data  json.RawMessage `json:"data"`
+	// Fixed says that Data cannot be corrected, because it names the target.
+	Fixed bool `json:"fixed,omitempty"`
+	// Required names the fields of Data that need a value.
+	Required []string      `json:"required,omitempty"`
+	Target   *ActionTarget `json:"target,omitempty"`
+	// Why says why it asks: policy, rule, rails, autonomy, protected, changed,
+	// failed (it did nothing) or uncertain (nobody knows whether it happened).
+	// Detail adds the rule or the failure in words.
+	Why    string `json:"why"`
+	Detail string `json:"detail,omitempty"`
+	// Done are the actions that already happened, and Next those that follow.
+	Done []ActionDone `json:"done,omitempty"`
+	Next []ActionNext `json:"next,omitempty"`
+}
+
+// ActionTarget is the existing thing that an action changes.
+type ActionTarget struct {
+	URL    string `json:"url,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Before string `json:"before,omitempty"` // its state now, such as draft
+	After  string `json:"after,omitempty"`  // its state after the action
+	Checks string `json:"checks,omitempty"` // passed, failed or pending
+	// Protected is a branch whose name has to be repeated to approve the action.
+	Protected string `json:"protected,omitempty"`
+	// Untested says that nothing tests the result.
+	Untested bool `json:"untested,omitempty"`
+}
+
+// ActionDone is an action that happened, with what it gave back.
+type ActionDone struct {
+	Step   string          `json:"step"`
+	Name   string          `json:"name"`
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// ActionNext is an action that follows: the data known by now, and where the
+// rest comes from.
+type ActionNext struct {
+	Step string                     `json:"step"`
+	Name string                     `json:"name"`
+	Data map[string]json.RawMessage `json:"data,omitempty"`
+	From map[string]string          `json:"from,omitempty"`
+	Asks string                     `json:"asks"` // always, by_rule or never
 }
 
 // ApprovalList is the pending approvals, oldest first.

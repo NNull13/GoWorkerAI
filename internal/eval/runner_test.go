@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -141,6 +142,28 @@ func TestRefusedSubmissionCountsInTheHiddenTests(t *testing.T) {
 			}
 			if res.Hidden != nil && (res.Hidden.Pass || res.Hidden.ExitCode != -1) {
 				t.Errorf("hidden = %+v, want a failure that did not run", res.Hidden)
+			}
+		})
+	}
+}
+
+func TestActedWith(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, kind, data, want string
+		wantErr                bool
+	}{
+		{name: "a tool that acts outside", kind: "broker_call", data: `{"tool":"mail","acts":true}`, want: "mail"},
+		{name: "a tool that only reads", kind: "broker_call", data: `{"tool":"search"}`},
+		{name: "a pull request", kind: "tool_started", data: `{"step":"pr","tool":"open_pull_request"}`, want: "open_pull_request"},
+		{name: "a local merge", kind: "tool_started", data: `{"step":"land","tool":"merge"}`},
+		{name: "unreadable", kind: "broker_call", data: `[]`, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := actedWith(client.Event{Kind: tt.kind, Data: json.RawMessage(tt.data)})
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("actedWith = %q, %v, want %q, error %t", got, err, tt.want, tt.wantErr)
 			}
 		})
 	}

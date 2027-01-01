@@ -87,14 +87,16 @@ func (w ways) crosses(step string, first map[string]int) bool {
 
 // cover says on which ways after the step one of the kind comes. Without ways,
 // other checks report the fault.
-func (w ways) cover(kind workflows.StepKind, step string) workflows.Cover {
+func (w ways) cover(covers func(workflows.Step) bool, step string) workflows.Cover {
 	_, i, ok := w.flow.Step(step)
 	if !ok {
 		return workflows.Cover{Every: true, Some: true}
 	}
-	after, _ := w.flow.Covers(func(s workflows.Step) bool { return s.Kind == kind })
+	after, _ := w.flow.Covers(covers)
 	return after[i]
 }
+
+func isCheck(s workflows.Step) bool { return s.Kind == workflows.StepCheck }
 
 // validateBranchIDs checks what the branches share with the whole workflow: the
 // limit of steps, and IDs that no two steps have. Each list of steps checks its
@@ -220,10 +222,10 @@ func (c configDTO) validateBranch(errs *Errors, w Workflow, pos int, at flatStep
 		if !c.edits(s.Step) {
 			continue
 		}
-		if !inside.cover(workflows.StepApproval, s.ID).Every && !order.cover(workflows.StepApproval, at.ID).Every {
+		if !inside.cover(workflows.Step.Reviews, s.ID).Every && !order.cover(workflows.Step.Reviews, at.ID).Every {
 			errs.add(CodeReviewMissing, s.path, "step %q can change files, and needs an approval after it in its branch, or on every path after %q", s.ID, at.ID)
 		}
-		if checked && !inside.cover(workflows.StepCheck, s.ID).Every && !order.cover(workflows.StepCheck, at.ID).Every {
+		if checked && !inside.cover(isCheck, s.ID).Every && !order.cover(isCheck, at.ID).Every {
 			errs.add(CodeInvalidValue, s.path, "step %q can change files, and the workflow has checks: it needs one after it in its branch, or on every path after %q", s.ID, at.ID)
 		}
 	}

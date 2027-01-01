@@ -115,8 +115,7 @@ func fetchPullRequest(ctx context.Context, project, repository, number, branch s
 	if address := strings.TrimSuffix(strings.TrimSpace(string(remote)), ".git"); repository != "" && !strings.HasSuffix(strings.ToLower(address), strings.ToLower(repository)) {
 		return "", "", fmt.Errorf("pull request #%s belongs to %s, which is not the remote %s of the project", number, repository, remoteName)
 	}
-	// Nobody is there to answer a question, and the agent of the user holds the keys.
-	env := []string{"GIT_TERMINAL_PROMPT=0", "SSH_AUTH_SOCK=" + os.Getenv("SSH_AUTH_SOCK")}
+	env := remoteEnv()
 	pull := "refs/pull/" + number
 	out, err := run(ctx, project, env, "ls-remote", remoteName, pull+"/head", pull+"/merge", branchRef(branch))
 	if err != nil {
@@ -149,4 +148,24 @@ func fetchPullRequest(ctx context.Context, project, repository, number, branch s
 		}
 	}
 	return head, tips[branchRef(branch)], nil
+}
+
+// remoteEnv is the environment of the git commands that use the remote. Nobody
+// is there to answer a question, and the agent of the user holds the keys.
+func remoteEnv() []string {
+	return []string{"GIT_TERMINAL_PROMPT=0", "SSH_AUTH_SOCK=" + os.Getenv("SSH_AUTH_SOCK")}
+}
+
+// Push sends a commit to a branch of the remote, without force: a branch that
+// has other commits stays as it is.
+func (*Workspace) Push(ctx context.Context, project, branch, commit string) error {
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	if _, err := run(ctx, project, nil, "check-ref-format", branchRef(branch)); err != nil {
+		return fmt.Errorf("%q is not a branch name", branch)
+	}
+	if _, err := run(ctx, project, remoteEnv(), "push", "--quiet", "--no-follow-tags", "--recurse-submodules=no", remoteName, commit+":"+branchRef(branch)); err != nil {
+		return fmt.Errorf("push %s to the remote %s: %w", branch, remoteName, err)
+	}
+	return nil
 }

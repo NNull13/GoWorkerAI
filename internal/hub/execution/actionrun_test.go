@@ -1,0 +1,507 @@
+package execution_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
+	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
+)
+
+// actionHub runs workflows with actions on a project that has a remote, where
+// pulls are the pull requests and sent what the tool tell received.
+type actionHub struct {
+	*hub.Hub
+	db           *sqlite.Store
+	root, remote string
+
+	mu    sync.Mutex
+	pulls []workspaces.PullRequest
+	// openErr fails the next pull request, and lost fails it after it was opened.
+	openErr error
+	lost    bool
+	sent    []string
+	// send answers for the tool, and nil says that it went well.
+	send func(context.Context) error
+	// written is what the agent leaves in the file work, and runs counts its runs.
+	written string
+	runs    int
+}
+
+func (h *actionHub) Run(ctx context.Context, _ string, _ workflows.Tool, _ string, input json.RawMessage) ([]byte, bool, error) {
+	h.mu.Lock()
+	send := h.send
+	h.mu.Unlock()
+	if send != nil {
+		if err := send(ctx); err != nil {
+			return nil, false, err
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sent = append(h.sent, string(input))
+	return []byte(`{"id":"m1"}`), false, nil
+}
+
+func (*actionHub) Close(string) {}
+
+func (h *actionHub) sending(send func(context.Context) error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.send = send
+}
+
+func (h *actionHub) got() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.sent...)
+}
+
+func (h *actionHub) Find(_ context.Context, _, branch string) (*workspaces.PullRequest, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, pr := range h.pulls {
+		if pr.Branch == branch {
+			return &pr, nil
+		}
+	}
+	return nil, nil
+}
+
+func (h *actionHub) View(_ context.Context, _, ref string) (workspaces.PullRequest, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, pr := range h.pulls {
+		if pr.URL == ref || strconv.Itoa(pr.Number) == ref {
+			return pr, nil
+		}
+	}
+	return workspaces.PullRequest{}, errors.New("no pull request " + ref)
+}
+
+func (h *actionHub) Open(_ context.Context, _ string, pr workspaces.PullRequest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.openErr; err != nil {
+		h.openErr = nil
+		return err
+	}
+	pr.Number, pr.State = len(h.pulls)+1, workspaces.PullRequestOpen
+	pr.URL = fmt.Sprintf("https://git.test/o/r/pull/%d", pr.Number)
+	h.pulls = append(h.pulls, pr)
+	if h.lost {
+		return errors.New("the connection broke")
+	}
+	return nil
+}
+
+func (h *actionHub) Ready(_ context.Context, _, ref string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, pr := range h.pulls {
+		if pr.URL == ref || strconv.Itoa(pr.Number) == ref {
+			h.pulls[i].Draft = false
+		}
+	}
+	return nil
+}
+
+// newActionHub starts a hub whose workflow demo has the steps, after an agent
+// with the ID write that changes a file.
+func newActionHub(t *testing.T, steps string) *actionHub {
+	t.Helper()
+	h := &actionHub{root: t.TempDir(), remote: t.TempDir(), written: "work", db: hubtest.OpenStore(t)}
+	hubtest.FailureGit(t, h.remote, "init", "-q", "--bare")
+	hubtest.FailureGit(t, h.root, "init", "-q", "-b", "develop")
+	hubtest.FailureGit(t, h.root, "commit", "-q", "--allow-empty", "-m", "base")
+	hubtest.FailureGit(t, h.root, "branch", "main")
+	hubtest.FailureGit(t, h.root, "switch", "-q", "--detach")
+	hubtest.FailureGit(t, h.root, "remote", "add", "origin", h.remote)
+	h.Hub = hub.New(hub.Deps{Store: h.db, Workspace: gitws.New(), PullRequests: h, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
+		BrokerFactory: func(c workflows.Catalog, a tools.Auditor, _ tasks.Task) *tools.Broker {
+			return tools.New(c, map[string]tools.Runner{"code": h}, a)
+		},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return hubtest.AgentFunc(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				h.runs++
+				if h.written != "" {
+					if err := os.WriteFile(filepath.Join(step.Workspace, "work"), []byte(h.written), 0o600); err != nil {
+						return agents.Result{}, err
+					}
+				}
+				const answer = `{"note":"Hello, Ana.","total":150}`
+				return agents.Result{Message: answer, Output: answer}, nil
+			}), nil
+		},
+	})
+	hubtest.StartHub(t, h.Hub)
+	hubtest.PublishConfig(t, h.Hub, fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q,"base_branch":"develop"}},
+		"rails":{"git":{"push":"allow"}},
+		"profiles":{"dev":{"adapter":"fake","access":"edit"}},
+		"tools":[{"name":"tell","kind":"code","language":"go","source":%q,"description":"Tells the channel","outside":true,"timeout":"1s",
+			"examples":[{"input":{"to":"a"},"output":{"id":{"is":"any"}}}]}],
+		"workflows":{"demo":{"projects":["repo"],"inputs":{"pull":{"type":"string","required":false,"max_bytes":100}},"steps":[
+			{"id":"write","type":"agent","profile":"dev","allow_empty":true,"output":{"fields":[{"name":"note","type":"string","required":true,"max_bytes":100},{"name":"total","type":"integer","required":true}]}},
+			%s]}}}`, h.root, sendCode, steps))
+	return h
+}
+
+func (h *actionHub) submit(t *testing.T, inputs string) string {
+	t.Helper()
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(inputs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task.ID
+}
+
+// asked waits for the approval after prior and returns it with its action.
+func (h *actionHub) asked(t *testing.T, prior string) (tasks.Approval, tasks.Action) {
+	t.Helper()
+	approval := hubtest.NextApproval(t, h.db, prior)
+	var subject tasks.Subject[workflows.StepEvidence]
+	if err := json.Unmarshal(approval.Subject, &subject); err != nil || subject.Action == nil {
+		t.Fatalf("approval without an action: %s: %v", approval.Subject, err)
+	}
+	return approval, *subject.Action
+}
+
+func (h *actionHub) answer(t *testing.T, approval tasks.Approval, answer tasks.ActionAnswer) {
+	t.Helper()
+	if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", answer); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *actionHub) ended(t *testing.T, id string) tasks.Task {
+	t.Helper()
+	return hubtest.WaitForStatus(t, h.db, id, tasks.Succeeded)
+}
+
+const (
+	tellStep = `{"id":"notice","type":"action","action":"tell","with":{"to":{"from":"write.note"}}%s}`
+	openStep = `{"id":"pr","type":"action","action":"open_pull_request","with":{"title":{"from":"write.note"}}%s}`
+)
+
+// The approval holds exactly what is sent, and a correction replaces it.
+func TestActionSendsWhatWasApproved(t *testing.T) {
+	for _, tt := range []struct {
+		name, data, want string
+	}{
+		{"as proposed", "", `{"to":"Hello, Ana."}`},
+		{"corrected", `{"to":"Hello, Eva."}`, `{"to":"Hello, Eva."}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newActionHub(t, fmt.Sprintf(tellStep, ""))
+			id := h.submit(t, `{}`)
+			approval, action := h.asked(t, "")
+			if string(action.Data) != `{"to":"Hello, Ana."}` || action.Name != "tell" || action.Why != tasks.AskPolicy || action.About != "Tells the channel" {
+				t.Fatalf("action = %+v, data %s", action, action.Data)
+			}
+			if got := h.got(); len(got) != 0 {
+				t.Fatalf("sent %q before the approval", got)
+			}
+			h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(tt.data)})
+			if task := h.ended(t, id); task.Reason != "" {
+				t.Errorf("reason = %q", task.Reason)
+			}
+			if got := h.got(); len(got) != 1 || got[0] != tt.want {
+				t.Errorf("sent %q, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestActionRefusesWhatItCannotUse(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(tellStep, ""))
+	id := h.submit(t, `{}`)
+	approval, _ := h.asked(t, "")
+	for _, answer := range []tasks.ActionAnswer{
+		{Data: json.RawMessage(`{"to":""}`)}, {Data: json.RawMessage(`{"to":3}`)}, {Data: json.RawMessage(`{"to":"a","more":"b"}`)},
+		{Data: json.RawMessage(`[]`)}, {Answer: tasks.AnswerDone}, {Answer: "later"},
+	} {
+		if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", answer); err == nil {
+			t.Errorf("answer %+v with data %s was accepted", answer, answer.Data)
+		}
+	}
+	h.answer(t, approval, tasks.ActionAnswer{Answer: tasks.AnswerSkip})
+	h.ended(t, id)
+	if got := h.got(); len(got) != 0 {
+		t.Errorf("sent %q after it was left out", got)
+	}
+}
+
+func TestActionAsksByRule(t *testing.T) {
+	for _, tt := range []struct {
+		name, limit string
+		asks        bool
+	}{{"above", "100", true}, {"below", "200", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newActionHub(t, fmt.Sprintf(tellStep, `,"approval":"by_rule","ask_when":{"rules":[{"field":"write.total","is":"greater_than","value":"`+tt.limit+`"}]}`))
+			id := h.submit(t, `{}`)
+			if tt.asks {
+				approval, action := h.asked(t, "")
+				if action.Why != tasks.AskRule || action.Detail != "write.total is 150 (greater than 100)" {
+					t.Errorf("why = %s, %q", action.Why, action.Detail)
+				}
+				h.answer(t, approval, tasks.ActionAnswer{})
+			}
+			h.ended(t, id)
+			if got := h.got(); len(got) != 1 {
+				t.Errorf("sent %q", got)
+			}
+		})
+	}
+}
+
+// A pull request and a notice with its address: when the notice fails, only the
+// notice is tried again.
+func TestActionsGoOnFromTheOneThatFailed(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(openStep, "")+`,{"id":"notice","type":"action","action":"tell","with":{"to":{"from":"pr.url"}},"approval":"never"}`)
+	h.sending(func(context.Context) error { return errors.New("the channel is closed") })
+	id := h.submit(t, `{}`)
+	approval, action := h.asked(t, "")
+	if want := `{"title":"Hello, Ana.","body":"","into":"develop","draft":false}`; string(action.Data) != want || action.Fixed {
+		t.Errorf("data = %s, want %s", action.Data, want)
+	}
+	if len(action.Next) != 1 || action.Next[0].From["to"] != "pr.url" || action.Next[0].Asks != workflows.AskNever {
+		t.Errorf("next = %+v", action.Next)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"title":"Say hello","body":"","into":"develop","draft":true}`)})
+
+	approval, action = h.asked(t, approval.ID)
+	if action.Step != "notice" || action.Why != tasks.AskFailed || !strings.Contains(action.Detail, "the channel is closed") {
+		t.Fatalf("action = %+v", action)
+	}
+	if len(action.Done) != 1 || !strings.Contains(string(action.Done[0].Result), "pull/1") {
+		t.Errorf("done = %+v", action.Done)
+	}
+	hubtest.FailureGit(t, h.remote, "cat-file", "-e", "goworker/"+id+":work")
+	h.sending(nil)
+	h.answer(t, approval, tasks.ActionAnswer{})
+	task := h.ended(t, id)
+	if got := h.got(); len(got) != 1 || got[0] != `{"to":"https://git.test/o/r/pull/1"}` {
+		t.Errorf("sent %q", got)
+	}
+	if len(h.pulls) != 1 || h.pulls[0].Title != "Say hello" || !h.pulls[0].Draft || h.runs != 1 {
+		t.Errorf("pull requests = %+v after %d runs", h.pulls, h.runs)
+	}
+	if task.Delivery == nil || task.Delivery.Branch != "goworker/"+id {
+		t.Errorf("delivery = %+v", task.Delivery)
+	}
+}
+
+func TestOpenPullRequestNeverTwice(t *testing.T) {
+	t.Parallel()
+	t.Run("the answer got lost", func(t *testing.T) {
+		t.Parallel()
+		h := newActionHub(t, fmt.Sprintf(openStep, `,"approval":"never"`))
+		h.lost = true
+		h.ended(t, h.submit(t, `{}`))
+		if len(h.pulls) != 1 {
+			t.Errorf("pull requests = %+v", h.pulls)
+		}
+	})
+	t.Run("it failed", func(t *testing.T) {
+		t.Parallel()
+		h := newActionHub(t, fmt.Sprintf(openStep, `,"approval":"never"`))
+		h.openErr = errors.New("signed out")
+		id := h.submit(t, `{}`)
+		approval, action := h.asked(t, "")
+		if action.Why != tasks.AskFailed || !strings.Contains(action.Detail, "signed out") {
+			t.Fatalf("action = %+v", action)
+		}
+		h.answer(t, approval, tasks.ActionAnswer{})
+		h.ended(t, id)
+		if len(h.pulls) != 1 {
+			t.Errorf("pull requests = %+v", h.pulls)
+		}
+	})
+	t.Run("nothing changed", func(t *testing.T) {
+		t.Parallel()
+		h := newActionHub(t, fmt.Sprintf(openStep, ""))
+		h.written = ""
+		h.ended(t, h.submit(t, `{}`))
+		if len(h.pulls) != 0 {
+			t.Errorf("pull requests = %+v", h.pulls)
+		}
+	})
+}
+
+// Nobody knows whether a tool that did not answer acted, so a person says it.
+func TestActionInDoubt(t *testing.T) {
+	for _, tt := range []struct {
+		name, answer string
+		want         int
+	}{{"it happened", tasks.AnswerDone, 0}, {"try again", tasks.AnswerDo, 1}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newActionHub(t, fmt.Sprintf(tellStep, `,"approval":"never"`))
+			h.sending(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+			id := h.submit(t, `{}`)
+			approval, action := h.asked(t, "")
+			if action.Why != tasks.AskUncertain || approval.MaxRevisions != 0 {
+				t.Fatalf("action = %+v, revisions %d", action, approval.MaxRevisions)
+			}
+			h.sending(nil)
+			h.answer(t, approval, tasks.ActionAnswer{Answer: tt.answer})
+			h.ended(t, id)
+			if got := h.got(); len(got) != tt.want {
+				t.Errorf("sent %q, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMergeAction(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, `{"id":"land","type":"action","action":"merge","with":{"into":{"value":"main"}},"approval":"never"}`)
+	id := h.submit(t, `{}`)
+	// The rails protect main, so the step asks although it says never.
+	approval, action := h.asked(t, "")
+	if action.Why != tasks.AskProtected || !action.Fixed || action.Target == nil || action.Target.Protected != "main" || !action.Target.Untested {
+		t.Fatalf("action = %+v, target %+v", action, action.Target)
+	}
+	_, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{})
+	if failure := (*fault.Error)(nil); !errors.As(err, &failure) || failure.Kind != fault.RailBlocked {
+		t.Fatalf("without the name of the branch = %v", err)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{ConfirmProtected: "main"})
+	h.ended(t, id)
+	hubtest.FailureGit(t, h.root, "cat-file", "-e", "main:work")
+	last, err := h.LastDelivery(t.Context(), id)
+	if err != nil || last == nil || last.State != client.IntegrationDelivered || last.Actor.Kind != tasks.ActorOperator {
+		t.Errorf("delivery = %+v: %v", last, err)
+	}
+}
+
+func TestMergeActionWithoutAsking(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, `{"id":"land","type":"action","action":"merge","approval":"never"}`)
+	id := h.submit(t, `{}`)
+	h.ended(t, id)
+	hubtest.FailureGit(t, h.root, "cat-file", "-e", "develop:work")
+	if last, err := h.LastDelivery(t.Context(), id); err != nil || last == nil || last.Actor.Kind != tasks.ActorWorkflow {
+		t.Errorf("delivery = %+v: %v", last, err)
+	}
+}
+
+// What a person approved is the pull request that they saw.
+func TestReadyPullRequestAction(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, `{"id":"ready","type":"action","action":"ready_pull_request","with":{"pull_request":{"from":"input.pull"}}}`)
+	h.pulls = []workspaces.PullRequest{{Number: 1, URL: "https://git.test/o/r/pull/1", Title: "Draft", Commit: "one", Draft: true, State: workspaces.PullRequestOpen, Checks: workspaces.ChecksPending}}
+	id := h.submit(t, `{"pull":"1"}`)
+	approval, action := h.asked(t, "")
+	if target := action.Target; target == nil || target.Commit != "one" || target.Before != "draft" || target.After != "ready" {
+		t.Fatalf("target = %+v", target)
+	}
+	h.mu.Lock()
+	h.pulls[0].Commit, h.pulls[0].Checks = "two", workspaces.ChecksPassed
+	h.mu.Unlock()
+	h.answer(t, approval, tasks.ActionAnswer{})
+	approval, action = h.asked(t, approval.ID)
+	if action.Why != tasks.AskChanged || action.Target.Commit != "two" || !h.pulls[0].Draft {
+		t.Fatalf("action = %+v, target %+v", action, action.Target)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{})
+	h.ended(t, id)
+	if h.pulls[0].Draft {
+		t.Error("the pull request is still a draft")
+	}
+	// Once it is ready there is nothing to ask.
+	h.ended(t, h.submit(t, `{"pull":"1"}`))
+}
+
+// A reviewer can send the work back from an action, which then asks again.
+func TestActionRequestChanges(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(tellStep, ""))
+	id := h.submit(t, `{}`)
+	approval, _ := h.asked(t, "")
+	if _, err := h.RequestChanges(t.Context(), approval.ID, approval.Hash, "Be warmer"); err != nil {
+		t.Fatal(err)
+	}
+	approval, _ = h.asked(t, approval.ID)
+	if h.runs != 2 || len(h.got()) != 0 {
+		t.Errorf("%d runs, sent %q", h.runs, h.got())
+	}
+	h.answer(t, approval, tasks.ActionAnswer{})
+	h.ended(t, id)
+	if len(h.got()) != 1 {
+		t.Errorf("sent %q", h.got())
+	}
+}
+
+// A stop in the middle leaves in doubt whether the action happened, and the next
+// daemon asks a person instead of doing it again.
+func TestActionCutByAStop(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{}, 1)
+	h := &toolHub{dir: t.TempDir(), kind: "code", prompts: map[string]string{}, answer: func(ctx context.Context) ([]byte, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	stop := h.open(t)
+	hubtest.PublishConfig(t, h.Hub, fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},
+		"profiles":{"dev":{"adapter":"fake","access":"read_only"}},
+		"tools":[{"name":"send","kind":"code","language":"go","source":%q,"description":"Sends","outside":true,"timeout":"30s",
+			"examples":[{"input":{"to":"a"},"output":{"id":{"is":"any"}}}]}],
+		"workflows":{"demo":{"projects":["repo"],"steps":[
+			{"id":"write","type":"agent","profile":"dev"},
+			{"id":"tell","type":"action","action":"send","with":{"to":{"from":"write"}}}]}}}`, t.TempDir(), sendCode))
+	id := h.submit(t)
+	approval := hubtest.NextApproval(t, h.db, "")
+	if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	stop()
+	h.open(t)
+	approval = hubtest.NextApproval(t, h.db, approval.ID)
+	if !strings.Contains(string(approval.Subject), `"why":"uncertain"`) {
+		t.Fatalf("approval = %s", approval.Subject)
+	}
+	if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{Answer: tasks.AnswerDone}); err != nil {
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, h.db, id, tasks.Succeeded)
+	if got := h.used(); len(got) != 1 {
+		t.Errorf("used %d times", len(got))
+	}
+}
+
+// The work of a task goes into a branch once, whatever asks for it again.
+func TestMergeActionTwice(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, `{"id":"land","type":"action","action":"merge","approval":"never"},{"id":"again","type":"action","action":"merge","with":{"into":{"from":"land.into"}},"approval":"never"}`)
+	h.ended(t, h.submit(t, `{}`))
+	if got := hubtest.RecoveryGit(t, h.root, "rev-list", "--count", "develop"); got != "3" {
+		t.Errorf("develop has %s commits", got)
+	}
+}

@@ -43,25 +43,31 @@ func (r *TaskRun) gate(ctx context.Context, index int) error {
 	if subject.Risk, err = json.Marshal(report); err != nil {
 		return err
 	}
-	value, err := json.Marshal(subject)
-	if err != nil {
-		return err
-	}
 	h.Approvals.Gates.RLock()
 	defer h.Approvals.Gates.RUnlock()
-	err = h.Store.PauseApproval(ctx, r.task.ID, r.task.AttemptID, storage.Gate{
-		Revision: r.task.Revision, Hash: evidence.Digest(subject), Subject: value,
-		Expires: h.Now().Add(workflows.EffectiveRails(r.Cfg, r.task.Project, r.task.Workflow).Approval.Timeout),
-		Session: r.output.SessionToKeep(), MaxRevisions: step.RevisionLimit(),
-	})
-	if errors.Is(err, storage.ErrRepinStale) {
-		return r.require(ctx, step.ID)
-	}
-	if err != nil {
+	if opened, err := r.openGate(ctx, step, subject, step.RevisionLimit()); err != nil || !opened {
 		return err
 	}
 	h.Approvals.DecideGate(ctx, r.task, report)
 	return nil
+}
+
+// openGate stores the approval of a step, which allows some revisions. It reports
+// false when a publication moved the task, which then runs the step again.
+func (r *TaskRun) openGate(ctx context.Context, step workflows.Step, subject tasks.Subject[workflows.StepEvidence], revisions int) (bool, error) {
+	value, err := json.Marshal(subject)
+	if err != nil {
+		return false, err
+	}
+	err = r.Runner.Store.PauseApproval(ctx, r.task.ID, r.task.AttemptID, storage.Gate{
+		Revision: r.task.Revision, Hash: evidence.Digest(subject), Subject: value,
+		Expires: r.Runner.Now().Add(workflows.EffectiveRails(r.Cfg, r.task.Project, r.task.Workflow).Approval.Timeout),
+		Session: r.output.SessionToKeep(), MaxRevisions: revisions,
+	})
+	if errors.Is(err, storage.ErrRepinStale) {
+		return false, r.require(ctx, step.ID)
+	}
+	return err == nil, err
 }
 
 // reviewed returns the evidence that the approval at position index shows. It

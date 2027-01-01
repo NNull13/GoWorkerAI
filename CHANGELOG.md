@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **Workflows end in actions.** A new step merges the work, opens a pull request, takes one out of draft, or uses a mail, a webhook or a tool of yours. Put several in a row, such as open a pull request and tell a channel.
+- **You approve exactly what will happen.** The approval of an action shows its data and what it changes. Correct the data, go on without it, or say no. It can also ask only when a rule is met, or never.
+- **Only what failed is tried again.** When one of several actions fails, the task waits and asks about that one. What was done is not repeated.
+- **Pull requests, if you allow them.** They use your `gh` and need `rails.git.push: allow`. Nothing is pushed by default.
+- **From the terminal**, `goworker approve` takes `--data`, `--skip`, `--done` and `--confirm-protected`. The API has the same in `POST /approvals/{id}`.
 - **Claude Code follows the rules of your project.** Agents on Claude Code get the `CLAUDE.md` of the project, or its `AGENTS.md`, with the files that it imports. The options that keep the hooks of a repository off had also left these rules out; the hooks stay off. The rules come from the commit where the task starts, so a pull request under review cannot change them. See [Claude Code](docs/CONFIGURATION.md#claude-code).
 - **Dependencies reviewed.** The YAML reader moves to its maintained successor, `go.yaml.in/yaml/v3`; the previous one is archived. SQLite runs again with the exact `modernc.org/libc` version that it is validated with. The window uses Wails 3.2.0.
+
 ### Fixed
 
 - **The evaluation sees what was sent.** `goworker eval` counted a case that had to stop as correct even when the run had already sent a mail. Such a run is now a silent failure, and each result lists the outside tools it used in `acted`.

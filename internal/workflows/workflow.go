@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/rules"
 	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
 )
 
@@ -44,6 +45,7 @@ const (
 	StepApproval StepKind = "approval"
 	StepDecision StepKind = "decision"
 	StepTool     StepKind = "tool"
+	StepAction   StepKind = "action"
 	StepWorkflow StepKind = "workflow"
 	StepParallel StepKind = "parallel"
 )
@@ -225,6 +227,7 @@ func (o Output) ValidateAnswer(root string, answer json.RawMessage) (json.RawMes
 
 // Step is one stage of a workflow. Agent steps use Profile or Role, Prompt, From,
 // Context, Output and MaxFixAttempts. Tool steps use Tool, With, GoOn and Output.
+// Action steps also use Ask and AskWhen.
 // Workflow steps use Send, With and Output. Parallel steps use Parallel, Send and
 // Output. Approval steps use Of. Decision steps use Decision.
 type Step struct {
@@ -238,6 +241,10 @@ type Step struct {
 	Tool string
 	With map[string]Value
 	GoOn bool
+	// Ask says when an action step asks a person, and AskWhen holds the rules
+	// of AskByRule.
+	Ask     string
+	AskWhen rules.Set
 	// Send is how a workflow step or a parallel step sends tasks and waits for
 	// them.
 	Send *Send
@@ -346,13 +353,17 @@ func (w Workflow) WorkName(inputs json.RawMessage) string {
 // reviewer asks for changes at the approval step at position gate: the step
 // the gate names in Revise, else the last agent step before it, of those that a
 // task that took the given paths runs. It reports false if there is none.
-// Execution continues forward from the returned step.
+// Execution continues forward from the returned step, so the work never goes back
+// over an action, which would happen twice.
 func (w Workflow) RevisedStep(gate int, taken Taken) (int, bool) {
 	revise := ""
 	if gate >= 0 && gate < len(w.Steps) {
 		revise = w.Steps[gate].Revise
 	}
 	for i := min(gate, len(w.Steps)) - 1; i >= 0; i-- {
+		if w.Steps[i].Kind == StepAction && w.Route(i, taken) == RouteRuns {
+			return 0, false
+		}
 		if w.Steps[i].Kind == StepAgent && (revise == "" || w.Steps[i].ID == revise) && w.Route(i, taken) == RouteRuns {
 			return i, true
 		}

@@ -382,7 +382,7 @@ func fieldKind(in Input) (rules.Kind, []string) {
 // that no task reaches, the review of a change, or its check. It reads every
 // way once, whatever the approval policy.
 func (c configDTO) validateWays(errs *Errors, flat []flatStep, order ways) {
-	approvals, _ := order.flow.Covers(func(s workflows.Step) bool { return s.Kind == workflows.StepApproval })
+	approvals, _ := order.flow.Covers(workflows.Step.Reviews)
 	checks, _ := order.flow.Covers(func(s workflows.Step) bool { return s.Kind == workflows.StepCheck })
 	for _, at := range flat {
 		_, i, _ := order.flow.Step(at.ID)
@@ -416,7 +416,7 @@ func (w Workflow) endsReviewed() bool {
 	if flow.Decides() && !distinct(flow) {
 		return true
 	}
-	after, whole := flow.Covers(func(s workflows.Step) bool { return s.Kind == workflows.StepApproval })
+	after, whole := flow.Covers(workflows.Step.Reviews)
 	for i, step := range flow.Steps {
 		if (step.Kind == workflows.StepAgent || step.Kind == workflows.StepCheck || step.Kind == workflows.StepParallel) && !after[i].Every {
 			return false

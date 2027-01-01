@@ -132,3 +132,25 @@ func TestEnsureWork(t *testing.T) {
 		t.Errorf("refs left behind: %s", refs)
 	}
 }
+
+// A push makes the branch or brings it up to date, and never drops a commit.
+func TestPush(t *testing.T) {
+	project, remote, work := reviewed(t)
+	w := New()
+	first := gitIn(t, project, "rev-parse", "HEAD")
+	next := commitFile(t, project, "mine.txt", "mine\n")
+	for _, commit := range []string{first, next, next} {
+		if err := w.Push(t.Context(), project, "goworker/t_0001", commit); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitIn(t, remote, "rev-parse", "goworker/t_0001"); got != commit {
+			t.Errorf("remote branch = %s, want %s", got, commit)
+		}
+	}
+	if err := w.Push(t.Context(), project, "feature", next); err == nil || gitIn(t, remote, "rev-parse", "feature") != work.Head {
+		t.Errorf("a branch with other commits: %v", err)
+	}
+	if err := w.Push(t.Context(), project, "a..b", next); err == nil || !strings.Contains(err.Error(), "not a branch name") {
+		t.Errorf("name of the branch: %v", err)
+	}
+}

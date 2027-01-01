@@ -8,6 +8,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
+// Subject names the work of a task in one line.
+func Subject(task tasks.Task) string { return deliverySubject(task) }
+
 // deliverySubject names the work of task in at most 72 characters: by its
 // summary, else by its main text. It is the whole commit message, so the
 // shared history shows no board or task ID; the events link both ways.

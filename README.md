@@ -11,7 +11,9 @@ GoWorkerAI runs coding agents on your Git repositories and lets you decide what 
 3. **Your tests run.** If they fail, the agent tries again.
 4. **A second agent reviews the change**, and can send it back.
 5. **You decide** when the change is risky or the reviewer has doubts. You see the diff first.
-6. **You deliver it** to your branch. Nothing is ever pushed.
+6. **You deliver it** to your branch. Nothing is pushed unless you allow it.
+
+A workflow can also end in [actions](docs/CONFIGURATION.md#actions): merge the work, open a pull request or take it out of draft, send a mail, tell a channel, or use a tool of yours. Each one shows you exactly what it will do and waits for your yes.
 
 For something bigger, write the goal instead: a coordinator splits it into tasks like this one and follows them until it is done.
 

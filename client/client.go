@@ -23,7 +23,7 @@ const (
 	// MaxSubmitTaskBytes limits a task submission request body.
 	MaxSubmitTaskBytes = 128 << 10
 	// MaxDecideApprovalBytes limits an approval decision request body.
-	MaxDecideApprovalBytes = 32 << 10
+	MaxDecideApprovalBytes = 96 << 10
 	// MaxTriggerPasswordBytes limits a request body with the password of a mailbox.
 	MaxTriggerPasswordBytes = 4 << 10
 	// MaxStartTriggerBytes limits a request body that chooses an item.

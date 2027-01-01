@@ -10,8 +10,10 @@ const DecidedByRound = "kept"
 const DecidedByRules = "rules"
 const DecidedByUnknown = "unknown"
 const DecisionApprove = "approve"
+const DecisionDone = "done"
 const DecisionReject = "reject"
 const DecisionRequestChanges = "request_changes"
+const DecisionSkip = "skip"
 const InboxApproval = "approval"
 const InboxAutonomyPaused = "autonomy_paused"
 const InboxBudget = "budget"
@@ -34,7 +36,7 @@ const LogSetup = "setup"
 const LogTool = "tool"
 const MaxChoosePathBytes = 4 << 10
 const MaxCreateTokenBytes = 4 << 10
-const MaxDecideApprovalBytes = 32 << 10
+const MaxDecideApprovalBytes = 96 << 10
 const MaxDeliverTaskBytes = 4 << 10
 const MaxEventWait = 60 * time.Second
 const MaxFunctionBytes = 1 << 20
@@ -95,10 +97,31 @@ type APIError.Stops []string json:""
 type Acceptance struct
 type Acceptance.Accepted bool json:"accepted"
 type Acceptance.Cancelled []string json:"cancelled,omitempty"
+type ActionDone struct
+type ActionDone.Name string json:"name"
+type ActionDone.Result json.RawMessage json:"result,omitempty"
+type ActionDone.Step string json:"step"
+type ActionNext struct
+type ActionNext.Asks string json:"asks"
+type ActionNext.Data map[string]json.RawMessage json:"data,omitempty"
+type ActionNext.From map[string]string json:"from,omitempty"
+type ActionNext.Name string json:"name"
+type ActionNext.Step string json:"step"
+type ActionTarget struct
+type ActionTarget.After string json:"after,omitempty"
+type ActionTarget.Before string json:"before,omitempty"
+type ActionTarget.Branch string json:"branch,omitempty"
+type ActionTarget.Checks string json:"checks,omitempty"
+type ActionTarget.Commit string json:"commit,omitempty"
+type ActionTarget.Protected string json:"protected,omitempty"
+type ActionTarget.Title string json:"title,omitempty"
+type ActionTarget.URL string json:"url,omitempty"
+type ActionTarget.Untested bool json:"untested,omitempty"
 type Actor struct
 type Actor.Kind string json:"kind"
 type Actor.Name string json:"name,omitempty"
 type Approval struct
+type Approval.Action *ApprovalAction json:"action,omitempty"
 type Approval.AttemptID string json:"attempt_id"
 type Approval.ExpiresAt time.Time json:"expires_at"
 type Approval.Feedback string json:"feedback,omitempty"
@@ -113,6 +136,19 @@ type Approval.Step int json:"step"
 type Approval.Subject json.RawMessage json:"subject"
 type Approval.TaskID string json:"task_id"
 type Approval.Verdict string json:"verdict,omitempty"
+type ApprovalAction struct
+type ApprovalAction.About string json:"about,omitempty"
+type ApprovalAction.Data json.RawMessage json:"data"
+type ApprovalAction.Detail string json:"detail,omitempty"
+type ApprovalAction.Done []ActionDone json:"done,omitempty"
+type ApprovalAction.Fixed bool json:"fixed,omitempty"
+type ApprovalAction.Kind string json:"kind"
+type ApprovalAction.Name string json:"name"
+type ApprovalAction.Next []ActionNext json:"next,omitempty"
+type ApprovalAction.Required []string json:"required,omitempty"
+type ApprovalAction.Step string json:"step"
+type ApprovalAction.Target *ActionTarget json:"target,omitempty"
+type ApprovalAction.Why string json:"why"
 type ApprovalList struct
 type ApprovalList.Approvals []Approval json:"approvals"
 type ApprovalRisk struct
@@ -167,6 +203,8 @@ type DecisionReading.Met string json:"met"
 type DecisionReading.Path string json:"path"
 type DecisionReading.Value string json:"value"
 type DecisionRequest struct
+type DecisionRequest.ConfirmProtected string json:"confirm_protected,omitempty"
+type DecisionRequest.Data json.RawMessage json:"data,omitempty"
 type DecisionRequest.Decision Decision json:"decision"
 type DecisionRequest.Feedback string json:"feedback,omitempty"
 type DecisionRequest.Hash string json:"hash"
@@ -315,6 +353,7 @@ type Inbox struct
 type Inbox.Items []InboxItem json:"items"
 type Inbox.Ready []InboxItem json:"ready,omitempty"
 type InboxItem struct
+type InboxItem.Action *ApprovalAction json:"action,omitempty"
 type InboxItem.ApprovalID string json:"approval_id,omitempty"
 type InboxItem.Conflicts []string json:"conflicts,omitempty"
 type InboxItem.Findings string json:"findings,omitempty"

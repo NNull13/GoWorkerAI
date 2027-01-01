@@ -83,6 +83,9 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		if item.Member != "" {
 			line += " by " + item.Member
 		}
+		if item.Action != nil {
+			line += "  to " + cell(item.Action.Name)
+		}
 	case client.InboxPaused:
 		switch {
 		case item.Reason == client.PauseConfigChanged:

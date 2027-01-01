@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/rules"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -33,6 +34,7 @@ const (
 	StepApproval = "approval"
 	StepDecision = "decision"
 	StepTool     = "tool"
+	StepAction   = "action"
 	StepWorkflow = "workflow"
 	StepParallel = "parallel"
 )
@@ -305,11 +307,17 @@ type Step struct {
 	Tool      string               `json:"tool,omitempty" yaml:"tool,omitempty"`
 	With      map[string]StepValue `json:"with,omitempty" yaml:"with,omitempty"`
 	OnFailure string               `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
-	Branches  []ParallelBranch     `json:"branches,omitempty" yaml:"branches,omitempty"`
-	Workflow  string               `json:"workflow,omitempty" yaml:"workflow,omitempty"`
-	Project   string               `json:"project,omitempty" yaml:"project,omitempty"`
-	ForEach   string               `json:"for_each,omitempty" yaml:"for_each,omitempty"`
-	Wait      *bool                `json:"wait,omitempty" yaml:"wait,omitempty"`
+	// Action is the built-in action or the tool that an action step carries out.
+	// Approval says when it asks a person: always, the default, by_rule, which
+	// reads AskWhen, or never.
+	Action   string           `json:"action,omitempty" yaml:"action,omitempty"`
+	Approval string           `json:"approval,omitempty" yaml:"approval,omitempty"`
+	AskWhen  *rules.Set       `json:"ask_when,omitempty" yaml:"ask_when,omitempty"`
+	Branches []ParallelBranch `json:"branches,omitempty" yaml:"branches,omitempty"`
+	Workflow string           `json:"workflow,omitempty" yaml:"workflow,omitempty"`
+	Project  string           `json:"project,omitempty" yaml:"project,omitempty"`
+	ForEach  string           `json:"for_each,omitempty" yaml:"for_each,omitempty"`
+	Wait     *bool            `json:"wait,omitempty" yaml:"wait,omitempty"`
 	// Paths are the ways out of a decision step, and Else the last one.
 	Paths []StepPath `json:"paths,omitempty" yaml:"paths,omitempty"`
 	Else  *StepElse  `json:"else,omitempty" yaml:"else,omitempty"`
@@ -666,6 +674,16 @@ func normalizedSteps(steps []Step) []Step {
 		}
 		if s.Wait != nil {
 			s.Wait = new(*s.Wait)
+		}
+		if s.Approval == workflows.AskAlways {
+			s.Approval = ""
+		}
+		if s.AskWhen != nil {
+			when := rules.Set{Match: s.AskWhen.Match, Rules: slices.Clone(s.AskWhen.Rules)}
+			if when.Match == rules.MatchAll {
+				when.Match = ""
+			}
+			s.AskWhen = &when
 		}
 		s.normalizeBranches()
 		s.normalizePaths()

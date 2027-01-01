@@ -114,14 +114,14 @@ func (s *server) approvalItems(ctx context.Context) ([]client.InboxItem, error) 
 		item.ApprovalID, item.Hash, item.Step = approval.ID, approval.Hash, approval.Step
 		item.Revisions, item.MaxRevisions = approval.Revisions, approval.MaxRevisions
 		review := wireApproval(approval)
-		item.Verdict, item.Findings, item.Risk = review.Verdict, review.Findings, review.Risk
+		item.Verdict, item.Findings, item.Risk, item.Action = review.Verdict, review.Findings, review.Risk, review.Action
 		if review.Risk != nil && review.Risk.Blocked {
 			item.Reason = workflows.RailBlocked
 		}
 		if i := slices.IndexFunc(steps, func(u storage.StepUsage) bool { return u.Step == approval.Step }); i >= 0 {
 			item.StepID, item.Member = steps[i].StepID, steps[i].Member
 		}
-		item.NextActions = approvalActions(task.ID, approval, review.Risk)
+		item.NextActions = approvalActions(task.ID, approval, review.Risk, review.Action)
 		items = append(items, item)
 	}
 	return items, nil
@@ -300,14 +300,23 @@ func taskSummary(raw json.RawMessage) string {
 	return clipText(line)
 }
 
-func approvalActions(taskID string, approval tasks.Approval, risk *client.ApprovalRisk) []string {
+func approvalActions(taskID string, approval tasks.Approval, risk *client.ApprovalRisk, action *client.ApprovalAction) []string {
 	actions := []string{"goworker approve " + taskID}
+	if action != nil && action.Target != nil && action.Target.Protected != "" {
+		actions[0] += " --confirm-protected " + shellBranch(action.Target.Protected)
+	}
 	if risk != nil && risk.Blocked {
 		// Only a person with a written reason can approve over a rails block.
 		actions[0] += ` --reason "..."`
 	}
 	if approval.Revisions < approval.MaxRevisions {
 		actions = append(actions, "goworker request-changes "+taskID+" --feedback -")
+	}
+	if action != nil {
+		if action.Why == tasks.AskUncertain {
+			actions = append(actions, "goworker approve "+taskID+" --done")
+		}
+		actions = append(actions, "goworker approve "+taskID+" --skip")
 	}
 	return append(actions, `goworker reject `+taskID+` --reason "..."`)
 }

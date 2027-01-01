@@ -422,3 +422,80 @@ func TestToolStepRefuses(t *testing.T) {
 		t.Errorf("rails error = %v", err)
 	}
 }
+
+func actionManifest(t *testing.T, steps string) []byte {
+	t.Helper()
+	data := strings.Replace(string(toolStepManifest(t, steps)), `"tools":[`, `"rails":{"git":{"push":"allow"}},"tools":[`, 1)
+	return []byte(strings.Replace(data, `"adapter":"fake"`, `"adapter":"fake","access":"edit"`, 1))
+}
+
+func TestActionStep(t *testing.T) {
+	cat, err := Parse(actionManifest(t, `
+		{"id":"a","type":"agent","profile":"dev"},
+		{"id":"pr","type":"action","action":"open_pull_request","with":{"into":{"value":"develop"},"draft":{"value":true}},"on_failure":"continue"},
+		{"id":"tell","type":"action","action":"send","with":{"to":{"from":"pr.url"}},"approval":"by_rule","ask_when":{"rules":[{"field":"input.many","is":"equals","value":"2"}]}}`), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := cat.Workflows["fix"].Steps
+	if pr := steps[1]; pr.Kind != workflows.StepAction || pr.Tool != workflows.ActionOpenPullRequest || pr.Ask != workflows.AskAlways || !pr.GoOn || !pr.TakesWork() || pr.Output == nil {
+		t.Errorf("step = %+v", pr)
+	}
+	if tell := steps[2]; tell.Ask != workflows.AskByRule || len(tell.AskWhen.Rules) != 1 || tell.TakesWork() || tell.Output == nil {
+		t.Errorf("step = %+v", tell)
+	}
+}
+
+func TestActionStepRefuses(t *testing.T) {
+	const (
+		agent = `{"id":"a","type":"agent","profile":"dev"},`
+		pr    = `{"id":"pr","type":"action","action":"open_pull_request"}`
+		tell  = `{"id":"tell","type":"action","action":"send","with":{"to":{"from":"task.id"}}%s}`
+	)
+	telling := func(more string) string { return fmt.Sprintf(tell, more) }
+	for name, tt := range map[string]struct{ steps, want string }{
+		"no action":              {agent + `{"id":"s","type":"action"}`, "name the built-in action or the tool"},
+		"unknown action":         {agent + `{"id":"s","type":"action","action":"fly"}`, `no built-in action "fly"`},
+		"missing data":           {agent + `{"id":"s","type":"action","action":"ready_pull_request"}`, `say what "pull_request" receives`},
+		"another type":           {agent + `{"id":"s","type":"action","action":"open_pull_request","with":{"draft":{"value":"yes"}}}`, "of type boolean"},
+		"unknown data":           {agent + `{"id":"s","type":"action","action":"merge","with":{"onto":{"value":"x"}}}`, `does not take "onto"`},
+		"unknown approval":       {telling(`,"approval":"sometimes"`), `unknown approval "sometimes"`},
+		"rules without by_rule":  {telling(`,"ask_when":{"rules":[{"field":"input.many","is":"equals","value":"2"}]}`), `ask_when needs approval "by_rule"`},
+		"by_rule without rules":  {telling(`,"approval":"by_rule"`), "needs at least one rule"},
+		"files in a rule":        {telling(`,"approval":"by_rule","ask_when":{"rules":[{"field":"files","is":"matches","value":"*"}]}`), "cannot ask by the changed files"},
+		"unknown field":          {telling(`,"approval":"by_rule","ask_when":{"rules":[{"field":"input.other","is":"equals","value":"b"}]}`), "other"},
+		"changed after":          {agent + pr + `,{"id":"b","type":"agent","profile":"dev"}`, `step "b" can change files after this action`},
+		"action in an agent":     {`{"id":"a","type":"agent","profile":"dev","action":"send"}`, "action is not allowed in agent steps"},
+		"approval in an agent":   {`{"id":"a","type":"agent","profile":"dev","approval":"never"}`, "approval is not allowed in agent steps"},
+		"review over an action":  {agent + telling("") + `,{"id":"r","type":"agent","profile":"dev","output":{"fields":[{"name":"verdict","type":"string","required":true,"max_bytes":9,"enum":["approve","changes"]}]},"rework":{"step":"a","when":{"field":"verdict","equals":"changes"}}}`, "would happen twice"},
+		"tool name of an action": {agent + `{"id":"s","type":"tool","tool":"merge"}`, `no tool "merge"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := Parse(actionManifest(t, tt.steps), testAdapters); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// The rails decide first whether an action can be in a workflow.
+func TestActionStepUnderRails(t *testing.T) {
+	t.Parallel()
+	const pr = `{"id":"a","type":"agent","profile":"dev"},{"id":"pr","type":"action","action":"open_pull_request"}`
+	for _, tt := range []struct{ name, steps, rails, want string }{
+		{"push", pr, `{}`, "rails.git.push: allow"},
+		{"effects", pr, `{"git":{"push":"allow"},"ceilings":{"effects":"deny"}}`, "the rails forbid it"},
+		{"merge stays inside", strings.ReplaceAll(pr, "open_pull_request", "merge"), `{"ceilings":{"effects":"deny"}}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			data := strings.Replace(string(toolStepManifest(t, tt.steps)), `"tools":["send"]`, `"tools":[]`, 1)
+			data = strings.Replace(data, `"tools":[`, `"rails":`+tt.rails+`,"tools":[`, 1)
+			_, _, err := ParseSnapshot([]byte(data), testAdapters)
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
