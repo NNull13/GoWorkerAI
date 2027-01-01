@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -104,9 +105,9 @@ func (b *ClientBackend) DecideApproval(ctx context.Context, d approvalDecision) 
 	}
 	decision := client.DecisionReject
 	if d.Approve {
-		decision = client.DecisionApprove
+		decision = cmp.Or(d.Answer, client.DecisionApprove)
 	}
-	_, err := b.api.Decide(ctx, d.ID, client.DecisionRequest{Decision: decision, Hash: d.Hash, Reason: reason})
+	_, err := b.api.Decide(ctx, d.ID, client.DecisionRequest{Decision: decision, Hash: d.Hash, Reason: reason, Data: d.Data, ConfirmProtected: d.ConfirmProtected})
 	return b.mapError(err)
 }
 

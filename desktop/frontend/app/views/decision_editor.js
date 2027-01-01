@@ -51,7 +51,7 @@ function decisionToEditor(step) {
 function linkRules({ inputs, steps }) {
   const placed = GoWorkerLogic.placedSteps(steps);
   for (const { step } of placed) {
-    for (const rule of (step.paths ?? []).flatMap((path) => path.rules)) {
+    for (const rule of [...(step.paths ?? []), ...(step.askWhen ? [step.askWhen] : [])].flatMap((path) => path.rules)) {
       if (rule.field === GoWorkerLogic.filesField) {
         rule.source = GoWorkerLogic.filesField;
         continue;
@@ -453,7 +453,7 @@ function ruleRow(decision, path, rule, index) {
     const canMiss = Boolean(source?.step && source.sure && !source.field.required);
     // A person can delete the field that the rule reads.
     const known = source || rule.source === GoWorkerLogic.filesField;
-    fillSources(field, sources);
+    fillSources(field, sources, Boolean(decision.paths));
     field.value = rule.asking ? askQuestion : known ? rule.source : "";
     const kind = ruleKind(rule, sources);
     const tests = GoWorkerLogic.ruleTests[kind];
@@ -496,8 +496,8 @@ function ruleRow(decision, path, rule, index) {
 }
 
 // fillSources lists what a rule can look at, in groups. What a task may not have by then shows apart
-// and cannot be chosen.
-function fillSources(select, sources) {
+// and cannot be chosen. Only a decision can look at the files, or ask an agent.
+function fillSources(select, sources, decides) {
   const group = (name, some) => {
     const node = element("optgroup");
     node.label = name;
@@ -515,7 +515,7 @@ function fillSources(select, sources) {
   ].filter(([, some]) => some.length > 0).map(([name, some]) => group(t(name), some));
   const start = option("", t("flow.look"));
   start.disabled = true;
-  select.replaceChildren(start, ...groups, option(GoWorkerLogic.filesField, t("paths.files")), option(askQuestion, t("flow.ask")));
+  select.replaceChildren(start, ...groups, ...(decides ? [option(GoWorkerLogic.filesField, t("paths.files")), option(askQuestion, t("flow.ask"))] : []));
 }
 
 // ruleValue is the control for the value that a rule compares with.
@@ -948,6 +948,7 @@ function copySteps(steps, used, renamed) {
       copy.unknown = renamed.get(step.unknown) ?? "";
       copy.trying = newTry();
     }
+    if (step.askWhen) [copy.askWhen] = copyPaths([step.askWhen], used, renamed);
     if (step.branches) {
       copy.name = decisionName(copy.id);
       copy.branches = step.branches.map((branch) => ({ ...branch, uid: nextEditorUid(), steps: copySteps(branch.steps, used, renamed) }));

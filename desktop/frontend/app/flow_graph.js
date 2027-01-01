@@ -8,7 +8,7 @@
 
 const graphCard = { w: 200, h: 58 };
 const graphZooms = [0.5, 0.65, 0.8, 1, 1.25];
-const newStepKinds = ["agent", "check", "tool", "workflow", "parallel", "approval", "decision"];
+const newStepKinds = ["agent", "check", "tool", "action", "workflow", "parallel", "approval", "decision"];
 const readableZoom = 0.65;
 let graphZoom = 1;
 

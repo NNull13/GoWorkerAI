@@ -58,8 +58,10 @@ type formStep struct {
 	Timeout string `json:"timeout,omitempty"`
 	// Role names the team role of a role step, so the desktop can find the coordinator flow.
 	Role string `json:"role,omitempty"`
-	// Tool and OnFailure let the story of a task show the turn of a tool step.
+	// Tool, Action and OnFailure let the story of a task show the turn of a step
+	// that uses a tool or carries out an action.
 	Tool      string `json:"tool,omitempty"`
+	Action    string `json:"action,omitempty"`
 	OnFailure string `json:"on_failure,omitempty"`
 	// Workflow is the target of a send step.
 	Workflow string `json:"workflow,omitempty"`

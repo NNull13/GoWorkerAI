@@ -133,7 +133,7 @@
   // stepCount is how many turns the workflow of a task has, or 0 when the window does not know it.
   function stepCount(workflows, name) {
     const steps = workflowSteps(workflows, name);
-    return (Array.isArray(steps) ? steps : []).filter((step) => ["agent", "approval", "tool", "workflow", "parallel"].includes(step.type)).length;
+    return (Array.isArray(steps) ? steps : []).filter((step) => ["agent", "approval", "tool", "action", "workflow", "parallel"].includes(step.type)).length;
   }
 
   // timelineRows turns the events of each task into what it did during the last rangeMs, newest
@@ -1493,7 +1493,7 @@
   }
 
   function nextStepId(kind, existingSteps = []) {
-    const base = { agent: "agent", check: "check", approval: "review", decision: "decision", tool: "tool", workflow: "send", parallel: "parallel" }[kind] ?? "step";
+    const base = { agent: "agent", check: "check", approval: "review", decision: "decision", tool: "tool", action: "action", workflow: "send", parallel: "parallel" }[kind] ?? "step";
     const used = new Set();
     if (existingSteps instanceof Set) {
       for (const item of existingSteps) used.add(String(item));
@@ -1573,6 +1573,18 @@
     return leaves(earlier, later, (_, path) => passes(path));
   }
 
+  // reviewsWork reports whether a person sees the changes of the task at an action that takes them
+  // somewhere. The configuration and the editor write such a step with other names.
+  function reviewsWork({ type, action, tool, approval, ask }) {
+    return type === "action" && ["merge", "open_pull_request"].includes(action ?? tool) && (ask ?? approval ?? "always") === "always";
+  }
+
+  // pushAllowed reports whether the rails let a workflow send its branch to the remote, on every project.
+  function pushAllowed(config, projects, workflow) {
+    return (projects ?? []).every((project) => [config?.workflows?.[workflow], config?.projects?.[project], config]
+      .map((level) => level?.rails?.git?.push).find(Boolean) === "allow");
+  }
+
   // missingReviews finds where a task can end with changes that nobody reviewed. path is the one that
   // makes them, null for the steps outside every decision, and steps is the list that ends the task.
   // branch says that the path is a parallel branch, or inside one.
@@ -1583,7 +1595,7 @@
     const walk = (list, path, before, branch = null) => {
       let pending = before;
       for (const step of list) {
-        if (step.type === "approval") {
+        if (step.type === "approval" || reviewsWork(step)) {
           pending = new Set();
         } else if (step.paths) {
           const after = new Set();
@@ -1617,7 +1629,7 @@
   // endsReviewed reports whether every way through the workflow ends with an approval, which a
   // workflow that a coordinator launches needs.
   function endsReviewed(steps) {
-    return missingReviews([{ type: "start" }, ...steps], ({ type }) => type !== "tool").length === 0;
+    return missingReviews([{ type: "start" }, ...steps], ({ type }) => type !== "tool" && type !== "action").length === 0;
   }
 
   // Comparisons that fit what a field holds, the usual one first.
@@ -2058,7 +2070,7 @@
   const stepKnownKeys = new Set([
     "id", "originalId", "type", "profile", "role", "member", "prompt", "from", "of", "paths", "else", "unknown",
     "output", "max_fix_attempts", "maxFixAttempts",
-    "max_revisions", "maxRevisions", "fresh_session", "freshSession", "tool", "with", "on_failure",
+    "max_revisions", "maxRevisions", "fresh_session", "freshSession", "tool", "action", "approval", "ask_when", "with", "on_failure",
     "workflow", "project", "for_each", "wait", "branches",
   ]);
 
@@ -2195,6 +2207,15 @@
         step.tool = item.tool;
         if (Object.keys(item.with ?? {}).length > 0) step.with = deepClone(item.with);
         if (item.on_failure === "continue") step.on_failure = item.on_failure;
+      } else if (type === "action") {
+        step.action = item.action;
+        if (Object.keys(item.with ?? {}).length > 0) step.with = deepClone(item.with);
+        // What says the default stays when someone wrote it.
+        const approval = item.approval ?? prev?.approval ?? "always";
+        if (approval !== "always" || prev?.approval) step.approval = approval;
+        const when = item.ask_when ?? prev?.ask_when;
+        if (approval === "by_rule" && when) step.ask_when = { ...(when.match && when.match !== "all" && { match: when.match }), rules: deepClone(when.rules ?? []) };
+        if (item.on_failure === "continue") step.on_failure = item.on_failure;
       } else if (type === "workflow") {
         // What says the default stays when someone wrote it.
         step.workflow = item.workflow;
@@ -2289,6 +2310,8 @@
     for (const [k, v] of Object.entries(extraWf)) {
       wf[k] = v;
     }
+    // A person allowed it in the editor, for the pull requests of this workflow.
+    if (edit.push === true) wf.rails = { ...wf.rails, git: { ...wf.rails?.git, push: "allow" } };
 
     next.workflows[name] = wf;
     if (Array.isArray(edit.inputs)) followRenamedInputs(next, name, edit.inputs.filter((item) => item.originalName && item.originalName !== item.name));
@@ -2372,7 +2395,7 @@
         return { section: "step", stepIndex, field: "profile", advanced: false };
       }
       const [part, input] = sub.split(/\.(.*)/s);
-      if (["tool", "with", "on_failure"].includes(part)) {
+      if (["tool", "action", "approval", "with", "on_failure"].includes(part) || part.startsWith("ask_when")) {
         return { section: "step", stepIndex, field: "tool", advanced: false, ...(part === "with" && input && { input }) };
       }
       const send = { workflow: "target", for_each: "list", project: "project", wait: "wait" }[sub];
@@ -3660,7 +3683,7 @@
       const data = event.data ?? {};
       const gate = runs.findLast((run) => ["you", "rules"].includes(run.kind));
       const { type } = steps[event.step] ?? {};
-      const tool = type === "tool" ? steps[event.step].tool : "";
+      const tool = type === "tool" ? steps[event.step].tool : type === "action" ? steps[event.step].action : "";
       switch (event.kind) {
         case "member_assigned":
           if (open?.kind === "member" && open.step === event.step) {
@@ -3718,7 +3741,7 @@
             // A tool step that goes on after a failure says so in what it hands over.
             const { ok, error } = parsedObject(data.output);
             start({ who: tool, kind: "tool", step: event.step, reason: firstSentence(error), text: data.output ?? "" }, time);
-            close(time, ok === false && steps[event.step].on_failure === "continue" ? "failed" : "done");
+            close(time, data.skipped ? "stopped" : ok === false && steps[event.step].on_failure === "continue" ? "failed" : "done");
           }
           break;
         case "review_revise":
@@ -3779,15 +3802,16 @@
       runs.push({ who: "you", kind: "you", step: task.step, round, ms: 0, fixes: 0, reason: "", state: "need", start: null, end: null });
     }
     const taken = knownPaths(Array.isArray(workflow) ? workflow : [], task?.step ?? 0, takenPaths({ events }));
-    const next = (task?.step ?? 0) + (open ? 1 : 0);
+    // An action still has to happen after a person approves it.
+    const next = (task?.step ?? 0) + (open && !(open.kind === "you" && steps[task?.step]?.type === "action") ? 1 : 0);
     let at = 0;
     for (const [i, step] of (Array.isArray(workflow) ? workflow : []).entries()) {
       const index = at;
       at += step.type === "agent" && step.check === true ? 2 : 1;
-      if (index < next || !["agent", "approval", "tool", "workflow", "parallel"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
+      if (index < next || !["agent", "approval", "tool", "action", "workflow", "parallel"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
       const you = step.type === "approval";
-      if (["tool", "workflow", "parallel"].includes(step.type)) {
-        runs.push({ who: step.tool ?? targetOf(step), kind: step.type, step: index, round, ms: 0, fixes: 0, reason: "", state: task.status === "running" && index === task.step ? "live" : "todo", start: null, end: null });
+      if (["tool", "action", "workflow", "parallel"].includes(step.type)) {
+        runs.push({ who: step.tool ?? step.action ?? targetOf(step), kind: step.type === "action" ? "tool" : step.type, step: index, round, ms: 0, fixes: 0, reason: "", state: task.status === "running" && index === task.step ? "live" : "todo", start: null, end: null });
         continue;
       }
       runs.push({
@@ -5066,6 +5090,7 @@
     alwaysBefore,
     canBefore,
     missingReviews,
+    pushAllowed,
     ruleTests,
     maxDecisionDepth,
     maxPaths,

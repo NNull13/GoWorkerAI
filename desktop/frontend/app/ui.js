@@ -384,6 +384,11 @@ function build(tag, attributes = {}, ...children) {
   return node;
 }
 
+// actionName is how a person reads an action: the ones that GoWorkerAI brings have a name, and a tool its own.
+function actionName(name) {
+  return has(`action.name.${name}`) ? t(`action.name.${name}`) : name;
+}
+
 function buildButton(className, text, onclick, attributes = {}) {
   return build("button", { type: "button", className, onclick, ...attributes }, text);
 }

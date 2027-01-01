@@ -3,10 +3,14 @@
 const decisionModes = {
   approve: { required: false, confirm: "decision.confirm_approve", label: "decision.label_approve", prompt: "decision.prompt_approve", tone: "action-primary" },
   changes: { required: true, confirm: "decision.confirm_changes", label: "decision.label_changes", prompt: "decision.prompt_changes", tone: "action-primary" },
+  skip: { required: false, confirm: "action.skip", label: "decision.label_approve", prompt: "action.skip_prompt", tone: "action-primary" },
+  done: { required: false, confirm: "action.happened", label: "decision.label_approve", prompt: "action.happened_prompt", tone: "action-primary" },
   reject: { required: true, confirm: "decision.confirm_reject", label: "decision.label_reject", prompt: "decision.prompt_reject", tone: "action-danger" },
 };
 const maxFeedbackLength = 8192;
 let decisionMode = null;
+// The corrections to the data of the action on screen, by the name of the field.
+let actionEdits = {};
 // The next approval opens by itself, so a key that was meant for the last one waits a moment.
 const settleMs = 600;
 let decisionsFrom = 0;
@@ -21,7 +25,8 @@ function decisionKey({ id, hash }) {
 
 function keepDecision(approval) {
   const text = $("decision-text")?.value ?? "";
-  const draft = decisionMode && text.trim() ? { mode: decisionMode, text } : undefined;
+  const words = decisionMode && text.trim() ? { mode: decisionMode, text } : undefined;
+  const draft = Object.keys(actionEdits).length ? { ...words, edits: actionEdits } : words;
   storeDrafts(decisionDraftsKey, { ...storedDrafts(decisionDraftsKey), [decisionKey(approval)]: draft });
 }
 
@@ -35,6 +40,7 @@ function renderApproval(approval) {
   const sameApproval = previous?.id === approval?.id && previous?.hash === approval?.hash && previous?.state === approval?.state;
   const draft = decisionMode && sameApproval ? { mode: decisionMode, text: $("decision-text")?.value ?? "" }
     : approval && storedDrafts(decisionDraftsKey)[decisionKey(approval)];
+  if (!sameApproval) actionEdits = (approval && storedDrafts(decisionDraftsKey)[decisionKey(approval)]?.edits) || {};
   decisionMode = null;
   const detail = $("approval-detail");
   const panel = $("decision-panel");
@@ -73,7 +79,7 @@ function renderApproval(approval) {
   if (approval.state === "pending") {
     panel.hidden = false;
     buildDecisionPanel(panel, approval);
-    if (draft) {
+    if (draft?.mode) {
       $("decision-text").value = draft.text;
       openDecisionMode(draft.mode, false);
     }
@@ -90,7 +96,8 @@ function buildDecisionPanel(panel, approval) {
   const canRequestChanges = GoWorkerLogic.canRequestChanges(approval);
   const head = element("div", "decision-head");
   const copy = element("div", "decision-head-copy");
-  const title = element("h3", "decision-title", t("decision.title"));
+  const { action } = approval;
+  const title = element("h3", "decision-title", action ? actionName(action.name) : t("decision.title"));
   title.id = "decision-title";
   const meta = element("span", "decision-meta");
   meta.append(t("approvals.expires"), " ", timestamp(approval.expires_at));
@@ -101,18 +108,23 @@ function buildDecisionPanel(panel, approval) {
   head.append(copy);
 
   const actions = element("div", "decision-actions");
-  const make = (mode, labelKey, className, hotkey) => {
+  const make = (mode, label, className, hotkey) => {
     const button = element("button", `action-button ${className}`);
     button.type = "button";
     button.dataset.mode = mode;
-    button.append(t(labelKey), " ", element("kbd", "", hotkey));
-    button.setAttribute("aria-keyshortcuts", hotkey.toLowerCase());
+    button.append(label);
+    if (hotkey) {
+      button.append(" ", element("kbd", "", hotkey));
+      button.setAttribute("aria-keyshortcuts", hotkey.toLowerCase());
+    }
     button.onclick = () => openDecisionMode(mode);
     actions.append(button);
   };
-  make("approve", "approvals.approve", "action-primary", "A");
-  if (canRequestChanges) make("changes", "approvals.request_changes", "", "C");
-  make("reject", "approvals.reject", "action-danger", "R");
+  make("approve", action ? actionVerb(action) : t("approvals.approve"), "action-primary", "A");
+  if (action?.why === "uncertain") make("done", t("action.happened"), "");
+  if (action) make("skip", t("action.skip"), "");
+  if (canRequestChanges) make("changes", t("approvals.request_changes"), "", "C");
+  make("reject", t("approvals.reject"), "action-danger", "R");
 
   const form = element("div", "decision-form");
   form.id = "decision-form";
@@ -137,7 +149,7 @@ function buildDecisionPanel(panel, approval) {
   const cancel = element("button", "action-button", t("decision.cancel"));
   cancel.type = "button";
   row.append(confirm, cancel);
-  form.append(prompt, label, text, error, row);
+  form.append(prompt, ...(action?.target?.protected ? [protectedField(action.target.protected)] : []), label, text, error, row);
 
   confirm.onclick = () => submitDecision(approval);
   cancel.onclick = () => closeDecisionMode();
@@ -158,6 +170,12 @@ function buildDecisionPanel(panel, approval) {
   });
   head.append(actions);
   panel.append(head);
+  if (action) {
+    panel.append(actionPanel(action, () => {
+      clearDecisionError();
+      keepDecision(approval);
+    }));
+  }
   if (approval.max_revisions > 0 && !canRequestChanges) {
     const canStartOver = task && GoWorkerLogic.canRetry({ ...task, status: "rejected" });
     const message = canStartOver ? t("approvals.revisions_retry", { retry: t("task.retry") }) : t("errors.REVISION_LIMIT");
@@ -213,15 +231,19 @@ function openDecisionMode(mode, focus = true) {
   const form = $("decision-form");
   if (!config || !form || activeApproval?.state !== "pending" || Date.now() < decisionsFrom) return;
   if (mode === "changes" && !GoWorkerLogic.canRequestChanges(activeApproval)) return;
+  const { action } = activeApproval;
+  if ((mode === "skip" && !action) || (mode === "done" && action?.why !== "uncertain")) return;
   decisionMode = mode;
   keepDecision(activeApproval);
   clearDecisionError();
   form.hidden = false;
-  $("decision-prompt").textContent = t(config.prompt);
+  const acts = action && mode === "approve";
+  $("decision-prompt").textContent = t(acts ? "action.prompt" : config.prompt);
+  if (action?.target?.protected) document.querySelector("#decision-form .action-protected").hidden = !acts;
   $("decision-label").textContent = t(config.label);
   const confirm = $("decision-confirm");
   confirm.className = `action-button ${config.tone}`;
-  confirm.textContent = t(config.confirm);
+  confirm.textContent = acts ? actionVerb(action) : t(config.confirm);
   for (const button of document.querySelectorAll("#decision-panel .decision-actions button")) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   }
@@ -252,9 +274,21 @@ async function submitDecision(approval) {
     text.focus();
     return;
   }
+  const { action } = approval;
+  let act = {};
+  if (action && decisionMode === "approve") {
+    const missing = missingData(action), branch = action.target?.protected;
+    const typed = branch ? $("action-protected").value.trim() : "";
+    if (missing) return showDecisionError(t("action.missing", { name: missing }));
+    if (branch && typed !== branch) return showDecisionError(t("action.protected", { branch }));
+    act = { data: actionData(action), ...(branch && { confirm_protected: typed }) };
+  }
   const base = `./approvals/${encodeURIComponent(approval.id)}`;
+  const approved = (more) => [base, { approve: true, hash: approval.hash, reason: value, ...more }, t("approvals.approved", { id: approvalTitle(approval) })];
   const [url, body, done] = {
-    approve: [base, { approve: true, hash: approval.hash, reason: value }, t("approvals.approved", { id: approvalTitle(approval) })],
+    approve: approved(act),
+    skip: approved({ answer: "skip" }),
+    done: approved({ answer: "done" }),
     reject: [base, { approve: false, hash: approval.hash, reason: value }, t("approvals.rejected", { id: approvalTitle(approval) })],
     changes: [`${base}/request-changes`, { hash: approval.hash, feedback: value }, t("approvals.changes_sent", { id: approvalTitle(approval) })],
   }[decisionMode];

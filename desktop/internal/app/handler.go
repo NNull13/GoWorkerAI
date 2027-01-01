@@ -85,6 +85,8 @@ type approval struct {
 	Findings string `json:"findings,omitempty"`
 	// Risk is why the risk gate left the approval to a person.
 	Risk *client.ApprovalRisk `json:"risk,omitempty"`
+	// Action is what approving carries out, or nil when the task only goes on.
+	Action *client.ApprovalAction `json:"action,omitempty"`
 }
 
 type approvalDecision struct {
@@ -92,6 +94,11 @@ type approvalDecision struct {
 	Approve bool   `json:"approve"`
 	Hash    string `json:"hash"`
 	Reason  string `json:"reason,omitempty"`
+	// Answer is empty to approve the action, skip to go on without it, or done
+	// when it already happened. Data and ConfirmProtected go with the first.
+	Answer           client.Decision `json:"answer,omitempty"`
+	Data             json.RawMessage `json:"data,omitempty"`
+	ConfirmProtected string          `json:"confirm_protected,omitempty"`
 }
 
 type requestChangesInput struct {
@@ -344,7 +351,7 @@ func handleTaskViews(mux *http.ServeMux, data backend, copyText func(string) boo
 func handleApprovals(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("POST /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var decision approvalDecision
-		if !decodeJSON(w, r, &decision, 32<<10) {
+		if !decodeJSON(w, r, &decision, client.MaxDecideApprovalBytes) {
 			return
 		}
 		decision.ID = r.PathValue("id")

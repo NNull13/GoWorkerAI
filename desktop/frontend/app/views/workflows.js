@@ -3,7 +3,7 @@
 let workflowUidCounter = 1;
 let choosingTemplate = false;
 
-const editorStepTypes = ["agent", "check", "tool", "workflow", "parallel", "approval", "decision"];
+const editorStepTypes = ["agent", "check", "tool", "action", "workflow", "parallel", "approval", "decision"];
 // A workflow with more steps than these opens with its paths folded.
 const longWorkflow = 8;
 const maxListItems = 50;
@@ -104,6 +104,7 @@ function stepKindLabel(type) {
   if (type === "approval") return t("workflows.step.kind.approval");
   if (type === "decision") return t("workflows.step.kind.decision");
   if (type === "tool") return t("workflows.step.kind.tool");
+  if (type === "action") return t("workflows.step.kind.action");
   if (type === "workflow") return t("workflows.step.kind.workflow");
   if (type === "parallel") return t("workflows.step.kind.parallel");
   return type || "step";
@@ -323,6 +324,7 @@ function flowSentence(steps, displayMap) {
     if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
     if (step.type === "parallel") return t("flow.map.decision", { decision: stepKindLabel("parallel"), paths: joinNames((step.branches ?? []).map(pathName)) });
     if (step.type === "tool") return step.tool || stepKindLabel("tool");
+    if (step.type === "action") return step.action ? actionName(step.action) : stepKindLabel("action");
     if (step.type === "workflow") return sendWords(step.workflow, step.for_each);
     if (step.type !== "agent") return stepKindLabel(step.type);
     return (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile || stepKindLabel("agent");
@@ -406,7 +408,7 @@ function stepToEditorStep(step) {
     } : null,
     revise: step?.revise ?? "",
     ...(type === "decision" && decisionToEditor(step)),
-    ...(type === "tool" && toolToEditor(step)),
+    ...(["tool", "action"].includes(type) && toolToEditor(step)),
     ...(type === "workflow" && sendToEditor(step)),
     ...(type === "parallel" && parallelToEditor(step)),
   };
@@ -742,7 +744,7 @@ function renderStepRefsCheckboxes(candidates, selectedIds, onToggle) {
       labelEl.classList.toggle("is-checked", box.checked);
       onToggle(item.id, box.checked);
     });
-    labelEl.append(box, element("span", "", ["agent", "tool", "workflow", "parallel"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
+    labelEl.append(box, element("span", "", ["agent", "tool", "action", "workflow", "parallel"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
     labelEl.title = item.id;
     wrap.append(labelEl);
   }
@@ -831,6 +833,7 @@ function stepSentence(step) {
   }
   if (step.type === "check") return [stepKindLabel("check"), t("workflows.step.check_note")];
   if (step.type === "tool") return [step.tool || stepKindLabel("tool"), toolOfStep(step)?.text || t(step.tool ? "tool_step.gone" : "tool_step.required", { name: step.tool })];
+  if (step.type === "action") return step.tool ? [actionName(step.tool), t(`action.ask_short.${step.ask}`)] : [stepKindLabel("action"), t("action.required")];
   if (step.type === "workflow") return sendCard(step);
   if (step.type === "approval") {
     return [stepKindLabel("approval"), step.of.length ? t("flow.step.reviews", { steps: joinNames(step.of) }) : t("workflows.step.of_required")];
@@ -882,7 +885,7 @@ function stepCard(stepObj, list, index, branches) {
   const body = element("div", "step-card-body");
   if (stepObj.type === "agent") body.append(...agentStepFields(stepObj));
   else if (stepObj.type === "check") body.append(element("p", "step-check-note", t("workflows.step.check_note")));
-  else if (stepObj.type === "tool") body.append(...toolStepFields(stepObj));
+  else if (usesTool(stepObj)) body.append(...toolStepFields(stepObj));
   else if (stepObj.type === "workflow") body.append(...sendStepFields(stepObj));
   else if (stepObj.type === "parallel") body.append(...parallelFields(stepObj, branches));
   else if (stepObj.type === "approval") body.append(...approvalStepFields(stepObj));
@@ -1087,7 +1090,7 @@ function moreOptions(stepObj) {
 
 function approvalStepFields(stepObj) {
   const candidates = earlierSteps(stepObj).filter(
-    (e) => e.near && ["agent", "check", "tool", "workflow", "parallel"].includes(e.type) || stepObj.of.includes(e.id),
+    (e) => e.near && ["agent", "check", "tool", "action", "workflow", "parallel"].includes(e.type) || stepObj.of.includes(e.id),
   );
   const checks = renderStepRefsCheckboxes(candidates, stepObj.of, (refId, checked) => {
     const set = new Set(stepObj.of);
@@ -1229,6 +1232,7 @@ function addStep(type, list, index = list.length) {
   list.splice(index, 0, step);
   workflowEditorState.open = step.uid;
   if (type === "tool") Object.assign(step, { tool: "", with: {}, goOn: false });
+  if (type === "action") Object.assign(step, toolToEditor({ type }));
   if (type === "workflow") Object.assign(step, sendToEditor({}));
   if (type === "parallel") Object.assign(step, newParallel());
   if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.near && ["agent", "parallel"].includes(earlier.type)).map(({ id }) => id);
@@ -1255,7 +1259,7 @@ function editorStateToEditPayload(state, forPreview = false) {
 
   const stepPayload = (s) => {
     if (s.type === "decision") return decisionPayload(s, stepPayload);
-    if (s.type === "tool") return toolStepPayload(s);
+    if (usesTool(s)) return toolStepPayload(s);
     if (s.type === "workflow") return sendStepPayload(s);
     if (s.type === "parallel") return parallelPayload(s, stepPayload);
     if (s.type === "check") {
@@ -1302,6 +1306,7 @@ function editorStateToEditPayload(state, forPreview = false) {
     inputs,
     starts_from: state.inputs.find(({ uid }) => uid === state.startsFrom)?.name.trim() ?? "",
     steps: state.steps.map(stepPayload),
+    ...(state.push && { push: true }),
   };
 }
 
@@ -1583,7 +1588,7 @@ function validateWorkflowFormBeforePublish() {
         showStepCardError(place, "of", t("workflows.step.of_sure"));
         return false;
       }
-    } else if (step.type === "tool" && toolStepProblem(step)) {
+    } else if (usesTool(step) && toolStepProblem(step)) {
       showStepCardError(place, "tool", toolStepProblem(step));
       return false;
     } else if (step.type === "workflow" && sendStepProblem(step)) {

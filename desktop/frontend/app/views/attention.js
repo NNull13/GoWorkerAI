@@ -149,6 +149,7 @@ function approvalFacts(row) {
   const reviewer = GoWorkerLogic.approvalReviewer(task, approval ?? row.item, currentSnapshot.workflows, taskEvents.get(row.taskId) ?? []);
   const changes = approvalChanges.get(row.item.approval_id);
   return [
+    approval?.action && actionName(approval.action.name),
     reviewer && t("cockpit.decision.reviewed", { reviewer }),
     changes && changes.hash === row.item.hash && tn("review.files", changes),
   ].filter(Boolean).join(" · ");
