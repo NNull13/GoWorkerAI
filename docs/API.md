@@ -419,7 +419,7 @@ chosen `model` when one exists, and the earliest `resume_at`.
 
 Hub events have `task_id: null`. They are `config_published`, with `data.revision`; `hub_paused`, with `data.source` (`operator` or `recovery`) and `data.reason`; `hub_resumed` and `resume_forced`, with `data: {}`; and `token_created` and `token_revoked`, with `data.name`.
 
-The agent observation kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `agent_file_change`, `agent_usage`, `agent_error`, and `agent_session`. Their `data` contains `attempt_id` and `step_id` plus fields for the observation. `agent_note` has `data.text`, the note an agent wrote through `POST /agent/v1/notes`. `agent_followup` has `child_id` and `source`, and records a task that an agent step launched. `broker_call` records a tool call through the broker.
+The agent observation kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `agent_file_change`, `agent_usage`, `agent_error`, and `agent_session`. Their `data` contains `attempt_id` and `step_id` plus fields for the observation. `agent_note` has `data.text`, the note an agent wrote through `POST /agent/v1/notes`. `agent_followup` has `child_id` and `source`, and records a task that an agent step launched. `broker_call` records a tool call through the broker, with `acts` when the tool ran and can send, publish, pay or delete something.
 
 | Kind | Additional data fields |
 | --- | --- |

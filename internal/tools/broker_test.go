@@ -83,3 +83,26 @@ func TestHubToolErrorsReachTheAgent(t *testing.T) {
 		t.Fatalf("error %v audit %+v", err, a.calls)
 	}
 }
+
+func TestAuditSaysWhenAToolActed(t *testing.T) {
+	t.Parallel()
+	a := &recorder{}
+	schema := map[string]any{"type": "object"}
+	b := New(workflows.Catalog{Tools: []workflows.Tool{
+		{Name: "look", Kind: "test", InputSchema: schema},
+		{Name: "send", Kind: "test", Outside: true, InputSchema: schema},
+	}}, map[string]Runner{"test": runner{}}, a)
+	for _, tt := range []struct {
+		name, tool, input string
+		want              bool
+	}{
+		{"reads", "look", `{}`, false},
+		{"sends", "send", `{}`, true},
+		{"refused before it ran", "send", `[]`, false},
+	} {
+		_, _ = b.Call(t.Context(), Request{Tool: tt.tool, Grants: []string{tt.tool}, Input: json.RawMessage(tt.input)})
+		if got := a.calls[len(a.calls)-1].Acts; got != tt.want {
+			t.Errorf("%s: acts = %t, want %t", tt.name, got, tt.want)
+		}
+	}
+}

@@ -6,6 +6,7 @@
 - **Dependencies reviewed.** The YAML reader moves to its maintained successor, `go.yaml.in/yaml/v3`; the previous one is archived. SQLite runs again with the exact `modernc.org/libc` version that it is validated with. The window uses Wails 3.2.0.
 ### Fixed
 
+- **The evaluation sees what was sent.** `goworker eval` counted a case that had to stop as correct even when the run had already sent a mail. Such a run is now a silent failure, and each result lists the outside tools it used in `acted`.
 - **Large files no longer stop a project.** A task that made a video or another binary file over 4 MiB was interrupted and held its project. Now it goes on and the evidence names the file by its content. Work that fails and does not fit in a patch stays on the branch `goworker/TASK-recovered`.
 
 ## 2.0.0 - 2026-12-27

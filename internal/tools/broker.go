@@ -50,6 +50,9 @@ type Call struct {
 	Result      string `json:"result"`
 	DurationMS  int64  `json:"duration_ms"`
 	Truncated   bool   `json:"truncated"`
+	// Acts says that the tool can send, publish, pay or delete something, and
+	// that it ran.
+	Acts bool `json:"acts,omitempty"`
 }
 
 // Auditor persists one call record.
@@ -92,11 +95,12 @@ func New(catalog workflows.Catalog, runners map[string]Runner, audit Auditor) *B
 func (b *Broker) Call(ctx context.Context, req Request) (result Result, err error) {
 	start := time.Now()
 	status := "error"
+	acts := false
 	defer func() {
 		result.Duration = time.Since(start)
 		if b.audit != nil {
 			sum := sha256.Sum256(req.Input)
-			aerr := b.audit.Record(context.WithoutCancel(ctx), req.TaskID, Call{Member: req.Member, Tool: req.Tool, InputSHA256: hex.EncodeToString(sum[:]), Result: status, DurationMS: result.Duration.Milliseconds(), Truncated: result.Truncated})
+			aerr := b.audit.Record(context.WithoutCancel(ctx), req.TaskID, Call{Member: req.Member, Tool: req.Tool, InputSHA256: hex.EncodeToString(sum[:]), Result: status, DurationMS: result.Duration.Milliseconds(), Truncated: result.Truncated, Acts: acts})
 			if aerr != nil {
 				err = errors.Join(err, errors.New("tool audit failed"))
 			}
@@ -146,6 +150,7 @@ func (b *Broker) Call(ctx context.Context, req Request) (result Result, err erro
 		callctx, cancel = context.WithTimeout(ctx, def.Timeout)
 	}
 	defer cancel()
+	acts = def.Acts()
 	result.Output, result.Truncated, err = runner.Run(callctx, req.TaskID, def, suffix, req.Input)
 	if len(result.Output) > MaxOutput {
 		result.Output = result.Output[:MaxOutput]
