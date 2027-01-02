@@ -28,6 +28,7 @@
 - **A retry keeps your corrections.** When an action failed after you corrected its data, the next try went back to the first values and could send the wrong ones. Now it shows and sends the last ones you approved, also after a restart. It asks again if the work or the target changed.
 - **The whole message on a phone.** The text of an action that waits for your approval uses the whole width and is as tall as what it says, also while you correct it.
 - **Agents answer in your language.** Without `language` in the configuration, every agent was told to write in English, also to answer a customer who wrote in Spanish. Now they use the language of the request. Set `en` or `es` to fix one.
+- **Tools says who uses each one.** A tool used by an action of a workflow showed "Nobody uses it" and could be deleted. Now **Tools** names the workflow, and the tool cannot be deleted or turned off while it is in use.
 
 ## 2.0.0 - 2026-12-27
 

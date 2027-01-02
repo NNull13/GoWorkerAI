@@ -76,3 +76,76 @@ assert.equal(run('freeToolName("linter")'), "linter_2");
 assert.equal(run('freeToolName("new")'), "new");
 `, "logic.js", "app/ui.js", "app/views/connections.js", "app/views/tools.js")
 }
+
+// A workflow uses a tool in a tool step or in an action step, also inside a path or a branch. The list
+// names it, and the tool cannot be renamed, deleted, turned off or removed while it is in use.
+func TestToolUsesInWorkflows(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+const act = (id, action) => ({ id, type: "action", action });
+const decision = (...steps) => ({ id: "route", type: "decision", paths: [{ name: "a", steps }, { name: "b", steps: [] }] });
+const parallel = (...steps) => ({ id: "both", type: "parallel", branches: [{ name: "x", steps: [] }, { name: "y", steps }] });
+const dialogs = [];
+Object.assign(context, {
+  currentConfig: {
+    tools: [{ name: "tax", kind: "code" }, { name: "mail", kind: "mail" }],
+    team: { ann: { profile: "ann" } }, profiles: { ann: { tools: ["tax"] } },
+    workflows: {
+      tooled: { steps: [{ id: "s", type: "tool", tool: "tax" }] },
+      acting: { steps: [act("s", "tax"), act("again", "tax")] },
+      deciding: { steps: [decision(act("s", "tax"))] },
+      branching: { steps: [parallel(act("s", "tax"))] },
+      nested: { steps: [parallel(decision(act("s", "mail")))] },
+      landing: { steps: [act("s", "merge")] },
+    },
+  },
+  GoWorkerLogic: require(process.argv[1]), icon: (name) => ({ name }), joinNames: (names) => names.join(", "),
+});
+load(context, ...process.argv.slice(2));
+context.openFlowDialog = (dialog) => dialogs.push(dialog);
+const uses = (name) => JSON.parse(vm.runInContext("JSON.stringify(toolUses(" + JSON.stringify(name) + "))", context));
+assert.deepEqual(uses("tax"), [["member", "ann"], ["workflow", "tooled"], ["workflow", "acting"], ["workflow", "deciding"], ["workflow", "branching"]]);
+assert.deepEqual(uses("mail"), [["workflow", "nested"]]);
+assert.deepEqual(uses("merge"), [], "a built-in action is not a tool with its name");
+assert.deepEqual(uses("gone"), []);
+const words = context.toolRow({ name: "mail", tool: { kind: "mail" }, on: true }).children[0].children[1];
+assert.equal(words.children.at(-1).children[0], 'tools.used{"who":"nested"}');
+
+// Only action steps are left. Deleting the tool or turning it off says where it is, and takes nothing out.
+delete context.currentConfig.team;
+delete context.currentConfig.workflows.tooled;
+$("tool-menu").querySelector = () => null;
+$("tool-panel").querySelector = () => null;
+vm.runInContext('initToolEditor(); toolEditor = { fn: { name: "tax", published: true } }; askDeleteTool();', context);
+$("tool-turn-off").listeners.click();
+assert.equal(dialogs.length, 2);
+for (const { title, text, actions } of dialogs) {
+  assert.equal(title, 'tools.in_use.title{"name":"tax"}');
+  assert.equal(text, 'tools.in_use.text{"places":"acting (tools.uses.workflow), deciding (tools.uses.workflow), branching (tools.uses.workflow)"}');
+  assert.equal(actions.length, 0);
+}
+
+// A connection cannot be removed either.
+vm.runInContext('connectionForm = { tool: { name: "mail", kind: "mail" } }; removeConnection();', context);
+assert.equal(dialogs.length, 2);
+assert.equal($("connection-error").textContent, 'tools.in_use.text{"places":"nested"}');
+
+// A tool that nobody uses gets the question.
+vm.runInContext('toolEditor.fn.name = "free"; askDeleteTool();', context);
+assert.equal(dialogs[2].title, 'tools.delete.title{"name":"free"}');
+
+// A draft with references in the configuration also keeps its name.
+context.saveTool = () => assert.fail("renaming a tool in use must never save a new name");
+vm.runInContext('toolEditor.fn = { name: "tax", published: false };', context);
+$("tool-name").value = "new_tax";
+$("tool-name").listeners.change();
+vm.runInContext("toolEditor.renaming", context).then((renamed) => {
+  assert.equal(renamed, false);
+  assert.equal($("tool-name").value, "tax");
+  assert.equal(dialogs.length, 4);
+  assert.equal(dialogs[3].title, dialogs[0].title);
+  assert.equal(dialogs[3].text, dialogs[0].text);
+});
+`, "logic.js", "app/ui.js", "app/views/connections.js", "app/views/tool_step.js", "app/views/tools.js", "app/views/tool_editor.js")
+}
