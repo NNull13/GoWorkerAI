@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Triggers, step by step.** A [new guide](docs/TRIGGERS.md) connects each kind of trigger from the window: schedules, commits, GitHub, Gmail, iCloud and other mail, other workflows, and requests from other programs. It says how to get the app password of Gmail, and what to check when a trigger does not start.
+
+## Unreleased
+
 ### Added
 
 - **Workflows end in actions.** A new step merges the work, opens a pull request, takes one out of draft, or uses a mail, a webhook or a tool of yours. Put several in a row, such as open a pull request and tell a channel.

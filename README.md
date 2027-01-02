@@ -15,6 +15,8 @@ GoWorkerAI runs coding agents on your Git repositories and lets you decide what 
 
 A workflow can also end in [actions](docs/CONFIGURATION.md#actions): merge the work, open a pull request or take it out of draft, send a mail, tell a channel, or use a tool of yours. Each one shows you exactly what it will do and waits for your yes.
 
+A workflow can also start by itself: on a schedule, with new commits, a GitHub issue, a pull request or a mail, or when another program asks. [Connect a trigger](docs/TRIGGERS.md) goes step by step, Gmail included.
+
 For something bigger, write the goal instead: a coordinator splits it into tasks like this one and follows them until it is done.
 
 Work goes on in the background when you close the window, and after a restart, a crash or a power cut it continues from the step it was in.
@@ -121,6 +123,7 @@ To use it:
 | --- | --- |
 | [Desktop](desktop/README.md) | The window |
 | [Operating](docs/OPERATING.md) | The terminal: from submission to delivery, pauses, recovery |
+| [Triggers](docs/TRIGGERS.md) | Step by step: schedules, commits, GitHub, Gmail and other mail, requests from other programs |
 | [Configuration](docs/CONFIGURATION.md#common-changes) | The usual changes to `goworker.yaml`, and then every field |
 | [Examples](examples/README.md) | Complete manifests to copy |
 | [Security](docs/SECURITY.md) | What agents can reach, and the remaining risk |
