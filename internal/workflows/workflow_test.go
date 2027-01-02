@@ -92,3 +92,32 @@ func TestValidateAnswerCountsTheStoredSize(t *testing.T) {
 		}
 	}
 }
+
+func TestResultStep(t *testing.T) {
+	t.Parallel()
+	agent := func(id string) Step { return Step{ID: id, Kind: StepAgent} }
+	review := agent("review")
+	review.Rework = &Rework{}
+	approval := Step{ID: "ok", Kind: StepApproval, Judge: "judge"}
+	for _, tt := range []struct {
+		name   string
+		steps  []Step
+		ran    []string
+		want   string
+		wantOK bool
+	}{
+		{"the last that works", []Step{agent("plan"), agent("write"), {ID: "test", Kind: StepCheck}}, []string{"plan", "write", "test"}, "write", true},
+		{"one that did not run", []Step{agent("plan"), agent("write")}, []string{"plan"}, "plan", true},
+		{"not who judges", []Step{agent("write"), review, agent("judge"), approval}, []string{"write", "review", "judge", "ok"}, "write", true},
+		{"a judge alone", []Step{review}, []string{"review"}, "review", true},
+		{"nothing ran", []Step{agent("write")}, nil, "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := Workflow{Steps: tt.steps}.ResultStep(func(step Step) bool { return slices.Contains(tt.ran, step.ID) })
+			if got.ID != tt.want || ok != tt.wantOK {
+				t.Errorf("ResultStep() = %q, %t, want %q, %t", got.ID, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}

@@ -5,6 +5,9 @@
 ### Added
 
 - **Triggers, step by step.** A [new guide](docs/TRIGGERS.md) connects each kind of trigger from the window: schedules, commits, GitHub, Gmail, iCloud and other mail, other workflows, and requests from other programs. It says how to get the app password of Gmail, and what to check when a trigger does not start.
+- **Other agents can use your team.** `goworker workflows`, or the `workflows_list` tool, says what each workflow is for, what it asks for and what it gives back. `goworker result`, or `task_result`, has the answer of a task with its files and links. The API has `GET /workflows` and `GET /tasks/{id}/result`.
+- **An agent can ask.** With **Ask when something is missing** (`asks: true`) a task stops with a question in place of guessing. You answer in the window or with `goworker answer`, or the agent that asked for the work answers with `task_answer`, and the task goes on.
+- **Descriptions** of a workflow and of its inputs, in the editor and the configuration. People see them in **New task**.
 - **Workflows end in actions.** A new step merges the work, opens a pull request, takes one out of draft, or uses a mail, a webhook or a tool of yours. Put several in a row, such as open a pull request and tell a channel.
 - **You approve exactly what will happen.** The approval of an action shows its data and what it changes. Correct the data, go on without it, or say no. It can also ask only when a rule is met, or never.
 - **Only what failed is tried again.** When one of several actions fails, the task waits and asks about that one. What was done is not repeated.

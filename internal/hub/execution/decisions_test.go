@@ -939,3 +939,124 @@ var (
 	}}}
 	okStep = workflows.Step{ID: "ok", Kind: workflows.StepApproval, Of: []string{"classify"}}
 )
+
+const asksForOrder = "I looked at the mail.\n```json\n{\"status\":\"needs_answer\",\"question\":\"Which order is it?\"}\n```"
+
+func askingStep(id string) workflows.Step {
+	step := editStep(id)
+	step.Asks = true
+	return step
+}
+
+func TestQuestionOfAnAgentWaitsForItsAnswer(t *testing.T) {
+	h := startDecisions(t, &decisionAgents{answers: map[string][]string{"write": {asksForOrder, "Order 812 ships today."}}}, askingStep("write"), editStep("tell"))
+	ctx := t.Context()
+	first := h.submit()
+	paused := h.wait(first.ID, tasks.Paused)
+	if paused.Reason != tasks.PauseAnswerNeeded || !paused.ResumeAt.IsZero() || paused.Step != 0 {
+		t.Fatalf("paused task = %+v", paused)
+	}
+	if prompt := h.prompt("write"); !strings.Contains(prompt, prompts.MayAsk) {
+		t.Errorf("the agent was not told how to ask: %q", prompt)
+	}
+	answers, open, err := h.Answers(ctx, paused)
+	if err != nil || len(answers) != 0 || open == nil || *open != (client.AgentQuestion{Number: 1, Step: "write", Text: "Which order is it?"}) {
+		t.Fatalf("question = %+v, %+v, %v", answers, open, err)
+	}
+	if result, err := h.Result(ctx, first.ID); err != nil || result.AnswerNeeded == nil || result.Finished || result.Text != "" {
+		t.Errorf("result while it waits = %+v, %v", result, err)
+	}
+
+	for _, tt := range []struct {
+		name, answer string
+		number       int
+		invalid      bool
+	}{
+		{"empty", " \n", 1, true},
+		{"not text", "\xff", 1, true},
+		{"too long", strings.Repeat("x", client.MaxAnswerBytes+1), 1, true},
+		{"another question", "812", 2, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := h.AnswerQuestion(ctx, first.ID, tt.number, tt.answer)
+			var known *fault.Error
+			if invalid := errors.As(err, &known) && known.Kind == fault.InputInvalid; invalid != tt.invalid || !invalid && !errors.Is(err, storage.ErrConflict) {
+				t.Errorf("answer = %v", err)
+			}
+		})
+	}
+
+	// The project goes on with other tasks while the question is open.
+	other := h.submit()
+	h.wait(other.ID, tasks.Succeeded)
+
+	if _, err := h.AnswerQuestion(ctx, first.ID, 1, " 812 \n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.AnswerQuestion(ctx, first.ID, 1, "813"); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("second answer = %v, want a conflict", err)
+	}
+	done := h.wait(first.ID, tasks.Succeeded)
+	h.mu.Lock()
+	var told string
+	for i, step := range h.ran {
+		if step == "write" && strings.Contains(h.calls[i].Prompt, `"answer":"812"`) {
+			told = h.calls[i].Prompt
+		}
+	}
+	h.mu.Unlock()
+	if !strings.Contains(told, prompts.AnsweredPreamble) || !strings.Contains(told, `"question":"Which order is it?"`) {
+		t.Errorf("prompt after the answer = %q", told)
+	}
+	// The next step knows the answer, and it cannot ask.
+	if prompt := h.prompt("tell"); !strings.Contains(prompt, `"answer":"812"`) || strings.Contains(prompt, prompts.MayAsk) {
+		t.Errorf("prompt of the next step = %q", prompt)
+	}
+	answers, open, err = h.Answers(ctx, done)
+	if err != nil || open != nil || len(answers) != 1 || answers[0].Answer != "812" || answers[0].Number != 1 {
+		t.Errorf("answers = %+v, %+v, %v", answers, open, err)
+	}
+	result, err := h.Result(ctx, first.ID)
+	if err != nil || !result.Finished || result.Step != "tell" || result.Text != "Done." || result.TextTruncated || !slices.Equal(result.ChangedFiles, []string{"notes.md"}) {
+		t.Errorf("result = %+v, %v", result, err)
+	}
+}
+
+func TestAgentAsksOnlyWhereItMay(t *testing.T) {
+	t.Run("a step that does not ask", func(t *testing.T) {
+		h := startDecisions(t, &decisionAgents{answers: map[string][]string{"write": {asksForOrder}}}, editStep("write"))
+		task := h.submit()
+		h.wait(task.ID, tasks.Succeeded)
+		if prompt := h.prompt("write"); strings.Contains(prompt, prompts.MayAsk) {
+			t.Errorf("prompt = %q", prompt)
+		}
+	})
+	t.Run("over the limit", func(t *testing.T) {
+		h := startDecisions(t, &decisionAgents{answers: map[string][]string{"write": {asksForOrder}}}, askingStep("write"))
+		task := h.submit()
+		for number := 1; number <= evidence.MaxQuestions; number++ {
+			h.wait(task.ID, tasks.Paused)
+			if _, err := h.AnswerQuestion(t.Context(), task.ID, number, "812"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		failed := h.wait(task.ID, tasks.Failed)
+		if !strings.Contains(failed.Reason, "step write asks again after 5 answers") {
+			t.Errorf("reason = %q", failed.Reason)
+		}
+		if prompt := h.prompt("write"); strings.Contains(prompt, prompts.MayAsk) {
+			t.Error("the last run is told that it may ask")
+		}
+	})
+}
+
+// A handoff that the workflow declares is the data of the result.
+func TestResultOfAHandoff(t *testing.T) {
+	h := startDecisions(t, &decisionAgents{answers: map[string][]string{"classify": {classified("invoice", "12.5")}}}, classifyStep)
+	task := h.submit()
+	h.wait(task.ID, tasks.Succeeded)
+	result, err := h.Result(t.Context(), task.ID)
+	if err != nil || result.Step != "classify" || result.Text != "" || !strings.Contains(string(result.Data), `"kind":"invoice"`) {
+		t.Errorf("result = %+v, %v", result, err)
+	}
+}

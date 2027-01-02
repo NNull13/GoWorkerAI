@@ -229,6 +229,7 @@ func (cmd Command) domain(path string) (workflows.Command, error) {
 func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workflows.Workflow {
 	out := workflows.Workflow{
 		ID:           id,
+		Description:  w.Description,
 		FreshSession: w.FreshSession,
 		StartsFrom:   w.StartsFrom,
 		Projects:     cloneStrings(w.Projects),
@@ -238,11 +239,12 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	for _, name := range sortedKeys(w.Inputs) {
 		in := w.Inputs[name]
 		out.Inputs = append(out.Inputs, workflows.Input{
-			Name:     name,
-			Type:     workflows.InputType(in.Type),
-			Required: in.Required,
-			MaxBytes: in.MaxBytes,
-			Enum:     cloneStrings(in.Enum),
+			Name:        name,
+			Description: in.Description,
+			Type:        workflows.InputType(in.Type),
+			Required:    in.Required,
+			MaxBytes:    in.MaxBytes,
+			Enum:        cloneStrings(in.Enum),
 		})
 	}
 	flat := w.flat("")
@@ -296,6 +298,7 @@ func (s Step) domain(profile workflows.Profile) workflows.Step {
 		Role:          s.Role,
 		CrossProvider: s.CrossProvider != nil && *s.CrossProvider,
 		Check:         s.hasImplicitCheck(),
+		Asks:          s.Asks,
 		Prompt:        s.Prompt,
 		From:          cloneStrings(s.From),
 	}

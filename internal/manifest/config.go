@@ -56,15 +56,19 @@ const (
 	MaxModelBytes        = 256
 	MaxModels            = 4
 	// MaxAlternates bounds Profile.Alternates.
-	MaxAlternates   = 3
-	MaxEntries      = 128 // projects, profiles or workflows
-	MaxArgs         = 256
-	MaxArgBytes     = 4 << 10
-	MaxSteps        = 64
-	MaxInputs       = 64
-	MaxEnum         = 256
-	MaxInputBytes   = 64 << 10 // upper bound for Input.MaxBytes
-	MaxHandoffBytes = 64 << 10 // upper bound for Output.MaxBytes
+	MaxAlternates = 3
+	MaxEntries    = 128 // projects, profiles or workflows
+	MaxArgs       = 256
+	MaxArgBytes   = 4 << 10
+	MaxSteps      = 64
+	MaxInputs     = 64
+	// MaxWorkflowDescriptionChars and MaxInputDescriptionChars bound the
+	// descriptions in Unicode characters.
+	MaxWorkflowDescriptionChars = 500
+	MaxInputDescriptionChars    = 200
+	MaxEnum                     = 256
+	MaxInputBytes               = 64 << 10 // upper bound for Input.MaxBytes
+	MaxHandoffBytes             = 64 << 10 // upper bound for Output.MaxBytes
 )
 
 // Duration bounds and defaults.
@@ -236,6 +240,8 @@ type Native struct {
 
 // Workflow is an ordered list of steps that may run on the listed projects.
 type Workflow struct {
+	// Description tells a person or another program what the workflow is for.
+	Description  string           `json:"description,omitempty" yaml:"description,omitempty"`
 	FreshSession bool             `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
 	Projects     []string         `json:"projects,omitempty" yaml:"projects,omitempty"`
 	Inputs       map[string]Input `json:"inputs,omitempty" yaml:"inputs,omitempty"`
@@ -249,6 +255,9 @@ type Workflow struct {
 
 // Input declares a primitive field of a task's input payload.
 type Input struct {
+	// Description says what to put in the input of a workflow.
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+
 	Type     string `json:"type" yaml:"type"`
 	Required bool   `json:"required,omitempty" yaml:"required,omitempty"`
 
@@ -269,7 +278,10 @@ type Input struct {
 type Step struct {
 	FreshSession *bool `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
 	// AllowEmpty lets an editing agent step finish without changing the workspace.
-	AllowEmpty    *bool    `json:"allow_empty,omitempty" yaml:"allow_empty,omitempty"`
+	AllowEmpty *bool `json:"allow_empty,omitempty" yaml:"allow_empty,omitempty"`
+	// Asks lets an agent step ask whoever requested the task for a value that is
+	// missing.
+	Asks          bool     `json:"asks,omitempty" yaml:"asks,omitempty"`
 	ID            string   `json:"id" yaml:"id"`
 	Type          string   `json:"type" yaml:"type"`
 	Profile       string   `json:"profile,omitempty" yaml:"profile,omitempty"`
@@ -609,7 +621,7 @@ func (p Profile) normalized() Profile {
 }
 
 func (w Workflow) normalized() Workflow {
-	n := Workflow{Projects: cloneStrings(w.Projects), FreshSession: w.FreshSession, StartsFrom: w.StartsFrom, Rails: w.Rails.normalized()}
+	n := Workflow{Description: w.Description, Projects: cloneStrings(w.Projects), FreshSession: w.FreshSession, StartsFrom: w.StartsFrom, Rails: w.Rails.normalized()}
 	if len(w.Inputs) > 0 {
 		n.Inputs = make(map[string]Input, len(w.Inputs))
 		for name, in := range w.Inputs {

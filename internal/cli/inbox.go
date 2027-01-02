@@ -92,6 +92,8 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 			line += "  a step's permissions changed; repin to continue with the current configuration"
 		case item.Reason == client.PauseDecisionNeeded:
 			line += "  a value is missing; choose a path"
+		case item.Reason == client.PauseAnswerNeeded:
+			line += "  an agent asks for a value"
 		case item.Reason == client.PauseStartApproval:
 			line += "  approve it so that it starts"
 		case item.Reason == client.PauseLoginRequired:
@@ -114,6 +116,11 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 	}
 	if item.Question != nil {
 		printQuestion(w, *item.Question)
+	}
+	if item.AnswerNeeded != nil {
+		var question strings.Builder
+		writeAgentQuestion(&question, *item.AnswerNeeded)
+		_, _ = io.WriteString(w, question.String())
 	}
 	if item.Verdict != "" {
 		var review strings.Builder

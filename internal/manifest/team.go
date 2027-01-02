@@ -87,6 +87,13 @@ func checkTeamText(errs *Errors, path, value string, maxChars int) {
 	}
 }
 
+// checkDescription checks an optional line that says what something is for.
+func checkDescription(errs *Errors, path, value string, maxChars int) {
+	if value != "" {
+		checkTeamText(errs, path, value, maxChars)
+	}
+}
+
 // launchWarnings says that nobody on the team can launch tasks. Without a member
 // that holds a configured task.submit grant, a goal needs a person to choose
 // its workflow.

@@ -20,6 +20,7 @@ const (
 	operatorServerName   = "goworker-operator"
 	operatorReasonLimit  = 300
 	operatorEvidenceCap  = 4 << 10
+	operatorResultText   = 48 << 10
 	operatorFeedbackCap  = 8 << 10
 	operatorListDefault  = 20
 	operatorListMax      = 100
@@ -128,12 +129,15 @@ func operatorTools() []operatorTool {
 	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task or approval ID.")})
 	return []operatorTool{
 		{mcpToolDef{Name: "hub_status", Description: "Hub dispatch state and provider connection and quota state, without probing providers.", InputSchema: objectSchema(nil, map[string]any{})}, opHubStatus},
-		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, triggers that stopped working, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed, or decision_needed and start_approval, which a person answers), tasks paused on a spent budget, coordinators out of wakes, and a paused autonomy first. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, triggers that stopped working, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed, answer_needed, which task_answer resolves for your own tasks, or decision_needed and start_approval, which a person answers), tasks paused on a spent budget, coordinators out of wakes, and a paused autonomy first. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.Inbox(ctx)
 		}},
 		{mcpToolDef{Name: "next", Description: "The first inbox item, or null when nothing needs the operator.", InputSchema: objectSchema(nil, map[string]any{})}, opNext},
 		{mcpToolDef{Name: "team", Description: "Team roster of the active configuration.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.Team(ctx)
+		}},
+		{mcpToolDef{Name: "workflows_list", Description: "What this team can do. Start here. Each workflow has a description, the projects it works on, the inputs that task_submit takes, the fields it returns, whether it changes files, its actions outside, and whether a person has to approve.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+			return c.Workflows(ctx)
 		}},
 		{mcpToolDef{Name: "triggers_list", Description: "List active triggers and their recent audit events.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.ListTriggers(ctx)
@@ -143,7 +147,7 @@ func operatorTools() []operatorTool {
 			"request_id": typed("string", "Stable ID for retries of the same event."),
 			"data":       typed("object", "Optional event data for input templates."),
 		})}, opTriggerRun},
-		{mcpToolDef{Name: "task_submit", Description: "Submit a task to a workflow. Returns the task JSON.", InputSchema: objectSchema([]string{"workflow", "project"}, map[string]any{
+		{mcpToolDef{Name: "task_submit", Description: "Submit a task to a workflow of workflows_list. Returns the task JSON. Then call task_wait with until=attention, and task_result at the end.", InputSchema: objectSchema([]string{"workflow", "project"}, map[string]any{
 			"workflow":   typed("string", "Workflow name."),
 			"project":    typed("string", "Project ID."),
 			"inputs":     typed("object", "Workflow inputs. Defaults to {}."),
@@ -156,6 +160,12 @@ func operatorTools() []operatorTool {
 			"limit":  typed("integer", "Maximum tasks, default 20, at most 100."),
 		})}, opTaskList},
 		{mcpToolDef{Name: "task_status", Description: "A task with per-step usage and its last 10 events.", InputSchema: idSchema}, opTaskStatus},
+		{mcpToolDef{Name: "task_result", Description: "What a task gives back: its answer as data or text, the files it changed, the branch and commit, and what its actions did, such as the url of a pull request. Before the end it has what there is so far. Use task_report only to audit how the work was done.", InputSchema: idSchema}, opTaskResult},
+		{mcpToolDef{Name: "task_answer", Description: "Answer the question that a task paused with answer_needed waits on, for a task that you submitted or one below it. The task goes on with the answer. If you do not know it, ask the person you work for; never make it up.", InputSchema: objectSchema([]string{"id", "number", "answer"}, map[string]any{
+			"id":     typed("string", "ID of the task that asks, which is answer_task in task_wait."),
+			"number": typed("integer", "Number of the question, from answer_needed."),
+			"answer": typed("string", "The answer, at most 8 KiB."),
+		})}, opTaskAnswer},
 		{mcpToolDef{Name: "task_report", Description: "Audit report of a task and the tasks it launched: steps with member, wait, duration and tokens, checks, handoff excerpts, approvals, out-of-scope notes, and totals for the task and its tree.", InputSchema: idSchema}, opTaskReport},
 		{mcpToolDef{Name: "task_logs", Description: "The logs of a task, or with step the end of one log, at most 16 KiB cut at a line start, with truncated set when it was cut. Agent logs are the provider's raw JSON lines.", InputSchema: objectSchema([]string{"id"}, map[string]any{
 			"id":     typed("string", "Task ID."),
@@ -164,7 +174,7 @@ func operatorTools() []operatorTool {
 			"repair": typed("integer", "Repair attempt, 0 for the original run, default the latest."),
 			"tail":   typed("integer", "Bytes from the end, at most 16384."),
 		})}, opTaskLogs},
-		{mcpToolDef{Name: "task_wait", Description: "Wait until tasks end, or with until=attention also until one waits for a person (an approval, or a pause that needs one, of the task or of one it launched; a quota pause does not count). Returns each task's id, status, reason and next_actions; on timeout it returns the current states with timed_out true.", InputSchema: objectSchema([]string{"ids"}, map[string]any{
+		{mcpToolDef{Name: "task_wait", Description: "Wait until tasks end, or with until=attention also until one waits for a person (an approval, or a pause that needs one, of the task or of one it launched; a quota pause does not count) or for an answer. Returns each task's id, status, reason and next_actions, and the question in answer_needed when one waits for task_answer; on timeout it returns the current states with timed_out true.", InputSchema: objectSchema([]string{"ids"}, map[string]any{
 			"ids":             map[string]any{"type": "array", "items": typed("string", "Task ID."), "description": "Tasks to wait for."},
 			"until":           typed("string", "terminal (default) or attention."),
 			"any":             typed("boolean", "End when one task meets the condition; default is every task."),
@@ -301,6 +311,32 @@ func opTaskList(ctx context.Context, c *client.Client, raw json.RawMessage) (any
 		})
 	}
 	return map[string]any{"tasks": out}, nil
+}
+
+func opTaskResult(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	id, err := requireID(raw)
+	if err != nil {
+		return nil, err
+	}
+	result, err := c.TaskResult(ctx, id)
+	if err == nil && len(result.Text) > operatorResultText {
+		result.Text, result.TextTruncated = truncateText(result.Text, operatorResultText), true
+	}
+	return result, err
+}
+
+func opTaskAnswer(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		ID string `json:"id"`
+		client.AnswerTaskRequest
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.ID == "" || a.Number < 1 || strings.TrimSpace(a.Answer) == "" {
+		return nil, errors.New("id, number and answer are required")
+	}
+	return c.AnswerTask(ctx, a.ID, a.AnswerTaskRequest)
 }
 
 func opTaskReport(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {

@@ -30,6 +30,7 @@ profiles:
 workflows:
   # Review the code without a check run, then ask for approval of the findings.
   review-only:
+    description: Reviews one part of the project and reports what it finds, without changing it.
     projects: [app]
     inputs:
       focus: {type: string, required: true, max_bytes: 4000}

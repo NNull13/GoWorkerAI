@@ -25,6 +25,11 @@ func TestViews(t *testing.T) {
 		return changed
 	}
 	delivery := &client.Delivery{Branch: "goworker/t_0001", Commit: "0123456789"}
+	reply := client.WorkflowInfo{
+		Name: "reply", Description: "Answers a customer.", Projects: []string{"shop"}, ChangesFiles: true, NeedsPerson: true, Actions: []string{"mail"},
+		Inputs:  []client.WorkflowField{{Name: "mail", Type: "string", Required: true, Description: "The whole mail."}, {Name: "tone", Type: "string", Enum: []string{"formal", "warm"}}},
+		Returns: []client.WorkflowField{{Name: "answer", Type: "string", Required: true}},
+	}
 	views := []struct {
 		name  string
 		value any
@@ -52,6 +57,18 @@ func TestViews(t *testing.T) {
 			t.Status, t.Reason, t.ResumeAt = client.TaskPaused, client.PauseProviderLimit, &at
 			t.Question = &client.TaskDecision{Step: "size", Missing: []string{"input.amount"}, Paths: []client.DecisionPath{{Name: "small"}}}
 		})}},
+		{"task asks", taskStatus{Task: with(func(t *client.Task) {
+			t.Status, t.Reason = client.TaskPaused, client.PauseAnswerNeeded
+			t.AnswerNeeded = &client.AgentQuestion{Number: 1, Step: "write", Text: "Which order is it?\nI see 2 of them.\x1b[2J"}
+		})}},
+		{"workflows", client.WorkflowList{Workflows: []client.WorkflowInfo{reply, {Name: "build"}}}},
+		{"no workflows", client.WorkflowList{}},
+		{"workflow", reply},
+		{"result with data", client.TaskResult{Task: "t_0001", Status: client.TaskSucceeded, Finished: true, Step: "write", Data: json.RawMessage(`{"answer":"Order 812 ships today."}`),
+			Branch: "goworker/t_0001", Commit: "0123456789", ChangedFiles: []string{"a.go", "b.go"}, FilesOmitted: 1,
+			Actions: []client.ActionResult{{Step: "pr", Name: "open_pull_request", Data: json.RawMessage(`{"url":"https://example.com/pull/3"}`)}, {Step: "mail", Name: "mail", Skipped: true}}}},
+		{"result with text", client.TaskResult{Task: "t_0001", Status: client.TaskFailed, Finished: true, Text: "First line.\nSecond line.\x1b[2J", TextTruncated: true}},
+		{"result that waits for an answer", client.TaskResult{Task: "t_0001", Status: client.TaskPaused, AnswerNeeded: &client.AgentQuestion{Number: 2, Step: "write", Text: "Which order is it?"}}},
 		{"task interrupted", taskStatus{Task: with(func(t *client.Task) { t.Status = client.TaskInterrupted })}},
 		{"list", client.TaskPage{Tasks: []client.Task{
 			with(func(t *client.Task) { t.Status, t.Handled = client.TaskFailed, true }),

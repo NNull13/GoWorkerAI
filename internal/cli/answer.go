@@ -97,6 +97,12 @@ func (o output) view(value any) string {
 		o.viewQueued(&b, v)
 	case taskStatus:
 		o.viewTask(&b, v)
+	case client.WorkflowList:
+		o.viewWorkflows(&b, v.Workflows)
+	case client.WorkflowInfo:
+		o.viewWorkflow(&b, v)
+	case client.TaskResult:
+		o.viewResult(&b, v)
 	case client.TaskPage:
 		viewTasks(&b, v.Tasks)
 	case client.TaskWait:

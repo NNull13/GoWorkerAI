@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -116,8 +117,15 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
+		if err := s.asked(done.report); err != nil {
+			return workflows.StepEvidence{}, err
+		}
 		data = done.evidence
 		if step.Output == nil {
+			if err := statedir.SaveAnswer(call.LogPath, done.report); err != nil {
+				// The work is done, and its evidence has the end of the answer.
+				log.Printf("keep the answer of task %s step %s: %v", s.task.ID, step.ID, err)
+			}
 			break
 		}
 		answer, incomplete, err := s.readHandoff(ctx, done, profile)
@@ -259,11 +267,17 @@ func (s *StepRun) prompt(instructions, access string) string {
 	}
 	step.Prompt += prompts.Acceptance(step, s.task.Acceptance, access)
 	prompt := workflows.Prompt(instructions, step, s.task.Inputs, prior, s.Cfg.Language)
+	if s.mayAsk() {
+		prompt += prompts.MayAsk
+	}
 	if asked := withoutLast(s.evidence.Asked, s.feedback); len(asked) > 0 {
 		prompt = prompts.Asked(prompt, asked)
 	}
 	if railed := withoutLast(s.evidence.Railed, s.feedback); len(railed) > 0 {
 		prompt = prompts.Railed(prompt, railed)
+	}
+	if len(s.evidence.Answers) > 0 {
+		prompt = prompts.Answered(prompt, s.evidence.Answers)
 	}
 	if s.feedback != "" {
 		prompt = prompts.Revision(prompt, s.feedback)
@@ -307,13 +321,9 @@ func (s *StepRun) invoke(ctx context.Context, agent agents.Agent, call agents.St
 	if err := h.Budgets.CheckBudget(ctx, s.task, s.Cfg, s.Stream.Index); err != nil {
 		return invocation{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
-	var recorder *handoff.Recorder
-	if step.Output != nil {
-		recorder = &handoff.Recorder{Agent: agent}
-		agent = recorder
-	}
+	recorder := &handoff.Recorder{Agent: agent}
 	started := h.Now()
-	result, err := s.Stream.Run(ctx, agent, call)
+	result, err := s.Stream.Run(ctx, recorder, call)
 	duration := h.Now().Sub(started)
 	observed := result.Usage
 	if !observed.Known && attempt.Step != nil {
@@ -345,7 +355,7 @@ func (s *StepRun) invoke(ctx context.Context, agent agents.Agent, call agents.St
 		return invocation{}, h.classifyFailure(ctx, attempt, provider, call.Model, err)
 	}
 	done := invocation{evidence: workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}, report: result.Output, session: result.SessionID, usage: usage}
-	if recorder != nil && recorder.Last != "" {
+	if recorder.Last != "" {
 		done.report = recorder.Last
 	}
 	return done, nil

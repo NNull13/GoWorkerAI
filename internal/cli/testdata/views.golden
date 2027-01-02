@@ -65,6 +65,62 @@ Task t_0001: paused
   path small
 
   goworker -g next
+== task asks
+Task t_0001: paused
+  work        The export fails
+  workflow    implement
+  project     shop
+  started by  operator
+  why:
+    answer needed
+
+  write asks:
+    Which order is it?
+    I see 2 of them.\x1b[2J
+
+  goworker -g next
+== workflows
+WORKFLOW  ASKS FOR  PROJECTS  FOR
+reply     mail      shop      Answers a customer.
+build     -         -         -
+  goworker -g workflows reply
+== no workflows
+No workflows are published.
+== workflow
+Workflow reply
+  Answers a customer.
+  projects: shop
+  asks for:
+    mail (string): The whole mail.
+    tone (string, optional, one of formal|warm)
+  gives back:
+    answer (string)
+  changes files of the project
+  acts outside: mail
+  waits for a person to approve
+  goworker -g submit reply --project shop --input FILE
+== result with data
+Task t_0001: succeeded
+  branch goworker/t_0001 (commit 0123456)
+  3 files changed: goworker diff t_0001
+  open_pull_request: {"url":"https://example.com/pull/3"}
+  mail: nothing done
+
+{
+  "answer": "Order 812 ships today."
+}
+== result with text
+Task t_0001: failed
+
+First line.
+Second line.\x1b[2J
+
+(a part of the answer is missing)
+== result that waits for an answer
+Task t_0001: paused
+  write asks:
+    Which order is it?
+  goworker -g answer t_0001 "..."
 == task interrupted
 Task t_0001: interrupted
   work        The export fails

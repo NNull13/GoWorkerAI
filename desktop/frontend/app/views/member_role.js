@@ -56,7 +56,7 @@ function syncMemberRole() {
   $("member-role-custom").hidden = role !== "custom";
   $("member-role-note").textContent = role === "custom" ? t("team.field.role_hint") : roleNote(role);
   // A copy with the role of its source brings no workflow by surprise.
-  const workflow = isNew && role !== "custom" && $("member-role").value !== source?.member.role ? GoWorkerLogic.roleWorkflow(currentConfig, role) : null;
+  const workflow = isNew && role !== "custom" && $("member-role").value !== source?.member.role ? GoWorkerLogic.roleWorkflow(currentConfig, role, t) : null;
   $("member-workflow-row").hidden = !workflow;
   if (workflow) $("member-workflow-text").textContent = t("team.field.role_workflow", { workflow: workflow.id });
   syncSharedRole();
@@ -92,7 +92,7 @@ function teamSubmitTool() {
 // withMemberWorkflow adds the workflow of the role, if the person left it chosen.
 function withMemberWorkflow(config, memberName) {
   if ($("member-workflow-row").hidden || !$("member-workflow").checked) return config;
-  const next = GoWorkerLogic.addRoleWorkflow(config, teamDrawerState.role);
+  const next = GoWorkerLogic.addRoleWorkflow(config, teamDrawerState.role, t);
   if (next !== config && teamDrawerState.role === "coordinator" && !teamSubmitTool()) {
     const profile = next.profiles[next.team[memberName].profile];
     profile.tools = [...new Set([...(profile.tools ?? []), "task.submit"])];

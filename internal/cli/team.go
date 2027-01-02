@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -111,4 +113,88 @@ func formatTeamTokens(u client.TeamUsage) string {
 		out = strconv.FormatInt(*u.TokensOut, 10)
 	}
 	return in + "/" + out
+}
+
+// workflowsCommand lists what the team can do, or shows one workflow with what
+// it asks for and what it gives back.
+func workflowsCommand(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) > 1 {
+		return usage(Usage("workflows"))
+	}
+	list, err := c.Workflows(ctx)
+	if err != nil || len(args) == 0 {
+		return answer(ctx)(list, err)
+	}
+	i := slices.IndexFunc(list.Workflows, func(w client.WorkflowInfo) bool { return w.Name == args[0] })
+	if i < 0 {
+		return &client.APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND", Message: "workflow not found"}
+	}
+	return answer(ctx)(list.Workflows[i], nil)
+}
+
+func (o output) viewWorkflows(b *strings.Builder, list []client.WorkflowInfo) {
+	if len(list) == 0 {
+		b.WriteString("No workflows are published.\n")
+		return
+	}
+	w := newTable(b)
+	_, _ = fmt.Fprintln(w, "WORKFLOW\tASKS FOR\tPROJECTS\tFOR")
+	for _, flow := range list {
+		var needs []string
+		for _, input := range flow.Inputs {
+			if input.Required {
+				needs = append(needs, cell(input.Name))
+			}
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", cell(flow.Name), joinOrDash(needs), cell(joinOrDash(flow.Projects)), dashEmpty(clip(flow.Description, maxCell)))
+	}
+	_ = w.Flush()
+	o.next(b, "workflows "+list[0].Name)
+}
+
+func (o output) viewWorkflow(b *strings.Builder, flow client.WorkflowInfo) {
+	fmt.Fprintf(b, "Workflow %s\n", cell(flow.Name))
+	if flow.Description != "" {
+		block(b, "  ", flow.Description)
+	}
+	fmt.Fprintf(b, "  projects: %s\n", cell(joinOrDash(flow.Projects)))
+	writeFields(b, "asks for", flow.Inputs)
+	writeFields(b, "gives back", flow.Returns)
+	if flow.ChangesFiles {
+		b.WriteString("  changes files of the project\n")
+	}
+	if len(flow.Actions) > 0 {
+		fmt.Fprintf(b, "  acts outside: %s\n", cell(strings.Join(flow.Actions, ", ")))
+	}
+	if flow.NeedsPerson {
+		b.WriteString("  waits for a person to approve\n")
+	}
+	if len(flow.Projects) > 0 {
+		line := "submit " + flow.Name + " --project " + flow.Projects[0]
+		if len(flow.Inputs) > 0 {
+			line += " --input FILE"
+		}
+		o.next(b, line)
+	}
+}
+
+func writeFields(b *strings.Builder, title string, fields []client.WorkflowField) {
+	if len(fields) == 0 {
+		return
+	}
+	b.WriteString("  " + title + ":\n")
+	for _, field := range fields {
+		line := "    " + cell(field.Name) + " (" + cell(field.Type)
+		if !field.Required {
+			line += ", optional"
+		}
+		if len(field.Enum) > 0 {
+			line += ", one of " + cell(strings.Join(field.Enum, "|"))
+		}
+		line += ")"
+		if field.Description != "" {
+			line += ": " + cell(field.Description)
+		}
+		b.WriteString(line + "\n")
+	}
 }

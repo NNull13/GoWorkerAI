@@ -119,3 +119,31 @@ func decidedBy(d client.TaskDecision) string {
 	}
 	return cell(d.By)
 }
+
+// answerTask answers the question that an agent of a paused task asked.
+func answerTask(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) != 2 {
+		return usage(Usage("answer"))
+	}
+	text := args[1]
+	if text == "-" {
+		data, err := readInput("-")
+		if err != nil {
+			return usage(err.Error())
+		}
+		text = string(data)
+	}
+	task, err := c.GetTask(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	if task.AnswerNeeded == nil {
+		return fmt.Errorf("task %s is %s and does not wait for an answer", task.ID, task.Status)
+	}
+	return answer(ctx)(c.AnswerTask(ctx, task.ID, client.AnswerTaskRequest{Number: task.AnswerNeeded.Number, Answer: text}))
+}
+
+func writeAgentQuestion(b *strings.Builder, q client.AgentQuestion) {
+	fmt.Fprintf(b, "  %s asks:\n", cell(q.Step))
+	block(b, "    ", q.Text)
+}

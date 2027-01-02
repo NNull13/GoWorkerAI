@@ -26,7 +26,7 @@ goworker token revoke reviewer-bot
 ```
 
 - With `GOWORKER_OPERATOR_TOKEN_FILE` set, the CLI and `goworker mcp` use that file and never fall back to `operator.token`. The desktop app ignores the variable.
-- There is one scope, `operate`: submit, resubmit, and repin tasks, mark them handled, fire triggers, request changes at an approval, and cancel the tasks that this same token submitted (without `--tree`). It also reads everything the operator can.
+- There is one scope, `operate`: submit, resubmit, and repin tasks, mark them handled, fire triggers, request changes at an approval, answer the questions of the agents of the tasks that this same token submitted and those below them, and cancel the tasks that this same token submitted (without `--tree`). It also reads everything the operator can.
 - Everything else needs `operator.token` and is answered with `403 PERSON_REQUIRED` (CLI exit 6): approve, reject, approve the start of a task and turn that approval on or off, choose the path of a decision, deliver, apply configuration, stop, resume, pause, recover, prune, autonomy, trying, starting, pausing or resuming triggers, giving a trigger its mail password, and creating or revoking tokens. A scoped token can still list tokens. The [endpoint table](API.md#endpoints) lists each route.
 - A token expires after 30 days unless `--expires` says otherwise. An expired or revoked token is refused from the next request on.
 - A name is 1 to 32 lowercase letters, digits, hyphens, or underscores, and starts with a letter or digit. A name is never reused, so a name in the audit log always means the same token.

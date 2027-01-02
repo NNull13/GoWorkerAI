@@ -95,6 +95,12 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(`{"tasks":[` + task("t_2", "succeeded") + "," + task("t_3", "failed") + `],"next":"t_2"}`))
 		case "GET /tasks/t_1", "GET /tasks/t_2":
 			_, _ = w.Write([]byte(task(strings.TrimPrefix(r.URL.Path, "/tasks/"), "failed")))
+		case "GET /workflows":
+			_, _ = w.Write([]byte(`{"workflows":[{"name":"w","description":"Writes.","projects":["p"],"inputs":[],"returns":[],"actions":[]}]}`))
+		case "GET /tasks/t_1/result":
+			_, _ = w.Write([]byte(`{"task":"t_1","status":"succeeded","finished":true,"text":"` + strings.Repeat("x", operatorResultText+1) + `","changed_files":[],"actions":[]}`))
+		case "POST /tasks/t_1/answer":
+			_, _ = w.Write([]byte(task("t_1", "ready")))
 		case "GET /tasks/t_1/report":
 			_, _ = w.Write([]byte(`{"task":{"id":"t_1","workflow":"w","status":"failed"},"steps":[],"checks":[],"handoffs":[],"approvals":[],"out_of_scope":[],"totals":{"tasks":1},"tree_totals":{"tasks":1}}`))
 		case "GET /tasks/t_1/logs":
@@ -224,7 +230,7 @@ func TestOperatorToolsList(t *testing.T) {
 	for _, tool := range list.Result.Tools {
 		got = append(got, tool.Name)
 	}
-	want := "hub_status,inbox,next,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_logs,task_wait,task_resubmit,task_repin,approvals_list,approval_show,approval_request_changes,usage"
+	want := "hub_status,inbox,next,team,workflows_list,triggers_list,trigger_run,task_submit,task_list,task_status,task_result,task_answer,task_report,task_logs,task_wait,task_resubmit,task_repin,approvals_list,approval_show,approval_request_changes,usage"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v", got)
 	}
@@ -299,6 +305,21 @@ func TestOperatorToolRouting(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(shown.Text), &st); err != nil || len(st.Events) != 10 || !strings.Contains(shown.Text, `"task"`) {
 		t.Fatalf("task_status = %s %v", shown.Text, err)
+	}
+
+	if r := f.call(t, "workflows_list", `{}`); r.IsError || !strings.Contains(r.Text, `"description":"Writes."`) {
+		t.Fatalf("workflows_list = %+v", r)
+	}
+	if r := f.call(t, "task_result", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, `"text_truncated":true`) || len(r.Text) > operatorResultText+1024 {
+		t.Fatalf("task_result has %d bytes, error %t", len(r.Text), r.IsError)
+	}
+	if r := f.call(t, "task_answer", `{"id":"t_1","number":1,"answer":"order 812"}`); r.IsError || !strings.Contains(r.Text, `"ready"`) || f.bodies["POST /tasks/t_1/answer"] != `{"number":1,"answer":"order 812"}` {
+		t.Fatalf("task_answer = %+v, sent %s", r, f.bodies["POST /tasks/t_1/answer"])
+	}
+	for _, args := range []string{`{}`, `{"id":"t_1","answer":"812"}`, `{"id":"t_1","number":1,"answer":" "}`} {
+		if r := f.call(t, "task_answer", args); !r.IsError {
+			t.Errorf("task_answer %s = %+v, want an error", args, r)
+		}
 	}
 
 	if r := f.call(t, "task_resubmit", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, "t_new") {

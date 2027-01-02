@@ -1023,3 +1023,45 @@ func TestQuotaRecoveryGuardSurvivesRestart(t *testing.T) {
 	pause(tasks.PauseProviderLimit)
 	waits(false)
 }
+
+func TestQuestionWaitsForItsAnswer(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	answer := json.RawMessage(`{"number":1,"step":"write","text":"Which order?","answer":"812"}`)
+	task := claimTestTask(t, s)
+	if err := s.AnswerQuestion(ctx, task.ID, 1, answer); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("an answer for a running task: %v, want a conflict", err)
+	}
+	if err := s.PauseQuestion(ctx, task.ID, task.AttemptID, "fake:sess-1", json.RawMessage(`{"number":1,"step":"write","text":"Which order?"}`)); err != nil {
+		t.Fatal(err)
+	}
+	paused := assertStatus(t, s, task.ID, tasks.Paused)
+	if paused.Reason != tasks.PauseAnswerNeeded || !paused.ResumeAt.IsZero() || paused.SessionID != "fake:sess-1" {
+		t.Fatalf("paused task = %+v", paused)
+	}
+	// Neither a timer nor a login answers, and the project goes on meanwhile.
+	if err := s.ReadyPaused(ctx, task.ID); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("ready without an answer: %v, want a conflict", err)
+	}
+	next := submitTestTask(t, s, tasks.Revision{ID: mustActive(t, s)})
+	running, err := s.Claim(ctx)
+	if err != nil || running.ID != next.ID {
+		t.Fatalf("claim = %+v, %v, want the next task of the project", running, err)
+	}
+	if err := s.Finish(ctx, running.ID, running.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AnswerQuestion(ctx, task.ID, 2, answer); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("an answer to another question: %v, want a conflict", err)
+	}
+	if err := s.AnswerQuestion(ctx, task.ID, 1, answer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AnswerQuestion(ctx, task.ID, 1, answer); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("a second answer: %v, want a conflict", err)
+	}
+	again, err := s.Claim(ctx)
+	if err != nil || again.ID != task.ID || again.Step != task.Step || again.SessionID != "fake:sess-1" {
+		t.Fatalf("claim = %+v, %v", again, err)
+	}
+}

@@ -185,7 +185,7 @@ async function loadTaskSteps(taskId) {
     if (reqId !== stepsRequestSeq) return;
     taskIntegration.set(taskId, detail?.integration);
     resolutionLinks.set(taskId, { resolves: detail?.resolves, resolved_by: detail?.resolved_by });
-    taskPaths.set(taskId, { decisions: detail?.decisions, question: detail?.question });
+    taskPaths.set(taskId, { decisions: detail?.decisions, question: detail?.question, asked: detail?.answer_needed });
     if (selectedTaskId === taskId) {
       renderTaskPaths(detail);
       renderPathPanel(detail);
@@ -271,7 +271,7 @@ function renderStopBanner(task) {
   node.replaceChildren();
   const banner = GoWorkerLogic.taskStopBanner(task, Date.now());
   // The panels above show a pending approval and the question of a decision, so they need no banner.
-  if (!banner || ["awaiting_approval", "paused_decision_needed", "paused_start_approval"].includes(banner.kind)) {
+  if (!banner || ["awaiting_approval", "paused_decision_needed", "paused_answer_needed", "paused_start_approval"].includes(banner.kind)) {
     stopQuotaCountdown();
     node.hidden = true;
     node.className = "task-stop-banner";

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -339,4 +340,41 @@ func formatCount(n *int64) string {
 		return "-"
 	}
 	return strconv.FormatInt(*n, 10)
+}
+
+// viewResult prints what a task gives back. The answer comes last, as it is, so
+// a person can copy it.
+func (o output) viewResult(b *strings.Builder, r client.TaskResult) {
+	fmt.Fprintf(b, "Task %s: %s\n", cell(r.Task), words(string(r.Status)))
+	if r.Branch != "" {
+		fmt.Fprintf(b, "  branch %s (commit %.7s)\n", cell(r.Branch), cell(r.Commit))
+	}
+	if total := len(r.ChangedFiles) + r.FilesOmitted; total > 0 {
+		fmt.Fprintf(b, "  %d files changed: goworker diff %s\n", total, cell(r.Task))
+	}
+	for _, action := range r.Actions {
+		done := cell(string(action.Data))
+		if action.Skipped {
+			done = "nothing done"
+		}
+		fmt.Fprintf(b, "  %s: %s\n", cell(action.Name), done)
+	}
+	if r.AnswerNeeded != nil {
+		writeAgentQuestion(b, *r.AnswerNeeded)
+		o.next(b, "answer "+r.Task+` "..."`)
+	}
+	switch {
+	case len(r.Data) > 0:
+		var data bytes.Buffer
+		if json.Indent(&data, r.Data, "", "  ") == nil {
+			b.WriteString("\n")
+			block(b, "", data.String())
+		}
+	case r.Text != "":
+		b.WriteString("\n")
+		block(b, "", r.Text)
+		if r.TextTruncated {
+			b.WriteString("\n(a part of the answer is missing)\n")
+		}
+	}
 }

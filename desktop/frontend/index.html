@@ -592,6 +592,13 @@
                   <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
                 </div>
 
+                <div class="form-field">
+                  <label for="workflow-description"><span data-i18n="workflows.field.description">What it is for</span></label>
+                  <input id="workflow-description" type="text" maxlength="500" autocomplete="off" data-i18n-placeholder="workflows.field.description_placeholder">
+                  <small class="field-hint" data-i18n="workflows.field.description_hint">People and other agents read it to choose this workflow.</small>
+                  <p id="error-workflow-description" class="field-error" role="alert" hidden></p>
+                </div>
+
                 <section id="workflow-steps-section" class="builder-section" aria-labelledby="workflow-steps-heading">
                   <h3 id="workflow-steps-heading" class="sr-only" data-i18n="workflows.steps.heading">Steps</h3>
                   <p id="workflow-panel-empty" class="flow-panel-empty" data-i18n="flow.panel.empty">Choose a step to see it and change it. Drag it to another line to move it. Its ↺ goes back to an earlier step.</p>

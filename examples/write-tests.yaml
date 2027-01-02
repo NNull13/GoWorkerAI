@@ -30,6 +30,7 @@ profiles:
 workflows:
   # Add tests for one target, run the project check, then ask for approval.
   write-tests:
+    description: Adds tests for the part of the project that you name.
     projects: [app]
     inputs:
       target: {type: string, required: true, max_bytes: 4000}

@@ -171,6 +171,17 @@ func (c *Client) ChoosePath(ctx context.Context, id string, req ChoosePathReques
 	return call[Task](ctx, c, http.MethodPost, path+"/path", req, MaxChoosePathBytes)
 }
 
+// AnswerTask answers the question that a paused task waits on, and queues the
+// task again. A scoped token can answer for the tasks that it submitted and the
+// ones that they launched.
+func (c *Client) AnswerTask(ctx context.Context, id string, req AnswerTaskRequest) (Task, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Task{}, err
+	}
+	return call[Task](ctx, c, http.MethodPost, path+"/answer", req, MaxAnswerTaskBytes)
+}
+
 // DecideStart approves or rejects the start of a task paused for
 // [PauseStartApproval]. Only a person may decide.
 func (c *Client) DecideStart(ctx context.Context, id string, req StartDecisionRequest) (Task, error) {
@@ -361,6 +372,22 @@ func (c *Client) ResumeForce(ctx context.Context) (ResumeResult, error) {
 // Team returns the operator team roster derived from the active configuration.
 func (c *Client) Team(ctx context.Context) (TeamResponse, error) {
 	return call[TeamResponse](ctx, c, http.MethodGet, "/team", nil, 0)
+}
+
+// Workflows lists the workflows of the active configuration: what each one is
+// for, what it asks for and what it gives back.
+func (c *Client) Workflows(ctx context.Context) (WorkflowList, error) {
+	return call[WorkflowList](ctx, c, http.MethodGet, "/workflows", nil, 0)
+}
+
+// TaskResult returns what a task gives back: its answer, the files that it
+// changed, where its work is, and what its actions did.
+func (c *Client) TaskResult(ctx context.Context, id string) (TaskResult, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return TaskResult{}, err
+	}
+	return call[TaskResult](ctx, c, http.MethodGet, path+"/result", nil, 0)
 }
 
 // Limits returns subscription usage read by the daemon from the provider CLIs.

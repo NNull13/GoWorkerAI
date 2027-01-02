@@ -31,6 +31,7 @@ workflows:
   # sends nothing and changes no file. Without a clear amount the task waits for
   # you to choose the path.
   check-invoice:
+    description: Reads an invoice and sends the big ones to a person.
     projects: [app]
     inputs:
       invoice: {type: string, required: true, max_bytes: 64000}

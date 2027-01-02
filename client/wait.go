@@ -35,10 +35,22 @@ type WaitOptions struct {
 
 // TaskWait is where one waited task stands.
 type TaskWait struct {
-	ID          string     `json:"id"`
-	Status      TaskStatus `json:"status"`
-	Reason      string     `json:"reason,omitempty"`
-	NextActions []string   `json:"next_actions,omitempty"`
+	ID     string     `json:"id"`
+	Status TaskStatus `json:"status"`
+	Reason string     `json:"reason,omitempty"`
+	// AnswerNeeded is the question that the task AnswerTask waits on: this one,
+	// or one that it launched. Only a wait for attention sets them.
+	AnswerNeeded *AgentQuestion `json:"answer_needed,omitempty"`
+	AnswerTask   string         `json:"answer_task,omitempty"`
+	NextActions  []string       `json:"next_actions,omitempty"`
+}
+
+// take gives the wait what its inbox item asks for.
+func (w *TaskWait) take(item InboxItem) {
+	w.NextActions = item.NextActions
+	if item.AnswerNeeded != nil {
+		w.AnswerNeeded, w.AnswerTask = item.AnswerNeeded, item.TaskID
+	}
 }
 
 // Terminal reports whether a task in status s never runs again.
@@ -189,7 +201,7 @@ func (c *Client) readWait(ctx context.Context, until WaitUntil, wait *TaskWait) 
 	if err != nil {
 		return false, err
 	}
-	wait.Status, wait.Reason, wait.NextActions = task.Status, task.Reason, nil
+	wait.Status, wait.Reason, wait.NextActions, wait.AnswerNeeded, wait.AnswerTask = task.Status, task.Reason, nil, nil, ""
 	maybeAttention := until == WaitAttention && (task.Status == TaskAwaitingApproval || task.Status == TaskPaused || task.Status == TaskWaiting)
 	if !task.Status.Terminal() && !maybeAttention {
 		return false, nil
@@ -204,7 +216,7 @@ func (c *Client) readWait(ctx context.Context, until WaitUntil, wait *TaskWait) 
 	i := slices.IndexFunc(inbox.Items, func(item InboxItem) bool { return item.TaskID == wait.ID })
 	met := task.Status.Terminal() || i >= 0 && inbox.Items[i].NeedsPerson()
 	if met && i >= 0 {
-		wait.NextActions = inbox.Items[i].NextActions
+		wait.take(inbox.Items[i])
 	}
 	return met, nil
 }
@@ -222,7 +234,11 @@ func (c *Client) childNeedsPerson(ctx context.Context, inbox Inbox, wait *TaskWa
 				return false, err
 			}
 			if task.ParentID == wait.ID {
-				wait.Reason, wait.NextActions = "task "+item.TaskID+" needs a person", item.NextActions
+				wait.Reason = "task " + item.TaskID + " needs a person"
+				if item.AnswerNeeded != nil {
+					wait.Reason = "task " + item.TaskID + " needs an answer"
+				}
+				wait.take(item)
 				return true, nil
 			}
 			id = task.ParentID

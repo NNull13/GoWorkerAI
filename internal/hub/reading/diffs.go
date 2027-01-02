@@ -81,22 +81,9 @@ func (h *Reader) stepDiffs(ctx context.Context, id string) ([]workflows.StepEvid
 	return steps, nil
 }
 
-// readDiff reads the diff at report, a state-relative path that must lead into
-// the task's own artifacts.
+// readDiff reads the diff at report.
 func (h *Reader) readDiff(id, report string) ([]byte, error) {
-	path, err := h.Files.Absolute(report)
-	if err != nil {
-		return nil, err
-	}
-	dir, err := filepath.Abs(h.Files.TaskArtifacts(id))
-	if err != nil {
-		return nil, err
-	}
-	name, err := filepath.Rel(dir, path)
-	if err != nil {
-		return nil, err
-	}
-	file, size, err := statedir.OpenRegular(dir, name)
+	file, size, err := h.openArtifact(id, report)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +92,24 @@ func (h *Reader) readDiff(id, report string) ([]byte, error) {
 		return nil, fmt.Errorf("the diff has %d bytes, over the limit of %d", size, MaxDiffBytes)
 	}
 	return io.ReadAll(io.LimitReader(file, MaxDiffBytes))
+}
+
+// openArtifact opens the file at rel, a state-relative path that must lead into
+// the task's own artifacts, and returns its size.
+func (h *Reader) openArtifact(id, rel string) (*os.File, int64, error) {
+	path, err := h.Files.Absolute(rel)
+	if err != nil {
+		return nil, 0, err
+	}
+	dir, err := filepath.Abs(h.Files.TaskArtifacts(id))
+	if err != nil {
+		return nil, 0, err
+	}
+	name, err := filepath.Rel(dir, path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return statedir.OpenRegular(dir, name)
 }
 
 // baseOf returns the commit the workspace of the task started from.

@@ -38,6 +38,9 @@ var parityRoutes = map[string][]string{
 	"POST /tasks/{id}/resolve":           {"ResolveConflict"},
 	"POST /tasks/{id}/repin":             {"RepinTask"},
 	"POST /tasks/{id}/path":              {"ChoosePath"},
+	"POST /tasks/{id}/answer":            {"AnswerTask"},
+	"GET /tasks/{id}/result":             {"TaskResult"},
+	"GET /workflows":                     {"Workflows"},
 	"GET /tasks/{id}/recovery":           {"Recovery"},
 	"POST /tasks/{id}/recovery/{action}": {"Recover"},
 	"GET /approvals":                     {"ListApprovals"},
@@ -146,6 +149,8 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"GET /workflows":             "The window reads the workflows from the configuration, which it edits.",
+		"GET /tasks/{id}/result":     "The window shows the output, the changes and the links of a task on their own.",
 		"GET /config/doctor":         "Project diagnostics are available through doctor.",
 		"POST /config/preview":       "Not offered yet: the window asks to confirm the changed authority, without the old and new values.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",

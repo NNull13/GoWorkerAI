@@ -138,7 +138,7 @@ func FailureStatus(err error) tasks.Status {
 	case errors.Is(err, agents.ErrUncertain):
 		return tasks.Interrupted
 	case errors.Is(err, agents.ErrQuota), errors.Is(err, agents.ErrLoginRequired),
-		errors.As(err, new(*guard.ChangedError)), errors.As(err, new(*budget.SpentError)), errors.As(err, new(*decisionError)):
+		errors.As(err, new(*guard.ChangedError)), errors.As(err, new(*budget.SpentError)), errors.As(err, new(*decisionError)), errors.As(err, new(*questionError)):
 		return tasks.Paused
 	case errors.Is(err, context.Canceled), errors.Is(err, storage.ErrCancelRequested):
 		return tasks.Cancelled

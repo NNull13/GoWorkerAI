@@ -363,6 +363,7 @@ function schemaToEditorField(name, schema, isNewRow = false) {
       max_items: String(schema.max_items ?? ""),
       fields: (schema.fields ?? []).map((field) => schemaToEditorField(field.name || "", field, isNewRow)),
     }),
+    description: schema?.description ?? "",
     advancedOpen: false,
   };
 }
@@ -393,6 +394,7 @@ function stepToEditorStep(step) {
       ? String(step.max_revisions)
       : "",
     fresh_session: step?.fresh_session === true,
+    asks: step?.asks === true,
     advancedOpen: Boolean(
       (Array.isArray(step?.from) && step.from.length > 0)
       || outputFields.length > 0
@@ -430,6 +432,7 @@ function buildInitialEditorState(workflowName, templateKind, triggerEl) {
     originalName: isNew ? "" : workflowName,
     savedWorkflowName: "",
     name: isNew ? (source.name ?? "") : workflowName,
+    description: source.description ?? "",
     projects: Array.isArray(source.projects) ? [...source.projects] : [],
     inputs: inputNames.map((inName) => schemaToEditorField(inName, inputsMap[inName], isNew)),
     open: "",
@@ -454,7 +457,7 @@ function clearWorkflowDrawerErrors() {
   const topErr = $("workflow-drawer-error");
   topErr.hidden = true;
   topErr.textContent = "";
-  for (const id of ["error-workflow-name", "error-workflow-projects", "error-workflow-inputs", "error-workflow-steps"]) {
+  for (const id of ["error-workflow-name", "error-workflow-description", "error-workflow-projects", "error-workflow-inputs", "error-workflow-steps"]) {
     const el = $(id);
     if (el) {
       el.hidden = true;
@@ -578,10 +581,23 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   });
   maxWrap.append(maxInput);
   appendHint(maxWrap, "workflows.inputs.max_bytes_hint");
+  const aboutWrap = element("label", "form-field input-about-wrap");
+  aboutWrap.append(element("span", "", t("workflows.inputs.description")));
+  const aboutInput = element("input", "field-description-input");
+  aboutInput.type = "text";
+  aboutInput.maxLength = 200;
+  aboutInput.autocomplete = "off";
+  aboutInput.value = fieldObj.description ?? "";
+  aboutInput.addEventListener("input", () => {
+    fieldObj.description = aboutInput.value;
+  });
+  aboutWrap.append(aboutInput);
+  appendHint(aboutWrap, "workflows.inputs.description_hint");
   const maxButton = element("button", "icon-button field-more", "⋯");
   maxButton.type = "button";
-  maxButton.setAttribute("aria-label", t("workflows.inputs.advanced"));
-  maxButton.title = t("workflows.inputs.advanced");
+  const moreLabel = t(options.describes ? "workflows.inputs.more" : "workflows.inputs.advanced");
+  maxButton.setAttribute("aria-label", moreLabel);
+  maxButton.title = moreLabel;
   maxButton.addEventListener("click", () => {
     fieldObj.advancedOpen = !fieldObj.advancedOpen;
     syncKindVisibility();
@@ -597,9 +613,10 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   function syncKindVisibility() {
     const supportsMaxBytes = !fieldObj.integerEnum && (fieldObj.kind === "text" || fieldObj.kind === "choice");
     choicesWrap.hidden = fieldObj.kind !== "choice";
-    maxButton.hidden = !supportsMaxBytes;
+    maxButton.hidden = !supportsMaxBytes && !options.describes;
     maxButton.setAttribute("aria-expanded", String(Boolean(fieldObj.advancedOpen)));
     maxWrap.hidden = !supportsMaxBytes || !fieldObj.advancedOpen;
+    aboutWrap.hidden = !options.describes || !fieldObj.advancedOpen;
   }
 
   const typeSelect = createFieldTypeSelect(fieldObj.kind, options.lists, (nextKind) => {
@@ -644,7 +661,7 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   drawItems();
   syncKindVisibility();
   row.addEventListener("change", refreshDecisions);
-  row.append(mainGrid, choicesWrap, maxWrap, rowErr, itemsWrap);
+  row.append(mainGrid, choicesWrap, aboutWrap, maxWrap, rowErr, itemsWrap);
   return row;
 }
 
@@ -698,7 +715,7 @@ function renderEditorInputs() {
           $("workflow-add-input").focus();
         }
       },
-      { defaultMaxPlaceholder: "4000", placeholder: t("workflows.inputs.name_placeholder"), required: t("workflows.inputs.required") },
+      { describes: true, defaultMaxPlaceholder: "4000", placeholder: t("workflows.inputs.name_placeholder"), required: t("workflows.inputs.required") },
     );
     list.append(row);
   });
@@ -1071,20 +1088,24 @@ function moreOptions(stepObj) {
   more.addEventListener("toggle", () => {
     stepObj.advancedOpen = more.open;
   });
-  const freshRow = element("label", "toggle-row");
-  const freshCopy = element("span", "toggle-copy");
-  freshCopy.append(
-    element("span", "toggle-title", t("workflows.step.fresh_session_label")),
-    element("small", "toggle-desc", t("workflows.step.fresh_session_hint")),
-  );
-  const freshInput = element("input", "toggle-input step-fresh-session-input");
-  freshInput.type = "checkbox";
-  freshInput.checked = Boolean(stepObj.fresh_session);
-  freshInput.addEventListener("change", () => {
-    stepObj.fresh_session = freshInput.checked;
-  });
-  freshRow.append(freshCopy, freshInput);
-  more.append(element("summary", "", t("workflows.step.advanced")), freshRow, stepProblem("fresh_session"));
+  const toggle = (field, className) => {
+    const row = element("label", "toggle-row");
+    const copy = element("span", "toggle-copy");
+    copy.append(
+      element("span", "toggle-title", t(`workflows.step.${field}_label`)),
+      element("small", "toggle-desc", t(`workflows.step.${field}_hint`)),
+    );
+    const input = element("input", `toggle-input ${className}`);
+    input.type = "checkbox";
+    input.checked = Boolean(stepObj[field]);
+    input.addEventListener("change", () => {
+      stepObj[field] = input.checked;
+    });
+    row.append(copy, input);
+    return row;
+  };
+  more.append(element("summary", "", t("workflows.step.advanced")), toggle("asks", "step-asks-input"), stepProblem("asks"),
+    toggle("fresh_session", "step-fresh-session-input"), stepProblem("fresh_session"));
   return more;
 }
 
@@ -1134,6 +1155,7 @@ function renderWorkflowDrawerFromState() {
   }
 
   $("workflow-name").value = workflowEditorState.name;
+  $("workflow-description").value = workflowEditorState.description;
   $("workflow-delete").hidden = isNew;
   syncRename();
 
@@ -1190,7 +1212,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
 function newEditorField() {
   return {
     uid: nextEditorUid(), originalName: "", name: "", kind: "text", integerEnum: false, required: true,
-    choices: "", max_bytes: "", advancedOpen: false,
+    choices: "", max_bytes: "", description: "", advancedOpen: false,
   };
 }
 
@@ -1211,6 +1233,7 @@ function newEditorStep(type, profile = "") {
     max_fix_attempts: "",
     max_revisions: "",
     fresh_session: false,
+    asks: false,
     rework: null,
     revise: "",
     advancedOpen: false,
@@ -1253,6 +1276,7 @@ function editorStateToEditPayload(state, forPreview = false) {
     required: Boolean(item.required),
     choices: item.choices,
     max_bytes: item.max_bytes.trim(),
+    description: (item.description ?? "").trim(),
     ...(item.kind === "list" && { max_items: item.max_items.trim(), fields: fieldsPayload(item.fields) }),
   }));
   const inputs = fieldsPayload(state.inputs);
@@ -1290,6 +1314,7 @@ function editorStateToEditPayload(state, forPreview = false) {
         : null,
       max_fix_attempts: s.max_fix_attempts.trim(),
       fresh_session: Boolean(s.fresh_session),
+      asks: Boolean(s.asks),
       rework: s.rework ? {
         step: s.rework.step,
         when: { field: s.outputFields.find(({ uid }) => uid === s.rework.field)?.name.trim() ?? "", equals: s.rework.equals },
@@ -1302,6 +1327,7 @@ function editorStateToEditPayload(state, forPreview = false) {
     isNew: forPreview ? undefined : state.isNew,
     originalName: !forPreview && !state.isNew ? name : undefined,
     name,
+    description: state.description.trim(),
     projects: [...state.projects],
     inputs,
     starts_from: state.inputs.find(({ uid }) => uid === state.startsFrom)?.name.trim() ?? "",
@@ -1395,7 +1421,7 @@ function showInputRowError(rowEl, field, message, openAdvanced = false) {
     errEl.hidden = false;
     errEl.textContent = message;
   }
-  const selector = { max_bytes: ".field-max-bytes-input", enum: ".field-choices-input", type: ".field-type-select", max_items: ".field-max-items-input", fields: ".list-add-field" }[field] ?? ".field-name-input";
+  const selector = { max_bytes: ".field-max-bytes-input", description: ".field-description-input", enum: ".field-choices-input", type: ".field-type-select", max_items: ".field-max-items-input", fields: ".list-add-field" }[field] ?? ".field-name-input";
   const ctrl = rowEl.querySelector(selector) || rowEl.querySelector(".field-name-input");
   if (ctrl) {
     ctrl.setAttribute("aria-invalid", "true");
@@ -1443,6 +1469,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
     output: ".step-output-group .field-name-input, .step-add-output-btn",
     max_fix_attempts: ".step-fix-attempts-input",
     fresh_session: ".step-fresh-session-input",
+    asks: ".step-asks-input",
     max_revisions: ".step-max-revisions-input",
     loop: ".step-loop-group select",
     card: ".member-picker, .step-of-group input, .step-open",
@@ -1649,6 +1676,10 @@ function handleWorkflowSaveError(error, workflowName) {
     if (mapped) {
       if (mapped.section === "name") {
         showTopSectionError("error-workflow-name", detail, $("workflow-name"));
+        return;
+      }
+      if (mapped.section === "description") {
+        showTopSectionError("error-workflow-description", detail, $("workflow-description"));
         return;
       }
       if (mapped.section === "projects") {
@@ -1901,6 +1932,10 @@ function initWorkflowsView() {
     if (!workflowEditorState) return;
     workflowEditorState.name = $("workflow-name").value;
     syncRename();
+  });
+
+  $("workflow-description").addEventListener("input", ({ target }) => {
+    if (workflowEditorState) workflowEditorState.description = target.value;
   });
 
   $("workflow-inputs-list").addEventListener("change", () => { if (workflowEditorState) renderStartsFrom(); });

@@ -138,6 +138,7 @@ const basicInitManifest = `profiles:
 workflows:
   # Fix one reported issue, run the project check, then ask for approval.
   fix-issue:
+    description: Fixes a reported problem in the project and runs its check.
     projects: [{{.Project}}]
     inputs:
       issue: {type: string, required: true, max_bytes: 8000}
@@ -148,6 +149,7 @@ workflows:
 
   # Add tests for one target, run the project check, then ask for approval.
   write-tests:
+    description: Adds tests for the part of the project that you name.
     projects: [{{.Project}}]
     inputs:
       target: {type: string, required: true, max_bytes: 4000}
@@ -158,6 +160,7 @@ workflows:
 
   # Review the code without a check run, then ask for approval of the findings.
   review-only:
+    description: Reviews one part of the project and reports what it finds, without changing it.
     projects: [{{.Project}}]
     inputs:
       focus: {type: string, required: true, max_bytes: 4000}
@@ -195,6 +198,7 @@ team:
 workflows:
   # One change: the agent does it, your tests run, the reviewer reads it.
   implement:
+    description: Makes a change in the project, with a check and a review.
     projects: [{{.Project}}]
     inputs:
       task: {type: string, required: true, max_bytes: 8000}
@@ -221,6 +225,7 @@ workflows:
   # Someone else's change: the reviewer reads a pull request or a branch, and you
   # get what it found. Nothing is changed.
   review-pr:
+    description: Reads the changes of a pull request or a branch and reports the problems.
     projects: [{{.Project}}]
     inputs:
       pull_request: {type: string, required: true, max_bytes: 300}
@@ -239,6 +244,7 @@ workflows:
 
   # Split independent work once, then send it to the implement workflow.
   split-task:
+    description: Divides a request into independent tasks and sends each one to another workflow.
     projects: [{{.Project}}]
     inputs:
       task: {type: string, required: true, max_bytes: 8000}
@@ -271,6 +277,7 @@ workflows:
 
   # A big goal: the coordinator splits it into implement tasks and follows them.
   big-goal:
+    description: Takes a big goal, breaks it into tasks and follows them to the end.
     projects: [{{.Project}}]
     inputs:
       goal: {type: string, required: true, max_bytes: 8000}

@@ -426,7 +426,7 @@ const boardSends = {
 
 // boardVisits are the moves that a person answers first, each at the question that the window has for it.
 const boardVisits = {
-  open: ({ id, reason }) => (reason === "decision_needed" ? openQuestion : openTask)(id),
+  open: ({ id, reason }) => (["decision_needed", "answer_needed"].includes(reason) ? openQuestion : openTask)(id),
   approve: ({ id }) => visitDecision(id, "approve"),
   changes: ({ id }) => visitDecision(id, "changes"),
   deliver: ({ id }) => visitDelivery(id),

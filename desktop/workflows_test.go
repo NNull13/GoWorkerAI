@@ -1012,6 +1012,7 @@ func TestSplitTemplateIsTheOneOfInit(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const { config } = JSON.parse(process.argv[2]);
+delete config.workflows["split-task"].description; // the window has words of its own
 const { role: _, ...split } = config.workflows["split-task"].steps[0];
 const { name, ...template } = logic.workflowTemplate("split-task", { ...config, workflows: { implement: config.workflows.implement } });
 assert.equal(name, "split-task");
@@ -1021,6 +1022,11 @@ assert.deepEqual(template, { ...config.workflows["split-task"], steps: [{ ...spl
 
 const sample = logic.starterManifest({ projects: [{ root: "/work", name: template.projects[0] }], members: logic.proposeTeam([]) });
 assert.deepEqual(sample.workflows["split-task"], config.workflows["split-task"]);
+
+const say = (key) => key.endsWith("_desc") ? "What it is for." : key;
+assert.equal(logic.workflowTemplate("split-task", config, say).description, "What it is for.");
+const described = logic.starterManifest({ projects: [{ root: "/work", name: "app" }], members: logic.proposeTeam([]), say }).workflows;
+for (const [id, { description }] of Object.entries(described)) assert.equal(description, "What it is for.", id);
 
 // Without implement, or where it does not run, the person chooses who gets the tasks.
 for (const workflows of [undefined, { implement: { ...config.workflows.implement, projects: ["other"] } }]) {

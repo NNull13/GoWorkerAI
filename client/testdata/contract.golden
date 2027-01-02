@@ -34,6 +34,8 @@ const LogDeliver = "deliver"
 const LogLint = "lint"
 const LogSetup = "setup"
 const LogTool = "tool"
+const MaxAnswerBytes = 8 << 10
+const MaxAnswerTaskBytes = 64 << 10
 const MaxChoosePathBytes = 4 << 10
 const MaxCreateTokenBytes = 4 << 10
 const MaxDecideApprovalBytes = 96 << 10
@@ -49,6 +51,7 @@ const MaxReportBytes = MaxResponseBytes / 2
 const MaxReportExcerptBytes = 2 << 10
 const MaxResolveConflictBytes = 4 << 10
 const MaxResponseBytes = 8 << 20
+const MaxResultFiles = 500
 const MaxSecretBytes = 16 << 10
 const MaxStartDecisionBytes = 16 << 10
 const MaxStartTriggerBytes = 4 << 10
@@ -58,6 +61,7 @@ const MaxTryDecisionBytes = 128 << 10
 const MaxTryToolBytes = 128 << 10
 const MaxTryTriggerBytes = 512 << 10
 const OperatorTokenFileEnv = "GOWORKER_OPERATOR_TOKEN_FILE"
+const PauseAnswerNeeded = "answer_needed"
 const PauseBudget = "budget"
 const PauseConfigChanged = "config_changed"
 const PauseDecisionNeeded = "decision_needed"
@@ -107,6 +111,11 @@ type ActionNext.Data map[string]json.RawMessage json:"data,omitempty"
 type ActionNext.From map[string]string json:"from,omitempty"
 type ActionNext.Name string json:"name"
 type ActionNext.Step string json:"step"
+type ActionResult struct
+type ActionResult.Data json.RawMessage json:"data"
+type ActionResult.Name string json:"name"
+type ActionResult.Skipped bool json:"skipped,omitempty"
+type ActionResult.Step string json:"step"
 type ActionTarget struct
 type ActionTarget.After string json:"after,omitempty"
 type ActionTarget.Before string json:"before,omitempty"
@@ -120,6 +129,18 @@ type ActionTarget.Untested bool json:"untested,omitempty"
 type Actor struct
 type Actor.Kind string json:"kind"
 type Actor.Name string json:"name,omitempty"
+type AgentAnswer struct
+type AgentAnswer.AgentQuestion embedded json:""
+type AgentAnswer.Answer string json:"answer"
+type AgentAnswer.At time.Time json:"at"
+type AgentAnswer.By Actor json:"by"
+type AgentQuestion struct
+type AgentQuestion.Number int json:"number"
+type AgentQuestion.Step string json:"step"
+type AgentQuestion.Text string json:"text"
+type AnswerTaskRequest struct
+type AnswerTaskRequest.Answer string json:"answer"
+type AnswerTaskRequest.Number int json:"number"
 type Approval struct
 type Approval.Action *ApprovalAction json:"action,omitempty"
 type Approval.AttemptID string json:"attempt_id"
@@ -354,6 +375,7 @@ type Inbox.Items []InboxItem json:"items"
 type Inbox.Ready []InboxItem json:"ready,omitempty"
 type InboxItem struct
 type InboxItem.Action *ApprovalAction json:"action,omitempty"
+type InboxItem.AnswerNeeded *AgentQuestion json:"answer_needed,omitempty"
 type InboxItem.ApprovalID string json:"approval_id,omitempty"
 type InboxItem.Conflicts []string json:"conflicts,omitempty"
 type InboxItem.Findings string json:"findings,omitempty"
@@ -608,6 +630,8 @@ type SubmitTaskRequest.Project string json:"project"
 type SubmitTaskRequest.Workflow string json:"workflow"
 type Task struct
 type Task.Acceptance string json:"acceptance,omitempty"
+type Task.AnswerNeeded *AgentQuestion json:"answer_needed,omitempty"
+type Task.Answers []AgentAnswer json:"answers,omitempty"
 type Task.AttemptID string json:"attempt_id,omitempty"
 type Task.BaseTask string json:"base_task,omitempty"
 type Task.Children []string json:"children,omitempty"
@@ -687,6 +711,24 @@ type TaskReport.Task ReportTask json:"task"
 type TaskReport.Totals ReportTotals json:"totals"
 type TaskReport.TreeTotals ReportTotals json:"tree_totals"
 type TaskReport.Truncated bool json:"truncated,omitempty"
+type TaskResult struct
+type TaskResult.Actions []ActionResult json:"actions"
+type TaskResult.AnswerNeeded *AgentQuestion json:"answer_needed,omitempty"
+type TaskResult.Branch string json:"branch,omitempty"
+type TaskResult.ChangedFiles []string json:"changed_files"
+type TaskResult.Commit string json:"commit,omitempty"
+type TaskResult.Data json.RawMessage json:"data,omitempty"
+type TaskResult.FilesOmitted int json:"files_omitted,omitempty"
+type TaskResult.FilesUnknown bool json:"files_unknown,omitempty"
+type TaskResult.Finished bool json:"finished"
+type TaskResult.Project string json:"project"
+type TaskResult.Reason string json:"reason,omitempty"
+type TaskResult.Status TaskStatus json:"status"
+type TaskResult.Step string json:"step,omitempty"
+type TaskResult.Task string json:"task"
+type TaskResult.Text string json:"text,omitempty"
+type TaskResult.TextTruncated bool json:"text_truncated,omitempty"
+type TaskResult.Workflow string json:"workflow"
 type TaskStatus string
 type TaskStep struct
 type TaskStep.CostMicroUSD *int64 json:"cost_micro_usd"
@@ -700,6 +742,8 @@ type TaskStep.TokensCached *int64 json:"tokens_cached"
 type TaskStep.TokensIn *int64 json:"tokens_in"
 type TaskStep.TokensOut *int64 json:"tokens_out"
 type TaskWait struct
+type TaskWait.AnswerNeeded *AgentQuestion json:"answer_needed,omitempty"
+type TaskWait.AnswerTask string json:"answer_task,omitempty"
 type TaskWait.ID string json:"id"
 type TaskWait.NextActions []string json:"next_actions,omitempty"
 type TaskWait.Reason string json:"reason,omitempty"
@@ -880,3 +924,24 @@ type WorkSentBack struct
 type WorkSentBack.Person int json:"person"
 type WorkSentBack.Review int json:"review"
 type WorkSentBack.Rules int json:"rules"
+type WorkflowField struct
+type WorkflowField.Description string json:"description,omitempty"
+type WorkflowField.Enum []string json:"enum,omitempty"
+type WorkflowField.Fields []WorkflowField json:"fields,omitempty"
+type WorkflowField.MaxBytes int json:"max_bytes,omitempty"
+type WorkflowField.MaxItems int json:"max_items,omitempty"
+type WorkflowField.Name string json:"name"
+type WorkflowField.Required bool json:"required,omitempty"
+type WorkflowField.Type string json:"type"
+type WorkflowInfo struct
+type WorkflowInfo.Actions []string json:"actions"
+type WorkflowInfo.ChangesFiles bool json:"changes_files"
+type WorkflowInfo.Description string json:"description,omitempty"
+type WorkflowInfo.Inputs []WorkflowField json:"inputs"
+type WorkflowInfo.Name string json:"name"
+type WorkflowInfo.NeedsPerson bool json:"needs_person"
+type WorkflowInfo.Projects []string json:"projects"
+type WorkflowInfo.Returns []WorkflowField json:"returns"
+type WorkflowInfo.StartsFrom string json:"starts_from,omitempty"
+type WorkflowList struct
+type WorkflowList.Workflows []WorkflowInfo json:"workflows"

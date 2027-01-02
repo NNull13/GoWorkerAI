@@ -30,6 +30,7 @@ profiles:
 workflows:
   # Fix one reported issue, run the project check, then ask for approval.
   fix-issue:
+    description: Fixes a reported problem in the project and runs its check.
     projects: [app]
     inputs:
       issue: {type: string, required: true, max_bytes: 8000}

@@ -11,6 +11,8 @@ import (
 )
 
 func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
+	checkDescription(errs, joinPath(path, "description"), w.Description, MaxWorkflowDescriptionChars)
+
 	projectsPath := joinPath(path, "projects")
 	if len(w.Projects) == 0 && len(c.Projects) > 0 {
 		errs.add(CodeRequired, projectsPath, "at least one project is required")
@@ -37,6 +39,7 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 		inputPath := joinPath(inputsPath, name)
 		checkID(errs, inputPath, name)
 		w.Inputs[name].validate(errs, inputPath)
+		checkDescription(errs, joinPath(inputPath, "description"), w.Inputs[name].Description, MaxInputDescriptionChars)
 	}
 
 	if w.StartsFrom != "" {
@@ -194,11 +197,15 @@ func (s Step) validateKeys(errs *Errors, path string) {
 		errs.add(CodeInvalidValue, joinPath(path, "allow_empty"), "allow_empty is only valid on an agent step")
 	}
 	if s.Type != StepAgent {
+		forbid(errs, path, "asks", s.Type, s.Asks)
 		forbid(errs, path, "check", s.Type, s.Check != nil)
 		forbid(errs, path, "role", s.Type, s.Role != "")
 		forbid(errs, path, "cross_provider", s.Type, s.CrossProvider != nil)
 	}
 
+	if s.Asks && s.Wake != nil {
+		errs.add(CodeConflict, joinPath(path, "asks"), "a step with wake launches tasks and cannot ask; let an earlier step ask")
+	}
 	if s.Type != StepTool {
 		forbid(errs, path, "tool", s.Type, s.Tool != "")
 	}

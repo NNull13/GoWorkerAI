@@ -202,6 +202,13 @@ type Pauses interface {
 	// with PauseDecision, moves its cursor past the decision and readies it. It
 	// returns ErrConflict unless the task waits at the step of the event.
 	ChoosePath(ctx context.Context, id string, event tasks.Event) error
+	// PauseQuestion moves a running attempt's task to paused until someone answers
+	// question, keeping the provider session and the step.
+	PauseQuestion(ctx context.Context, id, attempt, session string, question json.RawMessage) error
+	// AnswerQuestion records the question_answered event of a task paused with
+	// PauseQuestion and readies it at the same step. Questions count from 1. It
+	// returns ErrConflict unless the task waits on that one.
+	AnswerQuestion(ctx context.Context, id string, number int, answer json.RawMessage) error
 	// ApproveStart queues a task that waits for the approval of its start.
 	// It returns ErrConflict for any other task.
 	ApproveStart(ctx context.Context, id string) error

@@ -317,7 +317,7 @@
   function boardRowPresentation(group, task, item) {
     if (group === "needs") {
       const kind = item?.kind === "ready" ? "ready" : item ? inboxAlertKind(item) : task.integration?.state === "failed" ? "delivery" : taskStatus(task).replace(/^paused_/, "");
-      const verbs = { approval: "needs.do.review", decision_needed: "paths.choose", delivery: "needs.do.delivery", failed: "cockpit.alert.see_failure", interrupted: "cockpit.alert.see_failure", ready: "needs.do.deliver", login_required: "needs.do.login" };
+      const verbs = { approval: "needs.do.review", decision_needed: "paths.choose", answer_needed: "ask.answer", delivery: "needs.do.delivery", failed: "cockpit.alert.see_failure", interrupted: "cockpit.alert.see_failure", ready: "needs.do.deliver", login_required: "needs.do.login" };
       const tone = kind === "ready" ? "green" : ["failed", "interrupted", "delivery"].includes(kind) ? "red" : "amber";
       return { tone, icon: kind === "ready" ? "ship" : tone === "red" ? "failed" : "approval", textKey: item?.kind === "approval" || task.status === "awaiting_approval" ? "needs.do.review" : verbs[kind] ?? "cockpit.alert.open" };
     }
@@ -938,8 +938,8 @@
   }
 
   // taskStatus is the status to show. A paused task that waits for the
-  // operator (a login, a repin, or the path of a decision) shows that instead of a usage limit.
-  const operatorPauses = new Set(["login_required", "config_changed", "decision_needed", "start_approval"]);
+  // operator (a login, a repin, an answer, or the path of a decision) shows that instead of a usage limit.
+  const operatorPauses = new Set(["login_required", "config_changed", "decision_needed", "answer_needed", "start_approval"]);
   function waitsForOperator(task) {
     return task?.status === "paused" && operatorPauses.has(task.reason);
   }
@@ -954,6 +954,7 @@
       case "paused_config_changed":
       case "paused_login_required":
       case "paused_decision_needed":
+      case "paused_answer_needed":
       case "paused_start_approval":
         return { kind: taskStatus(task), tone: "amber" };
       case "paused_budget":
@@ -1778,7 +1779,25 @@
     return (readers.find((c) => !c.tools && !plays(catalog, "coordinator", c.profile)) ?? readers.find((c) => !c.tools) ?? readers[0] ?? candidates[0])?.profile ?? "";
   }
 
+  // describedBy gives a ready workflow the words that the window uses for it. Without them, as when no
+  // language is given, it has no description.
+  function describedBy(key, workflow, say) {
+    const description = say(key);
+    return description === key ? workflow : { description, ...workflow };
+  }
+
+  const TEMPLATE_WORDS = {
+    rework: "workflows.template.rework_desc", "review-pr": "workflows.template.pull_desc", "split-task": "workflows.template.split_desc",
+    "review-angles": "workflows.template.angles_desc", mail: "workflows.template.mail_desc",
+  };
+
   function workflowTemplate(kind, catalog, say = (key) => key) {
+    const workflow = templateOf(kind, catalog, say);
+    const words = TEMPLATE_WORDS[kind];
+    return words ? describedBy(words, workflow, say) : workflow;
+  }
+
+  function templateOf(kind, catalog, say) {
     const rawKind = typeof kind === "string" ? kind.trim() : "";
     const projects = catalogProjects(catalog);
     const candidates = catalogProfileCandidates(catalog);
@@ -1942,6 +1961,7 @@
       enumList = rawEnum;
     }
 
+    if (!extra.description) delete extra.description;
     const required = item?.required !== undefined ? Boolean(item.required) : Boolean(prevField?.required);
     if (manifestType === "list") {
       return {
@@ -2128,6 +2148,7 @@
         if (!stepKnownKeys.has(k) && v !== undefined) extra[k] = deepClone(v);
       }
       for (const k of sent) if (item[k] === null) delete extra[k];
+      if (extra.asks === false) delete extra.asks;
 
       const step = { id, type };
 
@@ -2278,12 +2299,14 @@
 
     const extraWf = {};
     for (const [k, v] of Object.entries(prevWf)) {
-      if (!["projects", "inputs", "starts_from", "steps", "fresh_session"].includes(k)) {
+      if (!["description", "projects", "inputs", "starts_from", "steps", "fresh_session"].includes(k)) {
         extraWf[k] = v;
       }
     }
 
     const wf = {};
+    const description = edit.description ?? prevWf.description;
+    if (description) wf.description = description;
     const freshWf = edit.fresh_session !== undefined ? edit.fresh_session : prevWf.fresh_session;
     if (freshWf === true) {
       wf.fresh_session = true;
@@ -2347,6 +2370,7 @@
     if (path === "workflows") return { section: "name" };
     const prefix = `workflows.${workflowName}`;
     if (path === prefix) return { section: "name" };
+    if (path === `${prefix}.description`) return { section: "description" };
     if (!path.startsWith(`${prefix}.`)) return null;
     const rest = path.slice(prefix.length + 1);
     if (rest === "projects" || rest.startsWith("projects[")) {
@@ -2365,6 +2389,9 @@
       }
       if (sub === "enum" || sub.startsWith("enum[")) {
         return { section: "input", inputName, field: "enum" };
+      }
+      if (sub === "description") {
+        return { section: "input", inputName, field: "description", advanced: true };
       }
       if (sub === "type") {
         return { section: "input", inputName, field: "type" };
@@ -2417,6 +2444,9 @@
       }
       if (sub === "max_fix_attempts") {
         return { section: "step", stepIndex, field: "max_fix_attempts", advanced: true };
+      }
+      if (sub === "asks") {
+        return { section: "step", stepIndex, field: "asks", advanced: true };
       }
       if (sub === "fresh_session") {
         return { section: "step", stepIndex, field: "fresh_session", advanced: true };
@@ -2614,7 +2644,7 @@
   }
 
   // roleWorkflow is the workflow that gives work to a role, or null when the team has one already.
-  function roleWorkflow(config, role) {
+  function roleWorkflow(config, role, say = (key) => key) {
     const workflows = config?.workflows ?? {};
     const name = STARTER_ROLES[role].name;
     const asked = Object.values(workflows).some(({ steps }) => placedSteps(steps).some(({ step }) => step.role === name));
@@ -2624,14 +2654,14 @@
     const has = (key) => members.some((member) => standardRole(member.role) === key);
     if (role === "coordinator") {
       if (!has("implementer") || !Object.hasOwn(workflows, "implement")) return null;
-      return { id: freeId("big-goal", new Set(Object.keys(workflows))), workflow: bigGoalWorkflow(projects, Object.hasOwn(workflows, "design")) };
+      return { id: freeId("big-goal", new Set(Object.keys(workflows))), workflow: describedBy("onboarding.workflow.big-goal_desc", bigGoalWorkflow(projects, Object.hasOwn(workflows, "design")), say) };
     }
-    if (role === "reviewer") return { id: freeId("review-pr", new Set(Object.keys(workflows))), workflow: pullRequestWorkflow(projects, { role: name }) };
+    if (role === "reviewer") return { id: freeId("review-pr", new Set(Object.keys(workflows))), workflow: describedBy("onboarding.workflow.review-pr_desc", pullRequestWorkflow(projects, { role: name }), say) };
     const step = makerStep(role, {
       check: projects.some((id) => config.projects[id].check),
       simulated: members.some((member) => member.role === name && config.profiles?.[member.profile]?.adapter === SIMULATED_PROVIDER),
     });
-    return { id: freeId(step.id, new Set(Object.keys(workflows))), workflow: changeWorkflow(projects, step, has("reviewer")) };
+    return { id: freeId(step.id, new Set(Object.keys(workflows))), workflow: describedBy(`onboarding.workflow.${step.id}_desc`, changeWorkflow(projects, step, has("reviewer")), say) };
   }
 
   // submitTool lets a coordinator launch the workflows, in any of the projects.
@@ -2640,8 +2670,8 @@
   }
 
   // addRoleWorkflow adds the workflow of a role. The coordinator can launch that of a role that makes changes.
-  function addRoleWorkflow(config, role) {
-    const own = roleWorkflow(config, role);
+  function addRoleWorkflow(config, role, say) {
+    const own = roleWorkflow(config, role, say);
     if (!own) return config;
     const next = deepClone(config);
     next.workflows = { ...next.workflows, [own.id]: own.workflow };
@@ -3259,7 +3289,7 @@
     for (const [id, build] of Object.entries(starterWorkflows)) {
       if (id !== "implement" && excluded.has(id)) continue;
       const workflow = build({ config, names, maker, checked, reviewed: of("reviewer").length > 0, of, workflows, say });
-      if (workflow) workflows[id] = workflow;
+      if (workflow) workflows[id] = describedBy(`onboarding.workflow.${id}_desc`, workflow, say);
     }
     config.tools = [submitTool(["implement", "design"].filter((id) => Object.hasOwn(workflows, id)), names)];
     return config;

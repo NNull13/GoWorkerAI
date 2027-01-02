@@ -131,12 +131,20 @@ const (
 	// an agent, a trigger or a token created. Nothing of it ran yet, so it holds
 	// no reservation of its project.
 	PauseStartApproval = "start_approval"
+	// PauseAnswerNeeded waits for whoever requested the task to answer a question
+	// of an agent. It can take days, so meanwhile the task holds no reservation
+	// of its project.
+	PauseAnswerNeeded = "answer_needed"
 )
 
 // ReadyPathChosen is the reason of a ready task whose path a person chose. It
 // waits for a reservation of its project like a queued task, because it gave up
 // its own while it waited for the person.
 const ReadyPathChosen = "path_chosen"
+
+// ReadyAnswered is the reason of a ready task whose question has an answer. It
+// waits for a reservation like one with ReadyPathChosen.
+const ReadyAnswered = "answered"
 
 // Reasons of the ready event of a task that goes on after a pause: the usage
 // limit is over, or the operator logged in. The step runs again on the work it
@@ -382,6 +390,9 @@ const (
 	// StepDecided records the path that a decision step takes, or keeps in a
 	// later round, and advances the step cursor.
 	StepDecided EventKind = "step_decided"
+	// QuestionAnswered records the answer to the question that an agent asked. The
+	// step cursor stays, because the step runs again with the answer.
+	QuestionAnswered EventKind = "question_answered"
 	// StepSkipped advances the step cursor past a step that the task does not
 	// run, because its decisions took another path.
 	StepSkipped EventKind = "step_skipped"

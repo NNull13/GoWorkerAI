@@ -670,6 +670,7 @@ Limits to know: Codex and the Claude Code command sandbox confine writes and net
 
 Each workflow has:
 
+- `description`: optional text of at most 500 characters that says what the workflow is for. People see it in **New task**, and other agents read it with `goworker workflows` or the `workflows_list` tool to choose one.
 - `projects`: required list of unique project IDs the workflow may run against.
 - `inputs`: optional map of input names to definitions (see below).
 - `steps`: required ordered list.
@@ -681,7 +682,7 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt` (at most 16 KiB), `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, `rework`, `fresh_session`, and `allow_empty` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
+| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt` (at most 16 KiB), `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, `rework`, `fresh_session`, `asks`, and `allow_empty` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `tool` | `id`, `tool`, optional `with` and `on_failure` | Uses one tool of the team once, without an agent. See [Tool steps](#tool-steps). |
 | `action` | `id`, `action`, optional `with`, `approval`, `ask_when` and `on_failure` | Merges the work, opens a pull request or uses a tool, after a person approves exactly that. See [Actions](#actions). |
@@ -757,6 +758,28 @@ projects:
 - An agent without network cannot install a package that it adds. Add it yourself first.
 
 `goworker init` and the window propose the command from the lock file: npm, pnpm, Yarn, Bun or uv. In the window you choose the language, which is detected, and you can change its commands, then or later in **Settings**, **Commands of the project**. For a `package.json` with dependencies and no lock file they propose `npm install --no-package-lock`.
+
+### Questions of an agent
+
+`asks: true` on an agent step lets its agent ask for something that the task does not say, in place of guessing:
+
+```yaml
+workflows:
+  reply:
+    description: Answers a customer from the history of their order.
+    projects: [shop]
+    inputs:
+      mail: { type: string, required: true, max_bytes: 8000, description: The whole mail of the customer. }
+    steps:
+      - { id: write, type: agent, role: support, asks: true }
+```
+
+- The agent ends its reply with `{"status":"needs_answer","question":"..."}` and nothing else in that object. The daemon tells it how, and when it is right to ask.
+- The task pauses with the reason `answer_needed`. It frees its slot and its place in the project, and keeps its workspace.
+- Whoever asked for the task answers: a person in the window or with `goworker answer TASK "..."`, or another agent with the `task_answer` tool. The same step then goes on, in the same conversation when the provider keeps one, and the later steps get the answer too.
+- A task can ask 5 questions. One more fails the task. A repair after a failed check cannot ask.
+- An answer is data. It never approves an action nor changes what the agent may do. Do not answer with a secret: use the [secrets of tools](#secrets-of-tools).
+- A step with `wake` cannot have `asks`. Let an earlier step ask.
 
 ### Agent step context
 
@@ -954,6 +977,7 @@ The rounds used are counted for the task and step, across attempts, pauses, rest
 | --- | --- | --- |
 | `type` | yes | `string`, signed 64-bit `integer`, `decimal`, or `boolean`. A `decimal` is an exact number with an optional fraction, such as `1000.50`: at most 32 characters, without an exponent. It is never rounded, and `1000.50` and `1000.5` are the same value. |
 | `required` | no | Default `false`. |
+| `description` | no | What to put here, in at most 200 characters. Whoever starts a task reads it, a person or another agent. |
 | `max_bytes` | for `string` | Maximum UTF-8 size of the value, from 1 to 65536. Not allowed on other types. |
 | `enum` | no | Up to 256 distinct allowed values for strings or integers. A string value is at most `max_bytes` long. Write integer entries as decimal strings such as `"42"`. Not allowed on decimals and booleans. |
 
@@ -1586,7 +1610,7 @@ Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest l
 {"mcpServers": {"goworker": {"command": "goworker", "args": ["--state-dir", "/path/to/state", "mcp"]}}}
 ```
 
-Tools: `hub_status`, `inbox`, `next`, `team`, `triggers_list`, `trigger_run`, `task_submit`, `task_list`, `task_status`, `task_report`, `task_logs`, `task_wait`, `task_resubmit`, `task_repin`, `approvals_list`, `approval_show`, `approval_request_changes`, and `usage`. Results are compact JSON text. `task_list` returns the newest tasks first (default 20, at most 100). `task_status` includes per-step usage and the last 10 events. `task_report` returns the [task report](API.md#task-report). `task_wait` takes `ids`, `until` (`terminal` by default, or `attention`), `any` and `timeout_seconds` (default 120, at most 600). It waits as `goworker wait` does and returns `{"timed_out":…,"tasks":[…]}` with each task's `id`, `status`, `reason` and `next_actions`; running out of time is a result with `timed_out` true, not an error. `task_resubmit` accepts terminal tasks only. `approval_show` returns the approval hash and the step output and report it covers, each cut at 4 KiB. `approval_request_changes` takes feedback of at most 8 KiB and either `task` (its single pending approval, with its current hash) or `id` and `hash`. `inbox` returns what needs the operator with `next_actions` ([API](API.md)), and `next` returns its first item or `null`.
+Tools: `hub_status`, `inbox`, `next`, `team`, `workflows_list`, `triggers_list`, `trigger_run`, `task_submit`, `task_list`, `task_status`, `task_result`, `task_answer`, `task_report`, `task_logs`, `task_wait`, `task_resubmit`, `task_repin`, `approvals_list`, `approval_show`, `approval_request_changes`, and `usage`. Results are compact JSON text. An assistant usually needs four of them: `workflows_list` says what the team can do, `task_submit` asks for it, `task_wait` with `until: attention` waits, and `task_result` has the answer. When the wait returns `answer_needed`, `task_answer` takes `id` (the `answer_task`), `number` and `answer`; with a [scoped token](SECURITY.md#scoped-tokens) only for the tasks that it asked for. `task_result` cuts a long text at 48 KiB. `task_list` returns the newest tasks first (default 20, at most 100). `task_status` includes per-step usage and the last 10 events. `task_report` returns the [task report](API.md#task-report). `task_wait` takes `ids`, `until` (`terminal` by default, or `attention`), `any` and `timeout_seconds` (default 120, at most 600). It waits as `goworker wait` does and returns `{"timed_out":…,"tasks":[…]}` with each task's `id`, `status`, `reason` and `next_actions`; running out of time is a result with `timed_out` true, not an error. `task_resubmit` accepts terminal tasks only. `approval_show` returns the approval hash and the step output and report it covers, each cut at 4 KiB. `approval_request_changes` takes feedback of at most 8 KiB and either `task` (its single pending approval, with its current hash) or `id` and `hash`. `inbox` returns what needs the operator with `next_actions` ([API](API.md)), and `next` returns its first item or `null`.
 
 Deciding stays with a person. The server never exposes approve, reject, deliver, cancel, config apply, resume or recover, autonomy pause or resume, storage prune, or service control, and a call to one of those names returns an error that says it is human-only. The command exits with status 2 inside an agent step, where `GOWORKER_AGENT_TOKEN_FILE` is set. That check is a guardrail, not a security boundary.
 

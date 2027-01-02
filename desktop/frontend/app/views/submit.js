@@ -84,8 +84,8 @@ function renderSubmitForm(snapshot) {
   function renderFields() {
     const selected = workflows[workflow.value];
     const hint = $("submit-workflow-hint");
-    hint.hidden = !GoWorkerLogic.isBigGoalWorkflow(workflow.value, selected);
-    hint.textContent = hint.hidden ? "" : t("workflow.hint.big_goal");
+    hint.textContent = selected.description || (GoWorkerLogic.isBigGoalWorkflow(workflow.value, selected) ? t("workflow.hint.big_goal") : "");
+    hint.hidden = !hint.textContent;
     $("submit-map").replaceChildren(flowMap(selected.steps, { label: t("flow.map.label"), pathText: pathName }));
     $("submit-who").textContent = whoText(selected.steps);
     const previousProject = project.value || drafts.advanced?.project;
@@ -106,8 +106,9 @@ function renderSubmitForm(snapshot) {
       const labelText = element("span", "", schema.required ? shown : t("submit.field_optional", { name: shown }));
       const picker = name === "board_id" && control.tagName !== "SELECT" ? referencePicker(control, shown) : null;
       fieldLabel.append(labelText, ...(picker ? [picker.select] : []), control);
-      if (has(`input.hint.${name}`)) {
-        const help = element("small", "", t(`input.hint.${name}`));
+      const about = schema.description || (has(`input.hint.${name}`) ? t(`input.hint.${name}`) : "");
+      if (about) {
+        const help = element("small", "", about);
         fieldLabel.append(help);
         addHint(fieldLabel, help);
       }

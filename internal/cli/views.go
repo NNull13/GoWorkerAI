@@ -149,6 +149,10 @@ func (o output) viewTask(b *strings.Builder, task taskStatus) {
 		b.WriteString("\n")
 		printQuestion(b, *task.Question)
 	}
+	if task.AnswerNeeded != nil {
+		b.WriteString("\n")
+		writeAgentQuestion(b, *task.AnswerNeeded)
+	}
 	var next strings.Builder
 	o.nextOf(&next, task.Task)
 	if next.Len() > 0 {

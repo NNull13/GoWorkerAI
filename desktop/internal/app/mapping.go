@@ -29,6 +29,7 @@ func viewTask(t client.Task) task {
 		Superseded:   t.Superseded,
 		Decisions:    t.Decisions,
 		Question:     t.Question,
+		AnswerNeeded: t.AnswerNeeded,
 	}
 }
 

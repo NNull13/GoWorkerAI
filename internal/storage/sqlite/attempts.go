@@ -49,7 +49,7 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 		var err error
 		task, err = scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` `+taskFrom+`
 			WHERE t.status IN ('ready', 'queued')`+exclude+`
-			AND (t.status = 'ready' AND t.reason <> ? OR (
+			AND (t.status = 'ready' AND t.reason NOT IN (?, ?) OR (
 				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project AND `+holdsProject+`
 			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1)
 				-- While autonomy is paused no wake comes, so a due one holds nothing.
@@ -58,7 +58,7 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 				-- An unreconciled interruption holds its project.
 				AND NOT EXISTS (SELECT 1 FROM tasks held INDEXED BY tasks_unreconciled
 					WHERE held.status = 'interrupted' AND held.reconciled_at IS NULL AND held.project = t.project))
-			ORDER BY t.id LIMIT 1`, append(args, tasks.ReadyPathChosen, storage.WakeDue, storage.SendWakeDue+"%")...))
+			ORDER BY t.id LIMIT 1`, append(args, tasks.ReadyPathChosen, tasks.ReadyAnswered, storage.WakeDue, storage.SendWakeDue+"%")...))
 		if err != nil {
 			return err
 		}
@@ -79,7 +79,7 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 		// The session belongs to this attempt only; a later step must not inherit it.
 		// From here on it holds its project, so the reason that says otherwise ends.
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = 'running', provider_session = NULL, resume_at = NULL,
-			reason = CASE reason WHEN ? THEN '' ELSE reason END WHERE id = ?`, tasks.ReadyPathChosen, task.Seq); err != nil {
+			reason = CASE WHEN reason IN (?, ?) THEN '' ELSE reason END WHERE id = ?`, tasks.ReadyPathChosen, tasks.ReadyAnswered, task.Seq); err != nil {
 			return err
 		}
 		task.AttemptID = formatID(attemptPrefix, attemptNum)
@@ -93,10 +93,10 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 }
 
 // holdsProject selects the tasks that hold a reservation of their project. One
-// that waits for a person to choose a path or approve its start holds none, nor does it get one back
-// until it is claimed again.
+// that waits for a person to choose a path, answer a question or approve its start
+// holds none, nor does it get one back until it is claimed again.
 const holdsProject = `status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
-	AND reason NOT IN ('` + tasks.PauseDecisionNeeded + `', '` + tasks.PauseStartApproval + `', '` + tasks.ReadyPathChosen + `')`
+	AND reason NOT IN ('` + tasks.PauseDecisionNeeded + `', '` + tasks.PauseAnswerNeeded + `', '` + tasks.PauseStartApproval + `', '` + tasks.ReadyPathChosen + `', '` + tasks.ReadyAnswered + `')`
 
 func ownedTask(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64) (tasks.Task, error) {
 	task, err := getTask(ctx, tx, taskNum)

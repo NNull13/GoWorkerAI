@@ -56,6 +56,9 @@ type task struct {
 	// waits for a person to choose. Only the detail of one task has them.
 	Decisions []client.TaskDecision `json:"decisions,omitempty"`
 	Question  *client.TaskDecision  `json:"question,omitempty"`
+	// AnswerNeeded is the question of an agent that the task waits on, also only
+	// in the detail.
+	AnswerNeeded *client.AgentQuestion `json:"answer_needed,omitempty"`
 	// Source is who admitted the task (operator, agent, or recovery) and
 	// ParentID the task that launched it, so the app can nest subtasks.
 	Source     string   `json:"source,omitempty"`
@@ -144,6 +147,8 @@ type backend interface {
 	RepinTask(context.Context, string) error
 	// ChoosePath takes a path at the decision that a task waits on.
 	ChoosePath(ctx context.Context, id string, req client.ChoosePathRequest) error
+	// AnswerTask answers the question of an agent that a task waits on.
+	AnswerTask(ctx context.Context, id string, req client.AnswerTaskRequest) error
 	// DecideStart approves or rejects the start of a task that waits for it.
 	DecideStart(ctx context.Context, id string, req client.StartDecisionRequest) error
 	SetStartApproval(ctx context.Context, on bool) error
@@ -560,6 +565,14 @@ func handleTaskActions(mux *http.ServeMux, data backend) {
 			return
 		}
 		err := data.ChoosePath(r.Context(), r.PathValue("id"), req)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/answer", func(w http.ResponseWriter, r *http.Request) {
+		var req client.AnswerTaskRequest
+		if !decodeJSON(w, r, &req, client.MaxAnswerTaskBytes) {
+			return
+		}
+		err := data.AnswerTask(r.Context(), r.PathValue("id"), req)
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/start", func(w http.ResponseWriter, r *http.Request) {

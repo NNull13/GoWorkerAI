@@ -19,6 +19,29 @@ func (s *server) handleChoosePath(w http.ResponseWriter, r *http.Request) {
 	respond(w, wireTask(value), err)
 }
 
+// handleAnswer takes the answer to the question of an agent. Whoever requested
+// the task knows it, so a scoped token can answer for its own tasks and the ones
+// that they launched.
+func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
+	var req client.AnswerTaskRequest
+	if !decode(w, r, &req, client.MaxAnswerTaskBytes) {
+		return
+	}
+	if who := callerOf(r); who.scope != client.ScopeAll {
+		own, err := s.hub.RequestedBy(r.Context(), r.PathValue("id"), who.source())
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		if !own {
+			personRequired(w, fmt.Errorf("a person must do this: token %s can only answer for a task it submitted and those below it", who.Name))
+			return
+		}
+	}
+	value, err := s.hub.AnswerQuestion(r.Context(), r.PathValue("id"), req.Number, req.Answer)
+	respond(w, wireTask(value), err)
+}
+
 func handleTryDecision(w http.ResponseWriter, r *http.Request) {
 	var req client.TryDecisionRequest
 	if !decode(w, r, &req, client.MaxTryDecisionBytes) {

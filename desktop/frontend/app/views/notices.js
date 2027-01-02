@@ -54,7 +54,7 @@ function noticeAction(row, primary) {
   const resolve = kind === "delivery" && item.conflicts?.length;
   const into = item.into || item.integration?.into;
   const label = resolve ? "resolve.send" : {
-    decision_needed: "paths.choose", ready: "cockpit.alert.see_work", trigger: "cockpit.alert.trigger_open",
+    decision_needed: "paths.choose", answer_needed: "ask.answer", ready: "cockpit.alert.see_work", trigger: "cockpit.alert.trigger_open",
     login_required: "needs.do.login", failed: "cockpit.alert.see_failure", delivery: "needs.do.delivery",
     config_changed: "notices.continue", start_approval: "start.review",
   }[kind] ?? (row.decision ? "cockpit.alert.review" : "cockpit.alert.see_failure");
@@ -62,7 +62,7 @@ function noticeAction(row, primary) {
     if (resolve) return resolveDelivery(taskId, into);
     $("notices").close();
     if (kind === "trigger") return showTrigger(item.workflow, item.trigger_id);
-    if (kind === "decision_needed") return openQuestion(taskId);
+    if (["decision_needed", "answer_needed"].includes(kind)) return openQuestion(taskId);
     openTask(taskId);
   }, primary ? "action-button action-primary" : "action-button");
   button.setAttribute("aria-label", t(label) + " · " + row.title);
@@ -128,6 +128,7 @@ function matterReason({ kind, item }) {
   const reason = risk ? risk.params?.reasons || GoWorkerLogic.autonomyText(risk, t)
     : kind === "trigger" ? triggerErrorWords(item.reason)
     : kind === "decision_needed" ? t("task.reason_code.decision_needed")
+    : kind === "answer_needed" ? item.answer_needed?.text || t("task.reason_code.answer_needed")
     : kind === "login_required" || kind === "config_changed" ? t(`task.banner.paused_${kind}`)
     : ["failed", "interrupted", "delivery"].includes(kind) ? failureWords({ kind, item, taskId: item.task_id })
     : (item.conflicts ?? []).join(", ") ||

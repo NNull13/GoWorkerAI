@@ -135,6 +135,13 @@ func stubMux(rec *recorder) *http.ServeMux {
 		}
 		reply(w, 200, client.Task{ID: "t_1", Status: client.TaskReady})
 	}))
+	mux.HandleFunc("POST /tasks/{id}/answer", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "t_conflict" {
+			reply(w, 409, client.ErrorResponse{Code: "CONFLICT", Message: "the task does not wait for an answer"})
+			return
+		}
+		reply(w, 200, client.Task{ID: "t_1", Status: client.TaskReady})
+	}))
 	mux.HandleFunc("POST /tasks/{id}/resolve", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") == "t_done" {
 			reply(w, 409, client.ErrorResponse{Code: "CONFLICT", Message: "no delivery conflict"})
@@ -418,6 +425,32 @@ func TestChoosePathRoute(t *testing.T) {
 		})
 	}
 	if body := rec.body["POST /tasks/t_1/path"]; body != `{"decision":"route","path":"big"}` {
+		t.Errorf("forwarded body = %s", body)
+	}
+}
+
+func TestAnswerTaskRoute(t *testing.T) {
+	b, rec := newStubBackend(t)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, Native{})
+	for _, tt := range []struct {
+		name, id, body string
+		status         int
+		want           string
+	}{
+		{"answered", "t_1", `{"number":1,"answer":"order 812"}`, http.StatusOK, `"accepted":true`},
+		{"somebody else answered", "t_conflict", `{"number":1,"answer":"order 812"}`, http.StatusConflict, "CONFLICT"},
+		{"unknown field", "t_1", `{"answer":"order 812","force":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"body over the limit", "t_1", `{"answer":"` + strings.Repeat("x", client.MaxAnswerTaskBytes) + `"}`, http.StatusBadRequest, "http: request body too large"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tasks/"+tt.id+"/answer", strings.NewReader(tt.body)))
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+				t.Errorf("answer = %d %s, want %d %s", w.Code, w.Body, tt.status, tt.want)
+			}
+		})
+	}
+	if body := rec.body["POST /tasks/t_1/answer"]; body != `{"number":1,"answer":"order 812"}` {
 		t.Errorf("forwarded body = %s", body)
 	}
 }

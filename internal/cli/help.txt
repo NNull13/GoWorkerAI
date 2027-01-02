@@ -16,6 +16,7 @@ Set up
   stop             Stop the daemon when no task is running
 
 Work
+  workflows        List what the team can do, or show what one asks and gives
   submit           Give a workflow a task to do
   resubmit         Queue a new run of a task
   list             List tasks, or find the task of a commit
@@ -23,6 +24,7 @@ Work
   watch            Follow a task until it ends
   wait             Wait until tasks end or need a person
   cancel           Cancel a task, and with --tree those it launched
+  result           Show what a task gives back: its answer, files and links
   report           Show what a task did and how it ended
   logs             Show the logs of the steps of a task
   diff             Show the changes a task made
@@ -38,6 +40,7 @@ Decide
   request-changes  Send the work back to the agent with feedback
   reject           End a task by rejecting its approval
   choose           Choose the path of a task when a value is missing
+  answer           Answer the question of an agent, so that its task goes on
   deliver          Merge the branch of a finished task into yours
   resolve          Give a conflicting delivery back to the team
 

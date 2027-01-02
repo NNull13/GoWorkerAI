@@ -144,3 +144,55 @@ func TestConfigTry(t *testing.T) {
 		})
 	}
 }
+
+func TestAnswerTask(t *testing.T) {
+	c, requests := startRecordingDaemon(t, map[string]canned{
+		"GET /tasks/t_1":         {body: `{"id":"t_1","status":"paused","reason":"answer_needed","answer_needed":{"number":2,"step":"write","text":"Which order?"}}`},
+		"POST /tasks/t_1/answer": {body: `{"id":"t_1","status":"ready"}`},
+		"GET /tasks/t_2":         {body: `{"id":"t_2","status":"running"}`},
+	})
+	out := captureStdout(t, func() {
+		if err := Run(t.Context(), Deps{}, c, []string{"answer", "t_1", "order 812"}, ""); err != nil {
+			t.Error(err)
+		}
+	})
+	sent := requests()
+	if len(sent) != 2 || sent[1].Body != `{"number":2,"answer":"order 812"}` || !strings.Contains(out, `"status":"ready"`) {
+		t.Errorf("sent %+v, printed %q", sent, out)
+	}
+	if err := Run(t.Context(), Deps{}, c, []string{"answer", "t_2", "812"}, ""); err == nil || !strings.Contains(err.Error(), "t_2 is running and does not wait for an answer") {
+		t.Errorf("answer for a running task = %v", err)
+	}
+	for _, args := range [][]string{{"answer"}, {"answer", "t_1"}, {"answer", "t_1", "order", "812"}, {"result"}, {"result", "t_1", "more"}, {"workflows", "a", "b"}} {
+		if err := Run(t.Context(), Deps{}, c, args, ""); ExitStatus(err) != 2 {
+			t.Errorf("%v = %v, want a usage error", args, err)
+		}
+	}
+}
+
+func TestWorkflowsCommand(t *testing.T) {
+	c, _ := startRecordingDaemon(t, map[string]canned{
+		"GET /workflows":        {body: `{"workflows":[{"name":"build","projects":["app"],"inputs":[],"returns":[],"actions":[]},{"name":"reply","projects":["app"],"inputs":[],"returns":[],"actions":[]}]}`},
+		"GET /tasks/t_1/result": {body: `{"task":"t_1","status":"succeeded","finished":true,"text":"Done.","changed_files":[],"actions":[]}`},
+	})
+	for _, tt := range []struct {
+		args       []string
+		want, skip string
+	}{
+		{[]string{"workflows"}, `"name":"build"`, "{\n"},
+		{[]string{"workflows", "reply"}, `"name":"reply"`, `"build"`},
+		{[]string{"result", "t_1"}, `"text":"Done."`, "{\n"},
+	} {
+		out := captureStdout(t, func() {
+			if err := Run(t.Context(), Deps{}, c, tt.args, ""); err != nil {
+				t.Error(err)
+			}
+		})
+		if !strings.Contains(out, tt.want) || strings.Contains(out, tt.skip) {
+			t.Errorf("%v printed %q", tt.args, out)
+		}
+	}
+	if err := Run(t.Context(), Deps{}, c, []string{"workflows", "gone"}, ""); err == nil || !strings.Contains(err.Error(), "workflow not found") {
+		t.Errorf("unknown workflow = %v", err)
+	}
+}

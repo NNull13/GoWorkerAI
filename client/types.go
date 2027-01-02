@@ -158,6 +158,9 @@ const (
 	// PauseStartApproval waits until a person approves the start of the task,
 	// with [Client.DecideStart].
 	PauseStartApproval = "start_approval"
+	// PauseAnswerNeeded waits until whoever requested the task answers the
+	// question of an agent: see Task.AnswerNeeded.
+	PauseAnswerNeeded = "answer_needed"
 )
 
 // Task is a queued or executed workflow submission.
@@ -205,11 +208,46 @@ type Task struct {
 	// Question is the decision that a task paused for PauseDecisionNeeded waits
 	// on. Answer it with [Client.ChoosePath]. Only GET /tasks/{id} sets it.
 	Question *TaskDecision `json:"question,omitempty"`
+	// AnswerNeeded is the question of an agent that a task paused for
+	// PauseAnswerNeeded waits on. Answer it with [Client.AnswerTask]. Answers are
+	// the ones that it got before, in order. Only GET /tasks/{id} sets them.
+	AnswerNeeded *AgentQuestion `json:"answer_needed,omitempty"`
+	Answers      []AgentAnswer  `json:"answers,omitempty"`
 	// Superseded is true for a failed or interrupted task that a newer task
 	// with the same workflow, project, parent, base and inputs replaced. Only
 	// GET /tasks sets it.
 	Superseded bool `json:"superseded,omitempty"`
 }
+
+// AgentQuestion is what an agent of a task asks whoever requested it. Number
+// counts the questions of the task from 1.
+type AgentQuestion struct {
+	Number int    `json:"number"`
+	Step   string `json:"step"`
+	Text   string `json:"text"`
+}
+
+// AgentAnswer is a question of an agent with the answer that it got.
+type AgentAnswer struct {
+	AgentQuestion
+	Answer string    `json:"answer"`
+	By     Actor     `json:"by"`
+	At     time.Time `json:"at"`
+}
+
+// AnswerTaskRequest answers question Number of a task, so a late answer never
+// reaches another question. Answer has at most MaxAnswerBytes.
+type AnswerTaskRequest struct {
+	Number int    `json:"number"`
+	Answer string `json:"answer"`
+}
+
+// MaxAnswerBytes bounds an answer, and MaxAnswerTaskBytes the request body of
+// [Client.AnswerTask].
+const (
+	MaxAnswerBytes     = 8 << 10
+	MaxAnswerTaskBytes = 64 << 10
+)
 
 // Who gave a decision its path: the By of a [TaskDecision].
 const (

@@ -171,7 +171,11 @@ func (p Profile) On(choice Choice) Profile {
 
 // Input declares a primitive field of a task's input payload.
 type Input struct {
-	Name     string
+	Name string
+	// Description says what to put in the input of a workflow. It is empty for
+	// the fields of a handoff, where the JSON of the authority leaves it out.
+	Description string `json:",omitempty"`
+
 	Type     InputType
 	Required bool
 	// MaxBytes bounds string inputs and is zero otherwise.
@@ -256,10 +260,13 @@ type Step struct {
 	FreshSession     bool
 	// AllowEmpty lets an editing step finish without changing the workspace.
 	AllowEmpty bool
-	ID         string
-	Kind       StepKind
-	Profile    string
-	Role       string
+	// Asks lets an agent step stop and ask whoever requested the task for a value
+	// that is missing. It grants nothing, so the authority leaves it out.
+	Asks    bool
+	ID      string
+	Kind    StepKind
+	Profile string
+	Role    string
 	// CrossProvider requires a member on a different adapter from the preceding editor.
 	CrossProvider bool
 	// Omitted leaves the step out of a task. It is only set by Catalog.TaskWorkflow.
@@ -326,7 +333,10 @@ func (s Step) RevisionLimit() int {
 type Workflow struct {
 	FreshSession bool
 	ID           string
-	Projects     []string
+	// Description tells a person or another program what the workflow is for. It
+	// grants nothing, so the authority of the workflow leaves it out.
+	Description string
+	Projects    []string
 	// Inputs are sorted by name.
 	Inputs []Input
 	// StartsFrom names the input that says which branch or pull request the
@@ -347,6 +357,36 @@ func (w Workflow) WorkName(inputs json.RawMessage) string {
 	_ = json.Unmarshal(inputs, &values) // Admission validated them.
 	name, _ := values[w.StartsFrom].(string)
 	return strings.TrimSpace(name)
+}
+
+// ResultStep returns the step whose answer is the result of a task, of those that
+// ran: the last one that makes the work, which is an agent step or one that waits
+// for other tasks. An agent step that only judges the work, for a rework or an
+// approval, counts when there is no other.
+func (w Workflow) ResultStep(ran func(Step) bool) (Step, bool) {
+	judges := make(map[string]bool)
+	for _, step := range w.Steps {
+		if step.Rework != nil {
+			judges[step.ID] = true
+		}
+		if step.Judge != "" {
+			judges[step.Judge] = true
+		}
+	}
+	var judge *Step
+	for i, step := range slices.Backward(w.Steps) {
+		switch {
+		case step.Kind != StepAgent && (step.Send == nil || !step.Send.Waits()) || !ran(step):
+		case !judges[step.ID]:
+			return step, true
+		case judge == nil:
+			judge = &w.Steps[i]
+		}
+	}
+	if judge == nil {
+		return Step{}, false
+	}
+	return *judge, true
 }
 
 // RevisedStep returns the position of the agent step that runs again when a

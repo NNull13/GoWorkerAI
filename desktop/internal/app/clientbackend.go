@@ -220,6 +220,12 @@ func (b *ClientBackend) ChoosePath(ctx context.Context, id string, req client.Ch
 	return b.mapError(err)
 }
 
+// AnswerTask answers the question of an agent that a task waits on.
+func (b *ClientBackend) AnswerTask(ctx context.Context, id string, req client.AnswerTaskRequest) error {
+	_, err := b.api.AnswerTask(ctx, id, req)
+	return b.mapError(err)
+}
+
 // DecideStart approves or rejects the start of a task that waits for it.
 func (b *ClientBackend) DecideStart(ctx context.Context, id string, req client.StartDecisionRequest) error {
 	_, err := b.api.DecideStart(ctx, id, req)

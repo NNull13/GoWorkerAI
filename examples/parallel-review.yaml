@@ -12,6 +12,7 @@ profiles:
 
 workflows:
   parallel-review:
+    description: Reviews a request from several angles at the same time.
     projects: [app]
     inputs:
       task: {type: string, required: true, max_bytes: 8000}

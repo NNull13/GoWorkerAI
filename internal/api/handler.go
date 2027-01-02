@@ -103,6 +103,10 @@ func (s *server) operatorRoutes() []operatorRoute {
 		}},
 		{"GET /tasks/{id}/diff", operate, s.handleTaskDiff},
 		{"GET /tasks/{id}/logs", operate, s.handleTaskLogs},
+		{"GET /tasks/{id}/result", operate, func(w http.ResponseWriter, r *http.Request) {
+			value, err := s.hub.Result(r.Context(), r.PathValue("id"))
+			respond(w, value, err)
+		}},
 		{"GET /tasks/{id}/report", operate, s.handleReport},
 		{"POST /tasks/{id}/cancel", operate, s.handleCancel}, // only a task the token submitted, without its tree
 		{"POST /tasks/{id}/handle", operate, s.handleHandle},
@@ -113,6 +117,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 			respond(w, wireTask(value), err)
 		}},
 		{"POST /tasks/{id}/path", person, s.handleChoosePath},
+		{"POST /tasks/{id}/answer", operate, s.handleAnswer}, // only a task below one that the token submitted
 		{"POST /tasks/{id}/start", person, s.handleDecideStart},
 		{"GET /tasks/{id}/recovery", operate, s.handleRecovery},
 		{"POST /tasks/{id}/recovery/{action}", person, s.handleRecoverAction},
@@ -126,6 +131,10 @@ func (s *server) operatorRoutes() []operatorRoute {
 		}},
 		{"POST /approvals/{id}", operate, s.handleDecide}, // only request_changes; approve and reject are for a person
 		{"GET /usage", operate, s.handleUsage},
+		{"GET /workflows", operate, func(w http.ResponseWriter, r *http.Request) {
+			value, err := s.hub.Workflows(r.Context())
+			respond(w, value, err)
+		}},
 		{"GET /team", operate, s.handleTeam},
 		{"GET /team/work", operate, s.handleTeamWork},
 		{"GET /storage", operate, s.handleStorageStats},
@@ -229,6 +238,10 @@ func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if task.Decisions, task.Question, err = s.hub.Decisions(r.Context(), value); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if task.Answers, task.AnswerNeeded, err = s.hub.Answers(r.Context(), value); err != nil {
 		respond(w, nil, err)
 		return
 	}

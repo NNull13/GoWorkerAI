@@ -119,6 +119,7 @@ func TestScopeOfEveryOperatorRoute(t *testing.T) {
 		"POST /tasks/{id}/deliver":           client.ScopeAll,
 		"POST /tasks/{id}/resolve":           client.ScopeAll,
 		"POST /tasks/{id}/path":              client.ScopeAll,
+		"POST /tasks/{id}/answer":            client.ScopeOperate,
 		"POST /tasks/{id}/recovery/{action}": client.ScopeAll,
 		"POST /storage/prune":                client.ScopeAll,
 		"POST /shutdown":                     client.ScopeAll,
@@ -370,5 +371,60 @@ func TestTokenSecretsStayOutOfResponsesAndEvents(t *testing.T) {
 	}
 	if !slices.ContainsFunc(seen, func(text string) bool { return strings.Contains(text, "token_created") }) {
 		t.Fatal("the feed does not show the token's creation")
+	}
+}
+
+// A token answers the questions of the work that it asked for, and no others.
+func TestTokenAnswersForItsOwnTasks(t *testing.T) {
+	f := newTokenFixture(t)
+	ask := func(task client.Task) {
+		t.Helper()
+		claimed, err := f.db.Claim(t.Context())
+		if err != nil || claimed.ID != task.ID {
+			t.Fatalf("claim = %+v, %v, want %s", claimed, err, task.ID)
+		}
+		if err := f.db.PauseQuestion(t.Context(), claimed.ID, claimed.AttemptID, "", json.RawMessage(`{"number":1,"step":"review","text":"Which order?"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own, other := f.submit(t, f.secret), f.submit(t, testOperatorToken)
+	ask(own)
+	ask(other)
+	child, err := f.db.Submit(t.Context(), own.Revision, storage.Request{Workflow: "review", Project: "repo", ParentTaskID: own.ID, Source: "task:" + own.ID, Signature: strings.Repeat("a", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask(client.Task{ID: child.ID})
+
+	if item := getFeedJSON[client.Inbox](t, f.handler, "/inbox").Items; len(item) != 3 || item[0].AnswerNeeded == nil || item[0].AnswerNeeded.Text != "Which order?" || !strings.HasPrefix(item[0].NextActions[0], "goworker answer ") {
+		t.Fatalf("inbox = %+v", item)
+	}
+	if task := getFeedJSON[client.Task](t, f.handler, "/tasks/"+own.ID); task.AnswerNeeded == nil || task.AnswerNeeded.Number != 1 {
+		t.Fatalf("task = %+v", task)
+	}
+	const body = `{"number":1,"answer":"812"}`
+	requireProblem(t, f.post("/tasks/"+other.ID+"/answer", body, f.secret), http.StatusForbidden, "PERSON_REQUIRED")
+	requireProblem(t, f.post("/tasks/"+own.ID+"/answer", `{"number":1,"answer":" "}`, f.secret), http.StatusBadRequest, "INPUT_INVALID")
+	for id, token := range map[string]string{own.ID: f.secret, child.ID: f.secret, other.ID: testOperatorToken} {
+		if w := f.post("/tasks/"+id+"/answer", body, token); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"ready"`) {
+			t.Errorf("answer %s = %d %s", id, w.Code, w.Body)
+		}
+	}
+	if actor := f.lastActor(t, own.ID, tasks.QuestionAnswered); !strings.Contains(actor.Kind+actor.Name, "bot") {
+		t.Errorf("actor = %+v", actor)
+	}
+	if w := f.post("/tasks/"+own.ID+"/answer", body, f.secret); w.Code != http.StatusConflict {
+		t.Errorf("late answer = %d %s", w.Code, w.Body)
+	}
+	task := getFeedJSON[client.Task](t, f.handler, "/tasks/"+own.ID)
+	if task.AnswerNeeded != nil || len(task.Answers) != 1 || task.Answers[0].Answer != "812" {
+		t.Errorf("task = %+v", task)
+	}
+	result := getFeedJSON[client.TaskResult](t, f.handler, "/tasks/"+own.ID+"/result")
+	if result.Task != own.ID || result.Finished {
+		t.Errorf("result = %+v", result)
+	}
+	if list := getFeedJSON[client.WorkflowList](t, f.handler, "/workflows"); len(list.Workflows) != 1 || list.Workflows[0].Name != "review" {
+		t.Errorf("workflows = %+v", list)
 	}
 }

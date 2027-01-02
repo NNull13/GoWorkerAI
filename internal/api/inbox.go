@@ -247,6 +247,14 @@ func (s *server) pausedItem(ctx context.Context, task tasks.Task) (client.InboxI
 		if item.Question != nil {
 			item.Step, item.StepID = task.Step, item.Question.Step
 		}
+	case tasks.PauseAnswerNeeded:
+		var err error
+		if _, item.AnswerNeeded, err = s.hub.Answers(ctx, task); err != nil {
+			return client.InboxItem{}, err
+		}
+		if item.AnswerNeeded != nil {
+			item.Step, item.StepID = task.Step, item.AnswerNeeded.Step
+		}
 	}
 	var err error
 	item.NextActions, err = s.withoutCopies(ctx, task, pauseActions(task, item.Question))
@@ -322,7 +330,7 @@ func approvalActions(taskID string, approval tasks.Approval, risk *client.Approv
 }
 
 // pauseActions resolves a pause by its reason: a repin for a changed
-// configuration, a path for an open decision, a resume after logging in, or a
+// configuration, a path for an open decision, an answer to a question, a resume after logging in, or a
 // fresh run for a limit.
 func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 	switch task.Reason {
@@ -336,6 +344,8 @@ func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 			}
 		}
 		return append(actions, "goworker cancel "+task.ID)
+	case tasks.PauseAnswerNeeded:
+		return []string{"goworker answer " + task.ID + ` "..."`, "goworker cancel " + task.ID}
 	case tasks.PauseStartApproval:
 		return []string{"goworker approve " + task.ID, `goworker reject ` + task.ID + ` --reason "..."`}
 	case tasks.PauseLoginRequired:

@@ -76,17 +76,26 @@ func KeepPath(taken workflows.Taken, event tasks.Event) error {
 	return nil
 }
 
-// Question returns what the task asked when it last paused.
+// Question returns the decision that was open when the task last paused.
 func (h *History) Question(ctx context.Context, id string) (Decision, error) {
+	paused, err := h.lastPause(ctx, id)
+	return paused.Decision, err
+}
+
+// pause is what the event of a pause that waits for someone says.
+type pause struct {
+	Decision Decision `json:"decision"`
+	Question Question `json:"question"`
+}
+
+func (h *History) lastPause(ctx context.Context, id string) (pause, error) {
 	events, err := h.Store.Events(ctx, id, tasks.EventKind(tasks.Paused))
 	if err != nil || len(events) == 0 {
-		return Decision{}, err
+		return pause{}, err
 	}
-	var data struct {
-		Decision Decision `json:"decision"`
-	}
+	var data pause
 	if err := json.Unmarshal(events[len(events)-1].Data, &data); err != nil {
-		return Decision{}, fmt.Errorf("decode the question of task %s: %w", id, err)
+		return pause{}, fmt.Errorf("decode the question of task %s: %w", id, err)
 	}
-	return data.Decision, nil
+	return data, nil
 }

@@ -87,6 +87,14 @@ func TestValidateWorkflowSend(t *testing.T) {
 			w.Steps = append(w.Steps, Step{ID: "choose", Type: StepDecision, Paths: []StepPath{{Name: "worked", Rules: []rules.Rule{{Field: "send.tasks", Is: "equals", Value: "true"}}}}})
 			c.Workflows["parent"] = w
 		}, "a decision cannot read a list"},
+		{"a step that asks", func(c *configDTO) { c.Workflows["parent"].Steps[0].Asks = true }, ""},
+		{"a send that asks", func(c *configDTO) { c.Workflows["parent"].Steps[1].Asks = true }, "steps[1].asks"},
+		{"descriptions", func(c *configDTO) {
+			describe(c, strings.Repeat("ñ", MaxWorkflowDescriptionChars), strings.Repeat("ñ", MaxInputDescriptionChars))
+		}, ""},
+		{"long workflow description", func(c *configDTO) { describe(c, strings.Repeat("x", MaxWorkflowDescriptionChars+1), "") }, "workflows.child.description"},
+		{"long input description", func(c *configDTO) { describe(c, "", strings.Repeat("x", MaxInputDescriptionChars+1)) }, "workflows.child.inputs.task.description"},
+		{"description with controls", func(c *configDTO) { describe(c, "a\x1b[2J", "") }, "workflows.child.description"},
 		{"cycle", func(c *configDTO) {
 			w := c.Workflows["child"]
 			w.Steps = append(w.Steps, Step{ID: "back", Type: StepWorkflow, Workflow: "parent"})
@@ -127,6 +135,15 @@ func TestValidateWorkflowSend(t *testing.T) {
 			}
 		})
 	}
+}
+
+func describe(c *configDTO, workflow, input string) {
+	w := c.Workflows["child"]
+	w.Description = workflow
+	task := w.Inputs["task"]
+	task.Description = input
+	w.Inputs["task"] = task
+	c.Workflows["child"] = w
 }
 
 func optionalInput(c *configDTO) {

@@ -121,11 +121,55 @@ function openQuestion(id) {
   if (task) renderPathPanel(task);
 }
 
-// renderPathPanel asks for the path of a task that waits for one.
+// agentQuestion shows what an agent asks and takes the answer. The form belongs to one question of one task, so a
+// redraw keeps what the person writes and another question starts empty.
+function agentQuestion(task) {
+  const { asked } = taskPaths.get(task.id) ?? {};
+  const url = `./tasks/${encodeURIComponent(task.id)}`;
+  const title = element("h3", "decision-title", t("ask.title"));
+  title.id = "path-title";
+  const nodes = [title, element("p", "path-why agent-question", asked?.text ?? t("task.reason_code.answer_needed"))];
+  if (asked) {
+    const form = element("form", "answer-form");
+    form.dataset.key = `answer-${task.id}-${asked.number}`;
+    const field = element("textarea");
+    field.rows = 3;
+    field.required = true;
+    field.maxLength = maxAnswerLength;
+    field.setAttribute("aria-label", t("ask.label"));
+    const send = element("button", "action-button action-primary", t("ask.send"));
+    send.type = "submit";
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const answer = field.value.trim();
+      if (answer) return sendAction(`${url}/answer`, { number: asked.number, answer }, t("ask.sent", { id: task.id }));
+    };
+    form.append(field, send);
+    nodes.push(form);
+  }
+  const actions = element("div", "path-actions");
+  actions.dataset.key = `stop-${task.id}`;
+  actions.append(stopTaskButton(task, url));
+  return [...nodes, actions];
+}
+
+// The daemon takes 8 KiB, and a letter can take up to three bytes.
+const maxAnswerLength = 2700;
+
+function stopTaskButton(task, url) {
+  const stop = element("button", "action-button action-danger", t("paths.stop"));
+  stop.type = "button";
+  stop.dataset.path = "stop";
+  stop.onclick = () => sendAction(`${url}/cancel`, undefined, t("task.cancel_requested", { id: task.id }));
+  return stop;
+}
+
+// renderPathPanel asks for the path, the answer or the start that a task waits for.
 function renderPathPanel(task) {
   const panel = $("path-panel");
   const starts = GoWorkerLogic.taskStatus(task) === "paused_start_approval";
-  const waits = starts || GoWorkerLogic.taskStatus(task) === "paused_decision_needed";
+  const asks = GoWorkerLogic.taskStatus(task) === "paused_answer_needed";
+  const waits = starts || asks || GoWorkerLogic.taskStatus(task) === "paused_decision_needed";
   // An answer takes the question away, so the focus goes where opening a task leaves it.
   if (!waits && panel.contains(document.activeElement)) $("task-back").focus({ preventScroll: true });
   panel.hidden = !waits;
@@ -135,6 +179,15 @@ function renderPathPanel(task) {
   }
   if (starts) {
     patchChildren(panel, startQuestion(task));
+    return;
+  }
+  if (asks) {
+    patchChildren(panel, agentQuestion(task));
+    const answer = panel.querySelector("textarea");
+    if (answer && pathFocusTask === task.id) {
+      pathFocusTask = "";
+      answer.focus();
+    }
     return;
   }
   const { question } = taskPaths.get(task.id) ?? {};
@@ -155,11 +208,7 @@ function renderPathPanel(task) {
     button.onclick = () => sendAction(`${url}/path`, { decision: question.step, path: path.name }, t("paths.chosen", { id: task.id, path: name }));
     actions.append(button);
   }
-  const stop = element("button", "action-button action-danger", t("paths.stop"));
-  stop.type = "button";
-  stop.dataset.path = "stop";
-  stop.onclick = () => sendAction(`${url}/cancel`, undefined, t("task.cancel_requested", { id: task.id }));
-  actions.append(stop);
+  actions.append(stopTaskButton(task, url));
   patchChildren(panel, [title, element("p", "path-why", why), actions]);
   if (pathFocusTask === task.id && question?.paths?.length) {
     pathFocusTask = "";

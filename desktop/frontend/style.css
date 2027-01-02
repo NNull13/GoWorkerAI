@@ -1352,6 +1352,9 @@ body:has(.onboarding-card:not([hidden])) :is(#bell, #new-task-button, #hub-toggl
 .decision-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #path-panel { border: 1px solid var(--amber-line); border-left: 3px solid var(--amber); border-radius: var(--r-m); }
 .path-why { color: var(--soft); overflow-wrap: anywhere; }
+.agent-question { white-space: pre-wrap; color: inherit; }
+.answer-form { display: grid; gap: 8px; justify-items: start; }
+.answer-form textarea { box-sizing: border-box; width: 100%; min-height: 72px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--inset); color: inherit; font: inherit; resize: vertical; }
 .path-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .path-actions .action-button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .path-actions small { color: var(--muted); font-size: var(--t-xs); }

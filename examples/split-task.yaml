@@ -13,6 +13,7 @@ profiles:
 
 workflows:
   split-task:
+    description: Divides a request into independent tasks and sends each one to another workflow.
     projects: [app]
     inputs:
       task: {type: string, required: true, max_bytes: 8000}

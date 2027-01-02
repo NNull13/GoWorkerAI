@@ -233,3 +233,43 @@ assert.equal(context.renderTaskPaths({...task, workflow: "gone"}).length, 0);
 assert.equal(reasons().length, 1);
 `, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/member_role.js", "app/views/decisions.js")
 }
+
+// The question of an agent shows with the detail of the task, and its answer goes with the number of
+// that question. A redraw keeps the form, which is why it is keyed by task and question.
+func TestQuestionOfAnAgent(t *testing.T) {
+	t.Parallel()
+	runNode(t, decidingSteps+decisionPage+`
+for (const [lang, title, send] of [["en", "An agent asks you", "Send answer"], ["es", "Un agente te pregunta", "Enviar respuesta"]]) {
+  const { context, $, calls, focused } = decisionPage(lang);
+  const task = {id: "t_1", workflow: "intake", status: "paused", reason: "answer_needed", step: 0};
+  const form = () => $("path-panel").children.find((node) => node.tag === "form");
+  const logic = context.GoWorkerLogic;
+  assert.equal(logic.taskStatus(task), "paused_answer_needed");
+  assert.equal(logic.taskStopBanner(task).tone, "amber");
+
+  // Until the detail arrives a person can only stop the task.
+  context.renderPathPanel(task);
+  assert.equal($("path-panel").hidden, false);
+  assert.equal(form(), undefined);
+
+  context.taskPaths.set("t_1", {asked: {number: 2, step: "classify", text: "Which order?\n812 or 813?"}});
+  context.renderPathPanel(task);
+  assert.ok(text($("path-panel")).startsWith(title + "Which order?\n812 or 813?"));
+  assert.equal(form().dataset.key, "answer-t_1-2");
+  const [field, button] = form().children;
+  assert.equal(text(button), send);
+  const submit = () => form().onsubmit({preventDefault() {}});
+  field.value = "  \n";
+  submit();
+  assert.equal(calls.length, 0, "an empty answer is not sent");
+  field.value = " 812 ";
+  submit();
+  $("path-panel").children.at(-1).children[0].onclick();
+  assert.deepEqual(calls.map(([url, body]) => JSON.stringify([url, body])), ['["./tasks/t_1/answer",{"number":2,"answer":"812"}]', '["./tasks/t_1/cancel",null]']);
+  assert.equal(focused.length, 0, "drawing it again keeps the focus where it is");
+
+  context.renderPathPanel({...task, status: "ready", reason: "answered"});
+  assert.equal($("path-panel").hidden, true);
+}
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/member_role.js", "app/views/decisions.js")
+}

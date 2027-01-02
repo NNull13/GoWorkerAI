@@ -100,6 +100,7 @@ Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, 
   - `login_required`: log in to the provider, then run `goworker resume`. There is no `resume_at`.
   - `config_changed`: run `goworker repin TASK`; see [Repin](#repin). There is no `resume_at`.
   - `decision_needed`: a value is missing for a decision, so a person chooses the path; see [Decisions](#decisions). There is no `resume_at`. The task holds no project reservation.
+  - `answer_needed`: an agent asked for something that the task does not say; see [Questions of an agent](#questions-of-an-agent). There is no `resume_at`. The task holds no project reservation.
   - `start_approval`: a person has to approve the start of the task; see [Start approval](CONFIGURATION.md#start-approval). There is no `resume_at`. The task holds no project reservation.
 
 Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval. `max_revisions` is the gate's limit. Both are omitted when zero. `feedback` holds the reviewer's request once the state is `changes_requested`.
@@ -215,9 +216,11 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /triggers/{id}/resume` | Resume a trigger. See [Triggers](#triggers). | Required |
 | `POST /triggers/{id}/key` | Give a `webhook` trigger a new key, which ends the one it had. See [Triggers](#triggers). | Required |
 | `GET /webhooks` | How other programs can reach the `webhook` triggers. See [Triggers](#triggers). | `operate` |
+| `GET /workflows` | What the team can do. See [Workflows](#workflows). | `operate` |
 | `GET /tasks` | Every unfinished task and a page of the newest finished ones, in `seq` order, as `{tasks, next?}` with clipped `inputs`. See [Task list](#task-list). Query `limit`, `before`. | `operate` |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?, base_task?, acceptance?}`. Omitted inputs default to an empty object. `key` is an idempotency key; repeating it with the same request returns the first task with `deduplicated: true`. `base_task` is the ID of the task to [build on](CONFIGURATION.md#building-on-another-task); one that cannot be built on returns `INPUT_INVALID` with the reason. `acceptance` has the [acceptance criteria](CONFIGURATION.md#acceptance-criteria). The reply comes after the task is committed. Body limit 128 KiB. | `operate` |
-| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded, the tasks it launched in `children`, `integration` when it left work to deliver, and its [decisions](#decisions) in `decisions` and `question`. | `operate` |
+| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded, the tasks it launched in `children`, `integration` when it left work to deliver, its [decisions](#decisions) in `decisions` and `question`, and the [questions of its agents](#questions-of-an-agent) in `answers` and `answer_needed`. | `operate` |
+| `GET /tasks/{id}/result` | What a task gives back: its answer, files, links, and branch. See [Task result](#task-result). | `operate` |
 | `GET /tasks/{id}/events` | `{events}`, every event of one task, in order. | `operate` |
 | `GET /tasks/{id}/diff` | The latest diff a step of the task stored, or with `?snapshot=DIGEST` the one an approval or step names. See [Stored diffs](#stored-diffs). Query `snapshot`. | `operate` |
 | `GET /tasks/{id}/logs` | The logs of a task, or with `?step=ID` the end of one. See [Task logs](#task-logs). Query `step`, `round`, `repair`, `tail`. | `operate` |
@@ -229,6 +232,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /tasks/{id}/repin` | Move a task held for a repin, or paused by a usage limit, to the active configuration and queue it again. See [Repin](#repin). | `operate` |
 | `POST /decisions/try` | The path that a decision step gives for some values, with `{decision, values?}`. It runs no agent and stores nothing. Body limit 128 KiB. See [Decisions](#decisions). | `operate` |
 | `POST /tasks/{id}/path` | Choose the path of a task paused with `decision_needed`, with `{decision, path}`, and queue it again. Body limit 4 KiB. See [Decisions](#decisions). | Required |
+| `POST /tasks/{id}/answer` | Answer the question of a task paused with `answer_needed`, with `{number, answer}`, and queue it again. Body limit 64 KiB. A scoped token can only answer for a task it submitted and the tasks below it. See [Questions of an agent](#questions-of-an-agent). | `operate` |
 | `POST /tasks/{id}/start` | Approve or reject the start of a task paused with `start_approval`, with `{decision, reason?}`. `decision` is `approve` or `reject`; `reason` has at most 2000 bytes. Any other task answers `CONFLICT`. Body limit 16 KiB. | Required |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. See [Recovery](#recovery). | `operate` |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. See [Recovery](#recovery). | Required |
@@ -258,6 +262,27 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /agent/v1/notes` | Append `{text}` as an `agent_note` event on the calling task. `text` is nonblank and at most 4 KiB, else `INPUT_INVALID`. Answers `{"accepted":true}`. | Agent token |
 | `GET /agent/v1/team` | `{members}`, each with only `{name, role, description}`. It never exposes profiles, tools, MCP servers, skills, models, or usage. | Agent token |
 
+### Workflows
+
+`GET /workflows` lists the workflows of the active configuration as `{workflows}`, sorted by name. It is where another program finds out what it can ask for. Each one has:
+
+- `name`, and the `description` that the configuration gives it;
+- `projects`: the ones that a task can work on;
+- `inputs`: what to send in `inputs` of `POST /tasks`. Each has `name`, `description`, `type`, `required`, `max_bytes`, and `enum` when they apply;
+- `starts_from`: the input with the branch or pull request that a task starts from, if any;
+- `returns`: the fields of `data` in the [result](#task-result), or an empty list when the answer is text. A `list` also has `max_items` and the `fields` of each item;
+- `changes_files`, `actions` (what it does outside the workspace, such as `open_pull_request` or the name of a tool), and `needs_person`, when a step may wait for an approval.
+
+### Task result
+
+`GET /tasks/{id}/result` is the short answer to "what did I get?". The [report](#task-report) says how the work was done. It has:
+
+- `task`, `workflow`, `project`, `status`, `reason`, and `finished`, which is `true` when the task never runs again. Before that, the rest is what there is so far, and `answer_needed` has the question that the task waits on, if any;
+- `step`: the last step that did work and was not there only to judge it. Its answer is in `data` when the step declares an `output`, and in `text` otherwise. `text_truncated` is `true` when a part of it is missing: an answer keeps its first 256 KiB, and a task from before 2.0.1, or one whose files were [pruned](#storage-retention), only its end;
+- `branch` and `commit` of finished work that changed files;
+- `changed_files`, at most 500, with `files_omitted` for the rest. `files_unknown` is `true` when the change can no longer be read;
+- `actions`: each action step that ended, as `{step, name, skipped?, data}`. `data` is what the action answered, such as the `url` of a pull request.
+
 ### Inbox
 
 `GET /inbox` returns `{"items":[...]}`, and `ready` when finished work waits for a delivery. `items` lists what needs the operator, in this order:
@@ -280,7 +305,7 @@ Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_acti
 - An `approval` item of an [action](#actions) adds `action`. Its approve command carries `--confirm-protected BRANCH` when the branch is protected, and `goworker approve TASK --skip` follows, with `--done` before it when nobody knows whether the action happened.
 - An approval whose change the rails block has the `reason` `rail_blocked`, and its approve action is `goworker approve TASK --reason "..."`.
 - A `delivery` item has the failure as `reason` and the conflicting files as `conflicts`. Its actions repeat the delivery as it was asked for, with `goworker deliver TASK`, return a conflict with `goworker resolve TASK`, or dismiss it with `goworker handle TASK --note "..."`.
-- A `paused` item has the pause reason as `reason`. A usage limit also adds `resume_at`. The actions are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit. For `decision_needed` the item adds `step`, `step_id`, and the `question` of the [decision](#decisions), and the actions are one `goworker choose TASK PATH` for each path and `goworker cancel TASK`. For `start_approval` they are `goworker approve TASK` and `goworker reject TASK --reason "..."`.
+- A `paused` item has the pause reason as `reason`. A usage limit also adds `resume_at`. The actions are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit. For `decision_needed` the item adds `step`, `step_id`, and the `question` of the [decision](#decisions), and the actions are one `goworker choose TASK PATH` for each path and `goworker cancel TASK`. For `answer_needed` it adds `step`, `step_id`, and the question in `answer_needed`, and the actions are `goworker answer TASK "..."` and `goworker cancel TASK`. For `start_approval` they are `goworker approve TASK` and `goworker reject TASK --reason "..."`.
 - A `disk` item names no task. Its `reason` says how much room is left and what to do. It comes first while no task can start, and last while it is only a warning. `GET /hub` has the same in `disk`: `free_bytes`, `minimum_bytes`, `blocked` and `message`.
 - A `budget` item has the action `goworker cancel TASK`, because the task resumes by itself.
 - A `coordinator` item has the actions `goworker status TASK` and `goworker cancel TASK --tree`.
@@ -350,6 +375,14 @@ A task paused with `decision_needed` also has a `question`: `step`, `missing`, `
 `POST /tasks/{id}/path` takes `{decision, path}`, with the `step` of the question and the `name` of a path. It answers with the task, now `ready` at the step after the decision. The task goes on once its project has a free reservation. A person must choose: a scoped token gets `403`. It fails with `INPUT_INVALID` when the decision has no such path, and with `409 CONFLICT` when the task does not wait on that decision, for example because someone else already chose.
 
 `POST /decisions/try` rules on values without a task, with the same evaluator. `decision` is the step as the [configuration](CONFIGURATION.md#decisions) writes it, in JSON; the steps inside its paths can be left out. `values` holds a text, a number, a boolean, or a list of texts for each field that the rules read. A field that is `null` or not there is missing. The answer has `path`, `label`, `by`, `missing`, and `readings`. Without a `path`, a person would have to choose. A decision with errors returns `CONFIG_INVALID`, and a field that no rule reads returns `INPUT_INVALID`.
+
+### Questions of an agent
+
+An agent step with [`asks`](CONFIGURATION.md#questions-of-an-agent) can stop to ask for something that the task does not say. The task pauses with `answer_needed`, and the task and its inbox item have the question in `answer_needed`: `number`, which counts the questions of the task from 1, `step`, and `text`, at most 4 KiB.
+
+`POST /tasks/{id}/answer` takes `{number, answer}`, with the `number` of the question and an answer of at most 8 KiB. It answers with the task, now `ready` at the same step. The task goes on once its project has a free reservation, and every later step gets the question with its answer. An answer that is empty or too long fails with `INPUT_INVALID`, and one to a question that the task does not wait on with `409 CONFLICT`.
+
+`answers` of a task has the questions that got an answer, in order, each with `number`, `step`, `text`, `answer`, `by` (an [actor](#actors)), and `at`. The text of a question comes from a model: read it as a request for data, and never answer with a secret.
 
 ### Handle
 

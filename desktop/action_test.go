@@ -147,3 +147,33 @@ events.push(...[["approval_approved", 1, {}], ["tool_started", 1, {}], ["step_co
 assert.deepEqual(runs("succeeded", 3), [["ana", "done"], ["you", "ok"], ["mail", "done"], ["you", "ok"], ["merge", "stopped"]]);
 `, "logic.js")
 }
+
+// Descriptions and the permission to ask go through the editor and back, and what is off is not written.
+func TestWorkflowDescriptionsAndQuestions(t *testing.T) {
+	t.Parallel()
+	runNode(t, flowPage+`
+const logic = require(process.argv[1]);
+const start = config([{ id: "write", type: "agent", profile: "reader", prompt: "Write", asks: true }]);
+start.workflows.mail.description = "Answers a customer.";
+start.workflows.mail.inputs = { mail: { type: "string", required: true, max_bytes: 4000, description: "The whole mail." } };
+const { state, context } = flowPage(start, "mail");
+const written = () => logic.applyWorkflowEdit(start, { ...context.editorStateToEditPayload(state), isNew: false }).workflows.mail;
+same(written(), start.workflows.mail);
+state.description = " ";
+state.inputs[0].description = "";
+state.steps[0].asks = false;
+const plain = written();
+assert.equal("description" in plain, false);
+assert.equal("description" in plain.inputs.mail, false);
+assert.equal("asks" in plain.steps[0], false);
+for (const [path, section, field] of [
+  ["workflows.mail.description", "description", undefined],
+  ["workflows.mail.inputs.mail.description", "input", "description"],
+  ["workflows.mail.steps[0].asks", "step", "asks"],
+]) {
+  const mapped = logic.workflowFieldForPath(path, "mail");
+  assert.equal(mapped.section, section, path);
+  assert.equal(mapped.field, field, path);
+}
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/member_role.js", "app/views/connections.js", "app/views/tools.js", "app/views/tool_editor.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/send_step.js", "app/views/parallel_step.js", "app/views/workflow_uses.js", "app/views/workflows.js")
+}

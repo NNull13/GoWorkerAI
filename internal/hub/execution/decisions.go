@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/handoff"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/patch"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -19,6 +20,36 @@ type decisionError struct {
 
 func (e *decisionError) Error() string {
 	return "decision " + e.step + " needs a person, because a value is missing"
+}
+
+// questionError stops a task at a step whose agent asks for a value.
+type questionError struct {
+	question evidence.Question
+}
+
+func (e *questionError) Error() string {
+	return "step " + e.question.Step + " needs an answer: " + e.question.Text
+}
+
+// mayAsk reports whether the agent of this run can still ask a question. A fix
+// attempt cannot, because the task stands at the check and not at the step.
+func (s *StepRun) mayAsk() bool {
+	return s.Step.Asks && s.fixAttempt == 0 && len(s.evidence.Answers) < evidence.MaxQuestions
+}
+
+// asked returns a *questionError when the report of the agent is a question.
+func (s *StepRun) asked(report string) error {
+	if !s.Step.Asks || s.fixAttempt > 0 {
+		return nil
+	}
+	text, ok := handoff.Question(report)
+	switch {
+	case !ok:
+		return nil
+	case !s.mayAsk():
+		return fmt.Errorf("step %s asks again after %d answers: %s", s.Step.ID, evidence.MaxQuestions, text)
+	}
+	return &questionError{evidence.Question{Number: len(s.evidence.Answers) + 1, Step: s.Step.ID, Text: text}}
 }
 
 // pass moves the task over what no agent or command runs: the decision at

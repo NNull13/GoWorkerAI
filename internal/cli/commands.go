@@ -62,6 +62,15 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return diffCommand(ctx, c, args[1:])
 	case "choose":
 		return choosePath(ctx, c, args[1:])
+	case "answer":
+		return answerTask(ctx, c, args[1:])
+	case "workflows":
+		return workflowsCommand(ctx, c, args[1:])
+	case "result":
+		if len(args) != 2 {
+			return usage(Usage("result"))
+		}
+		return answer(ctx)(c.TaskResult(ctx, args[1]))
 	case "handle":
 		return handleTask(ctx, c, args[1:])
 	case "deliver":

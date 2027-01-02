@@ -42,8 +42,9 @@ func resolveStepBudgets(cfg *activeCatalog) {
 }
 
 type workflowForm struct {
-	Projects []string              `json:"projects"`
-	Inputs   map[string]inputField `json:"inputs"`
+	Description string                `json:"description,omitempty"`
+	Projects    []string              `json:"projects"`
+	Inputs      map[string]inputField `json:"inputs"`
 	// Steps are in the order of the daemon's step counter: those inside the
 	// paths of a decision follow it, path by path.
 	Steps formSteps `json:"steps"`
@@ -140,10 +141,11 @@ func flatSteps(flat formSteps, steps []nestedStep, in []formBranch) formSteps {
 }
 
 type inputField struct {
-	Type     string   `json:"type"`
-	Required bool     `json:"required"`
-	MaxBytes int      `json:"max_bytes,omitempty"`
-	Enum     []string `json:"enum,omitempty"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required"`
+	MaxBytes    int      `json:"max_bytes,omitempty"`
+	Enum        []string `json:"enum,omitempty"`
+	Description string   `json:"description,omitempty"`
 }
 
 func (b *ClientBackend) config(ctx context.Context) (activeCatalog, error) {

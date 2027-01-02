@@ -25,6 +25,8 @@ type Results struct {
 	Taken workflows.Taken
 	// Asked are the changes that a person requested, oldest first.
 	Asked []string
+	// Answers are what the agents asked and were told, oldest first.
+	Answers []Answer
 	// Railed is what the rails sent back, oldest first.
 	Railed []string
 	// Round is the coordinator turn rebuilt from its wake and waiting events.

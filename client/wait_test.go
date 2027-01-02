@@ -60,6 +60,10 @@ func (d *waitDaemon) inbox() Inbox {
 			item.Kind, item.NextActions = InboxApproval, []string{"goworker approve " + id}
 		case TaskPaused:
 			item.Kind, item.NextActions = InboxPaused, []string{"goworker resume"}
+			if state.reason == PauseAnswerNeeded {
+				item.AnswerNeeded = &AgentQuestion{Number: 1, Step: "write", Text: "Which order?"}
+				item.NextActions = []string{"goworker answer " + id}
+			}
 			if state.resumeAt {
 				at := time.Now().Add(time.Hour)
 				item.ResumeAt = &at
@@ -341,5 +345,27 @@ func TestWaitTasksAnyFailsOnAMissingTask(t *testing.T) {
 	var api *APIError
 	if !errors.As(err, &api) || api.StatusCode != http.StatusNotFound {
 		t.Fatalf("WaitTasks error = %v, want the missing task's 404 whatever the order of events", err)
+	}
+}
+
+// The question reaches whoever waits, also when a task further down asks it.
+func TestWaitTasksBringsTheQuestion(t *testing.T) {
+	t.Parallel()
+	asks := waitState{status: TaskPaused, reason: PauseAnswerNeeded}
+	for _, tt := range []struct {
+		name   string
+		states map[string][]waitState
+		want   string
+	}{
+		{"its own", map[string][]waitState{"a": {{status: TaskRunning}, asks}}, "a"},
+		{"of one below", map[string][]waitState{"a": {{status: TaskWaiting}}, "b of a": {asks}}, "b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			waits, timedOut, err := newWaitDaemon(tt.states).client().WaitTasks(t.Context(), []string{"a"}, WaitOptions{Until: WaitAttention})
+			if err != nil || timedOut || waits[0].AnswerNeeded == nil || waits[0].AnswerNeeded.Text != "Which order?" || waits[0].AnswerTask != tt.want {
+				t.Errorf("WaitTasks = %+v, %t, %v", waits, timedOut, err)
+			}
+		})
 	}
 }

@@ -297,6 +297,12 @@ func (s *Store) PauseDecision(ctx context.Context, id, attempt, session string, 
 	return s.pause(ctx, id, attempt, time.Time{}, session, tasks.PauseDecisionNeeded, storage.QuotaNotice{}, map[string]any{"decision": question})
 }
 
+// PauseQuestion closes the attempt and holds the task until its question has an
+// answer.
+func (s *Store) PauseQuestion(ctx context.Context, id, attempt, session string, question json.RawMessage) error {
+	return s.pause(ctx, id, attempt, time.Time{}, session, tasks.PauseAnswerNeeded, storage.QuotaNotice{}, map[string]any{"question": question})
+}
+
 // pause closes the attempt and records why its task is held. fields are the
 // rest of the data of the paused event.
 func (s *Store) pause(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, moved storage.QuotaNotice, fields map[string]any) error {
@@ -393,6 +399,36 @@ func (s *Store) ChoosePath(ctx context.Context, id string, event tasks.Event) er
 	})
 }
 
+// AnswerQuestion records the answer to question number of a task and readies the
+// task at the step that asked.
+func (s *Store) AnswerQuestion(ctx context.Context, id string, number int, answer json.RawMessage) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := getTask(ctx, tx, taskNum)
+		if err != nil {
+			return err
+		}
+		var answered int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE task_id = ? AND kind = ?", taskNum, tasks.QuestionAnswered).Scan(&answered); err != nil {
+			return err
+		}
+		if task.Status != tasks.Paused || task.Reason != tasks.PauseAnswerNeeded || number != answered+1 {
+			return storage.Describe(storage.ErrConflict, "task %s is %s and does not wait for the answer to question %d", id, task.Status, number)
+		}
+		now := s.nowMillis()
+		if err := record(ctx, tx, taskNum, 0, task.Step, tasks.QuestionAnswered, answer, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = ? WHERE id = ?", tasks.ReadyAnswered, taskNum); err != nil {
+			return err
+		}
+		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": tasks.ReadyAnswered}, now)
+	})
+}
+
 // LoginPaused returns the paused tasks that wait for a provider login, oldest first.
 func (s *Store) LoginPaused(ctx context.Context) ([]tasks.Task, error) {
 	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused' AND t.reason = ? ORDER BY t.id", tasks.PauseLoginRequired)
@@ -440,7 +476,7 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if task.Status != tasks.Paused || slices.Contains([]string{tasks.PauseConfigChanged, tasks.PauseDecisionNeeded, tasks.PauseStartApproval}, task.Reason) {
+		if task.Status != tasks.Paused || slices.Contains([]string{tasks.PauseConfigChanged, tasks.PauseDecisionNeeded, tasks.PauseAnswerNeeded, tasks.PauseStartApproval}, task.Reason) {
 			return storage.Describe(storage.ErrConflict, "task %s is %s (%s), not paused for a limit or login", id, task.Status, task.Reason)
 		}
 		readyReason := tasks.ReadyQuotaElapsed

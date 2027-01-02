@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"slices"
@@ -34,7 +35,7 @@ func (h *Runner) recordPendingUsage(task tasks.Task, ledger *output.Ledger) {
 }
 
 // pauseTask pauses the task until the provider limit lifts, or until the
-// operator logs in, repins it or chooses a path. It reports false if the pause
+// operator logs in, repins it, chooses a path or answers a question. It reports false if the pause
 // could not be stored, so the caller can fail the task instead.
 func (h *Runner) pauseTask(task tasks.Task, ledger *output.Ledger, cause error) bool {
 	resumeAt, reason := h.Now().Add(providers.DefaultQuotaPause), tasks.PauseRetryWindow
@@ -59,6 +60,10 @@ func (h *Runner) pauseTask(task tasks.Task, ledger *output.Ledger, cause error) 
 	if choosing {
 		resumeAt, reason, notice = time.Time{}, tasks.PauseDecisionNeeded, storage.QuotaNotice{}
 	}
+	var asked *questionError
+	if errors.As(cause, &asked) {
+		resumeAt, reason, notice = time.Time{}, tasks.PauseAnswerNeeded, storage.QuotaNotice{}
+	}
 	session := ledger.SessionToKeep()
 	// A pause that waits for the operator, or for every model, keeps the
 	// session the attempt was given even if no step used it yet.
@@ -76,6 +81,13 @@ func (h *Runner) pauseTask(task tasks.Task, ledger *output.Ledger, cause error) 
 	pause := func() error {
 		if choosing {
 			return h.Store.PauseDecision(ctx, task.ID, task.AttemptID, session, open.question)
+		}
+		if asked != nil {
+			question, err := json.Marshal(asked.question)
+			if err != nil {
+				return err
+			}
+			return h.Store.PauseQuestion(ctx, task.ID, task.AttemptID, session, question)
 		}
 		if reason == tasks.PauseConfigChanged {
 			// If a publication moved the task, the limits this attempt hit stay closed.

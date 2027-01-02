@@ -27,7 +27,7 @@ type pastRun struct {
 func (h *Runner) restore(ctx context.Context, id string, workflow workflows.Workflow) (*pastRun, error) {
 	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
 		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.ReviewRevise, tasks.EventKind(tasks.Paused), tasks.EventKind(tasks.Ready), tasks.TaskRepinned,
-		tasks.StepDecided, tasks.StepSkipped, tasks.ToolStarted}, evidence.RoundKinds...)
+		tasks.StepDecided, tasks.StepSkipped, tasks.ToolStarted, tasks.QuestionAnswered}, evidence.RoundKinds...)
 	events, err := h.Store.Events(ctx, id, kinds...)
 	if err != nil {
 		return nil, err
@@ -59,6 +59,12 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 	case tasks.StepDecided:
 		p.evidence.Cut = ""
 		return evidence.KeepPath(p.evidence.Taken, event)
+	case tasks.QuestionAnswered:
+		answer, err := evidence.ReadAnswer(event)
+		if err != nil {
+			return err
+		}
+		p.evidence.Answers = append(p.evidence.Answers, answer)
 	case tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted:
 		var step workflows.StepEvidence
 		if err := json.Unmarshal(event.Data, &step); err != nil {
@@ -108,6 +114,8 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 			p.evidence.Cut = prompts.ModelFallbackPreamble
 		case tasks.ReadyLoginResumed:
 			p.evidence.Cut = prompts.LoginPreamble
+		case tasks.ReadyAnswered:
+			p.evidence.Cut = prompts.AnsweredPreamble
 		case tasks.ReadyDaemonStopped:
 			p.evidence.Cut = prompts.CutPreamble
 		default:
