@@ -31,9 +31,11 @@ function toolItems() {
   return [...functions, ...others].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// toolUses says who uses a tool, as [kind, name] pairs.
+// toolUses says who uses a tool, as [kind, name] pairs. Built-in actions do not use a tool.
 function toolUses(name) {
-  const flows = Object.entries(currentConfig?.workflows ?? {}).filter(([, { steps }]) => GoWorkerLogic.placedSteps(steps ?? []).some(({ step }) => step.tool === name));
+  const usedIn = ({ step }) => step.tool === name ||
+    (step.type === "action" && step.action === name && !Object.hasOwn(builtinActions, name));
+  const flows = Object.entries(currentConfig?.workflows ?? {}).filter(([, { steps }]) => GoWorkerLogic.placedSteps(steps).some(usedIn));
   return [...connectionMembers(name).map((member) => ["member", member]), ...flows.map(([flow]) => ["workflow", flow])];
 }
 

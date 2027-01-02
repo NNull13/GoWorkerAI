@@ -755,6 +755,10 @@ async function renameTool() {
     renderToolHead();
     return true;
   }
+  if (refuseInUse()) {
+    $("tool-name").value = old;
+    return false;
+  }
   if (!/^[a-z][a-z0-9_]{0,47}$/.test(name) || freeToolName(name) !== name) {
     editor.note = t(/^[a-z][a-z0-9_]{0,47}$/.test(name) ? "connections.error.taken" : "tools.error.name");
     renderToolHead();
