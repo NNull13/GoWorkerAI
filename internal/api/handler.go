@@ -91,6 +91,8 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"GET /hub", operate, s.handleHub},
 		{"GET /inbox", operate, s.handleInbox},
 		{"GET /providers", operate, s.handleProviders},
+		{"GET /models", operate, s.handleModels},
+		{"GET /models/{provider}", operate, s.handleModels},
 		{"GET /limits", operate, s.handleLimits},
 		{"GET /tasks", operate, s.handleListTasks},
 		{"POST /tasks", operate, s.handleSubmit},

@@ -32,6 +32,7 @@ Work
   report           Show what a task did and how it ended
   logs             Show the logs of the steps of a task
   diff             Show the changes a task made
+  models           List models advertised by the provider CLIs
   limits           Show provider usage windows and when they reset
   usage            Show the tokens and cost used in the last days
 

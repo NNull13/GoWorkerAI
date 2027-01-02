@@ -168,3 +168,28 @@ func TestOwnPageOnly(t *testing.T) {
 		})
 	}
 }
+
+type modelsBackend struct {
+	backend
+	provider string
+	refresh  bool
+}
+
+func (b *modelsBackend) Models(_ context.Context, provider string, refresh bool) (client.ModelsReport, error) {
+	b.provider, b.refresh = provider, refresh
+	return client.ModelsReport{Providers: []client.ProviderModels{
+		{ID: provider, State: "ok", Models: []client.AvailableModel{{ID: "sample", Name: "Sample"}}},
+	}}, nil
+}
+
+func TestModelsRouteForwardsRefresh(t *testing.T) {
+	t.Parallel()
+	b := &modelsBackend{}
+	h := NewAssetHandler(http.NotFoundHandler(), b, Native{})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/models/claude?refresh=1", http.NoBody))
+	if w.Code != http.StatusOK || b.provider != "claude" || !b.refresh ||
+		w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"id":"sample","name":"Sample"`) {
+		t.Fatalf("models = %d %s, provider=%q refresh=%v", w.Code, w.Body, b.provider, b.refresh)
+	}
+}

@@ -1149,13 +1149,16 @@
   function applyMemberProviders(config, member, profile, { adapter, alternates, adapter_strategy: strategy }) {
     const places = () => (profile.adapter_strategy === "rotate" ? memberProviders(profile).length : 1);
     const before = places();
-    profile.adapter = String(adapter ?? profile.adapter ?? "");
+    const nextAdapter = String(adapter ?? profile.adapter ?? "");
+    if (profile.adapter !== nextAdapter || alternates.length) {
+      delete profile.models;
+      delete profile.model_strategy;
+    }
+    profile.adapter = nextAdapter;
     if (alternates.length === 0) {
       delete profile.alternates;
       delete profile.adapter_strategy;
     } else {
-      delete profile.models;
-      delete profile.model_strategy;
       profile.alternates = alternates.map((other) => ({ adapter: other.adapter, ...(other.model ? { model: other.model } : {}) }));
       if (strategy === "rotate") profile.adapter_strategy = strategy;
       else delete profile.adapter_strategy;
@@ -1183,7 +1186,7 @@
       if (path === `${profPrefix}.access`) return "access";
       if (path === `${profPrefix}.network`) return "network";
       if (path === `${profPrefix}.instructions` || path === `${profPrefix}.instructions_file`) return "instructions";
-      if (path === `${profPrefix}.model`) return "model";
+      if (path === `${profPrefix}.model` || path === `${profPrefix}.models` || path.startsWith(`${profPrefix}.models[`)) return "model";
       if (path === `${profPrefix}.timeout`) return "timeout";
       if (path === `${profPrefix}.isolation`) return "isolation";
       if (path === `${profPrefix}.max_turns`) return "max_turns";
@@ -1334,7 +1337,18 @@
         profile.instructions = String(edit.instructions);
       }
     }
-    if (edit.model !== undefined && !Array.isArray(profile.models)) {
+    if (edit.models !== undefined) {
+      if (edit.models.length) {
+        profile.models = [...edit.models];
+        delete profile.model;
+      } else {
+        delete profile.models;
+        delete profile.model;
+      }
+      if (edit.models.length < 2) delete profile.model_strategy;
+    } else if (edit.model !== undefined) {
+      delete profile.models;
+      delete profile.model_strategy;
       const model = edit.model === null ? "" : String(edit.model).trim();
       if (model === "") delete profile.model;
       else profile.model = model;

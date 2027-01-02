@@ -347,7 +347,7 @@ delete multiModelConfig.profiles.dev.model;
 multiModelConfig.profiles.dev.models = ["sonnet", "opus"];
 multiModelConfig.profiles.dev.model_strategy = "rotate";
 const editedMultiModel = logic.applyMemberEdit(multiModelConfig, {
-  originalName: "ada", name: "ada", role: "Lead Engineer", model: "sonnet",
+  originalName: "ada", name: "ada", role: "Lead Engineer",
 });
 assert.deepEqual(editedMultiModel.profiles.dev.models, ["sonnet", "opus"]);
 assert.equal(editedMultiModel.profiles.dev.model_strategy, "rotate");

@@ -335,3 +335,9 @@ func (b *ClientBackend) PublishConfig(ctx context.Context, req client.PublishCon
 	}
 	return configView{Revision: rev.ID, Config: rev.Data}, nil
 }
+
+// Models returns the installed provider CLI's catalog, as read by the daemon.
+func (b *ClientBackend) Models(ctx context.Context, provider string, refresh bool) (client.ModelsReport, error) {
+	report, err := b.api.Models(ctx, provider, refresh)
+	return report, b.mapError(err)
+}

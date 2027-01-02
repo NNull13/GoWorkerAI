@@ -25,6 +25,8 @@ var parityRoutes = map[string][]string{
 	"GET /inbox":                         {"Inbox"},
 	"GET /providers":                     {"Providers"},
 	"GET /limits":                        {"Limits"},
+	"GET /models":                        {"Models"},
+	"GET /models/{provider}":             {"Models"},
 	"GET /tasks":                         {"ListTasks"},
 	"POST /tasks":                        {"SubmitTask"},
 	"GET /tasks/{id}":                    {"GetTask"},
@@ -101,6 +103,8 @@ var parityGaps = map[string]map[string]string{
 	"mcp": {
 		"GET /config/doctor":                 "Project diagnostics are for the operator.",
 		"GET /limits":                        "Subscription usage is shown to the operator in the window and CLI.",
+		"GET /models":                        "Model selection is part of profile configuration in the window and CLI.",
+		"GET /models/{provider}":             "Model selection is part of profile configuration in the window and CLI.",
 		"GET /config":                        "Not offered yet: an external coordinator cannot read the active configuration.",
 		"POST /config":                       humanOnly,
 		"POST /config/preview":               "An external coordinator cannot publish a configuration, so it has none to compare.",

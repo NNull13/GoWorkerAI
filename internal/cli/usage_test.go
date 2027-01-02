@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 func TestLimitsCommand(t *testing.T) {
@@ -28,5 +31,41 @@ func TestLimitsCommand(t *testing.T) {
 	}
 	if err := limitsReport(t.Context(), c, []string{"unexpected"}, &out); err == nil || len(requests()) != 2 {
 		t.Fatalf("invalid arguments reached daemon: %v", err)
+	}
+}
+
+type modelCatalogFunc func(context.Context, string, bool) (client.ModelsReport, error)
+
+func (f modelCatalogFunc) Models(ctx context.Context, id string, refresh bool) (client.ModelsReport, error) {
+	return f(ctx, id, refresh)
+}
+
+func TestModelsCommand(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		id      string
+		refresh bool
+		want    string
+	}{
+		{"JSON for one provider", []string{"codex", "--refresh", "--json"}, "codex", true, `"id":"sample","name":"Sample"`},
+		{"table for all providers", nil, "", false, "sample Sample"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			read := func(_ context.Context, id string, refresh bool) (client.ModelsReport, error) {
+				if id != tt.id || refresh != tt.refresh {
+					t.Fatalf("read %q refresh=%v, want %q refresh=%v", id, refresh, tt.id, tt.refresh)
+				}
+				return client.ModelsReport{Providers: []client.ProviderModels{
+					{ID: "codex", State: "ok", Models: []client.AvailableModel{{ID: "sample", Name: "Sample"}}},
+				}}, nil
+			}
+			var out strings.Builder
+			if err := modelsReport(t.Context(), modelCatalogFunc(read), tt.args, &out); err != nil || !strings.Contains(strings.Join(strings.Fields(out.String()), " "), tt.want) {
+				t.Fatalf("models report = %s, %v", &out, err)
+			}
+		})
 	}
 }

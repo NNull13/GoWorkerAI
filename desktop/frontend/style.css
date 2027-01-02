@@ -322,7 +322,12 @@ button.member-activity:hover .member-activity-text, button.member-work:enabled:h
 .provider-order-row { display: grid; grid-template-columns: auto minmax(100px, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: var(--s-3); padding: 6px 8px 6px 12px; border: 1px solid var(--line-soft); border-radius: var(--r-s); background: var(--inset); font-size: var(--t-s); }
 .provider-order-number { color: var(--green); font-variant-numeric: tabular-nums; font-weight: 650; }
 .provider-order-row .icon-button:disabled { visibility: hidden; }
-.provider-order-model { width: 100%; height: 30px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background: var(--field); color: var(--text); font: inherit; }
+.provider-order-model, .model-choices, .model-choice { display: grid; gap: 4px; min-width: 0; }
+.model-choice { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.model-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.model-controls button { min-height: var(--settings-target, 34px); }
+.model-controls button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+#member-model[aria-invalid="true"] :is(input, select) { border-color: var(--red); }
 @media (max-width: 560px) { .provider-order-row { grid-template-columns: auto minmax(0, 1fr) auto; } .provider-order-model { grid-column: 2 / -1; grid-row: 2; } }
 .permission-card-copy { display: grid; gap: 2px; }
 .toggle-row {

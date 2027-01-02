@@ -184,6 +184,12 @@ type Autonomy.By string json:"by"
 type Autonomy.Why string json:"why"
 type AutonomyResult struct
 type AutonomyResult.Paused bool json:"paused"
+type AvailableModel struct
+type AvailableModel.DefaultReasoningLevel string json:"default_reasoning_level,omitempty"
+type AvailableModel.Description string json:"description,omitempty"
+type AvailableModel.ID string json:"id"
+type AvailableModel.Name string json:"name"
+type AvailableModel.ReasoningLevels []ReasoningLevel json:"supported_reasoning_levels,omitempty"
 type ChoosePathRequest struct
 type ChoosePathRequest.Decision string json:"decision"
 type ChoosePathRequest.Path string json:"path"
@@ -447,6 +453,8 @@ type MemberWork.Workflow string json:"workflow"
 type ModelQuota struct
 type ModelQuota.Model string json:"model"
 type ModelQuota.ProviderQuota embedded json:""
+type ModelsReport struct
+type ModelsReport.Providers []ProviderModels json:"providers"
 type PauseResult struct
 type PauseResult.Paused bool json:"paused"
 type PreviewConfigRequest struct
@@ -470,6 +478,11 @@ type ProviderLimits.Plan string json:"plan,omitempty"
 type ProviderLimits.ReadAt *time.Time json:"read_at,omitempty"
 type ProviderLimits.State string json:"state"
 type ProviderLimits.Windows []LimitWindow json:"windows"
+type ProviderModels struct
+type ProviderModels.CheckedAt time.Time json:"checked_at"
+type ProviderModels.ID string json:"id"
+type ProviderModels.Models []AvailableModel json:"models"
+type ProviderModels.State string json:"state"
 type ProviderQuota struct
 type ProviderQuota.ExhaustedAt *time.Time json:"exhausted_at,omitempty"
 type ProviderQuota.Reason string json:"reason,omitempty"
@@ -502,6 +515,9 @@ type PublishConfigRequest.Expected string json:"expected"
 type PublishConfigRequest.Repin bool json:"repin,omitempty"
 type PublishFunctionRequest struct
 type PublishFunctionRequest.Confirm bool json:"confirm,omitempty"
+type ReasoningLevel struct
+type ReasoningLevel.Description string json:"description,omitempty"
+type ReasoningLevel.Effort string json:"effort"
 type Recovery struct
 type Recovery.Actions []string json:"actions"
 type Recovery.ChangesError string json:"changes_error,omitempty"

@@ -49,6 +49,7 @@ var commandUsage = map[string]string{
 	"reject":          usagePrefix + "reject TASK|APPROVAL --reason REASON [--hash HASH]",
 	"request-changes": usagePrefix + "request-changes TASK|APPROVAL [--hash HASH] --feedback TEXT|- | --feedback-file FILE|-",
 	"recover":         usagePrefix + "recover show|discard|keep|retry TASK",
+	"models":          usagePrefix + "models [PROVIDER] [--refresh] [--json]",
 	"limits":          usagePrefix + "limits [--refresh] [--json]",
 	"usage":           usagePrefix + "usage [--days N]",
 	"team":            usagePrefix + "team [--json] | work [--days N] | show NAME | add NAME role=ROLE provider=PROVIDER [--like MEMBER] [--file FILE|-] [FIELD=VALUE...] [--yes] [--dry-run] | set NAME FIELD=VALUE... [--yes] [--dry-run] | remove NAME [--yes] [--dry-run]",

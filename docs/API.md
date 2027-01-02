@@ -244,6 +244,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `GET /team` | `{members}`, the team roster sorted by name. See [Provider connections](#provider-connections). Each member has `name`, `role`, `description`, `profile`, `adapter`, `model`, `models`, `model_strategy`, `alternates`, `adapter_strategy`, `model_state`, `access`, `network`, `tools`, `mcp` (server names, never env or args), `skills`, `usage_7d`, and its load. `usage_7d` holds the usage of the last 7 days, and a value is `null` when unknown. The load is `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order). A task that may run on any member of its role is queued under each of them. | `operate` |
 | `GET /team/work` | What each member did in the tasks that ended lately. See [Work of the team](#work-of-the-team). | `operate` |
 | `GET /limits` | Provider subscription usage and reset times. See [Provider usage limits](#provider-usage-limits). | `operate` |
+| `GET /models`, `GET /models/{provider}` | Model catalogs from locally installed provider CLIs. See [Provider model catalogs](#provider-model-catalogs). | `operate` |
 | `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | `operate` |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | `operate` |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required |
@@ -633,6 +634,27 @@ The pause and resume routes take no body and return `{"accepted":true}`. Both ro
 `GET /team` returns `alternates`, each with `adapter` and `model`, and `adapter_strategy` when the profile has more than one provider. It returns `models` in profile order, and `model_strategy` when the profile has more than one model. `model` is the first configured model, or an empty string for the adapter default. `model_state` lists each named model with its observed quota state. `max_parallel` is 1 unless the member sets it.
 
 `GET /providers` returns `checked_at` and a `providers` array ordered as codex, claude, antigravity, and fake. Each row contains `id`, `installed`, nullable `version`, `auth`, nullable `login_command`, `quota`, and `models` (named models in the active configuration, sorted by name). Each model entry includes `model` and the same quota fields as the provider. An adapter with named models shows available quota while any named model is available. When all are exhausted, the adapter shows the earliest reset. Available quota has only `state`; an active pause also has `exhausted_at`, `renews_at`, and `reason`. Times are UTC. Connection results are cached for 60 seconds; quota is read on each request. Model exhaustion is tracked in memory and relearned after a daemon restart: until a model is refused again, only pauses of tasks still waiting for a limit mark it exhausted. `refresh=1` requests a fresh connection check, subject to a five-second cooldown. Other query parameters are rejected. Responses have `Cache-Control: no-store`.
+
+## Provider model catalogs
+
+`GET /models` returns a `providers` array in Codex, Claude, Antigravity order.
+Use `GET /models/{provider}` for a single row. Unknown provider IDs return
+`INVALID_REQUEST`. The built-in `fake` provider returns `unsupported` when
+requested directly.
+
+Each row has `id`, `state`, UTC `checked_at` and a `models` array. A model
+has `id` and `name`, and may include `description`,
+`supported_reasoning_levels` (entries with `effort` and optional `description`)
+and `default_reasoning_level`. Codex models marked hidden are omitted.
+An `ok` row contains the catalog. Other states have an empty array and describe
+the failure: `not_installed`, `signed_out`, `timed_out`, `too_large`,
+`empty`, `invalid_output`, `unavailable` or `unsupported`. Raw CLI output
+and account details are excluded.
+
+The daemon caches successful readings for five minutes and failures for 30
+seconds, then reads again on demand. Pass `?refresh=1` to bypass the cache.
+Concurrent requests for the same provider share its in-flight read. Other query
+parameters are rejected. Responses have `Cache-Control: no-store`.
 
 ## Provider usage limits
 

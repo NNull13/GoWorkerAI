@@ -68,3 +68,45 @@ func formatLimitsTable(report client.LimitsReport) string {
 	_ = w.Flush()
 	return b.String()
 }
+
+type modelCatalogReader interface {
+	Models(context.Context, string, bool) (client.ModelsReport, error)
+}
+
+func modelsReport(ctx context.Context, c modelCatalogReader, args []string, out io.Writer) error {
+	var id string
+	var refresh, asJSON bool
+	for _, arg := range args {
+		switch arg {
+		case "--refresh":
+			refresh = true
+		case "--json":
+			asJSON = true
+		case "codex", "claude", "antigravity", "fake":
+			if id != "" {
+				return usage(Usage("models"))
+			}
+			id = arg
+		default:
+			return usage(Usage("models"))
+		}
+	}
+	report, err := c.Models(ctx, id, refresh)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return json.NewEncoder(out).Encode(report)
+	}
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "PROVIDER\tSTATE\tMODEL ID\tNAME")
+	for _, provider := range report.Providers {
+		if len(provider.Models) == 0 {
+			_, _ = fmt.Fprintf(table, "%s\t%s\t-\t-\n", provider.ID, provider.State)
+		}
+		for _, model := range provider.Models {
+			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", provider.ID, provider.State, model.ID, model.Name)
+		}
+	}
+	return table.Flush()
+}
