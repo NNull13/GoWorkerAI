@@ -1009,3 +1009,17 @@ func TestEphemeralEventsAndReconciledAt(t *testing.T) {
 		t.Fatalf("reconciled_at = %+v, want %d", reconciledAt, now.UnixMilli())
 	}
 }
+
+// A write must not read the whole log to learn which tasks it changed. The plan
+// says so whatever the speed of the machine.
+func TestCommittedTasksReadsOnlyNewEvents(t *testing.T) {
+	s := openTestStore(t, filepath.Join(t.TempDir(), "state.sqlite"))
+	var id, parent, unused int
+	var plan string
+	if err := s.db.QueryRowContext(t.Context(), "EXPLAIN QUERY PLAN "+committedTasks, 1).Scan(&id, &parent, &unused, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan, "SEARCH events USING INTEGER PRIMARY KEY") {
+		t.Fatalf("plan = %q, want a search by seq", plan)
+	}
+}

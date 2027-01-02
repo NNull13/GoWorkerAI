@@ -68,6 +68,15 @@ type Attempt struct {
 	extraTools   int
 	extraSampled int
 	overflow     int
+	lost         loss
+	overLimit    loss // reported once, when the attempt ends
+}
+
+// loss counts observations omitted from the log, with the step of the latest omissions.
+type loss struct {
+	events int
+	stepID string
+	step   int
 }
 
 // UsageObservation is the last usage that an agent reported, and for which call.
@@ -117,17 +126,69 @@ func (a *Attempt) FlushUsage(ctx context.Context) {
 		payload.Usage["tokens_fresh"] = u.TokensIn - u.Cached
 	}
 	payload.PromptBytes, payload.FixAttempt, payload.Continuation = &last.PromptBytes, &last.FixAttempt, &last.Continuation
-	a.persist(ctx, []tasks.Event{payload.event(tasks.AgentUsage, last.Step)})
+	a.persist(ctx, last.StepID, []tasks.Event{payload.event(tasks.AgentUsage, last.Step)})
 	a.Usage = nil
 }
 
-func (a *Attempt) persist(ctx context.Context, events []tasks.Event) {
+// persist stores events with a notice of any unreported losses.
+func (a *Attempt) persist(ctx context.Context, stepID string, events []tasks.Event) {
+	batch := events
+	if a.lost.events > 0 {
+		batch = append([]tasks.Event{a.lossNotice()}, events...)
+	}
 	// Cancellation stops the agent but its last observations still belong to
-	// the attempt until the executor commits the terminal transition.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := a.Recorder.Store.RecordAgentEvents(ctx, a.Task.ID, a.Task.AttemptID, events); err != nil {
-		log.Printf("record agent events for task %s: %v", a.Task.ID, err)
+	// the attempt until the executor commits the terminal transition. There is
+	// no deadline either: all agents share one write connection, and a wait for
+	// it is no reason to lose events. The agent goes on meanwhile, and what it
+	// reports waits in Step.pending, which admit and OutputLimit bound.
+	if err := a.Recorder.Store.RecordAgentEvents(context.WithoutCancel(ctx), a.Task.ID, a.Task.AttemptID, batch); err != nil {
+		log.Printf("record agent events for task %s: %d lost: %v", a.Task.ID, len(events), err)
+		a.addLoss(len(events), stepID, events[0].Step)
+		return
+	}
+	a.lost = loss{}
+}
+
+func (a *Attempt) addLoss(count int, stepID string, step int) {
+	a.lost = loss{events: a.lost.events + count, stepID: stepID, step: step}
+}
+
+func (a *Attempt) lossNotice() tasks.Event {
+	payload := Payload{
+		AttemptID: a.Task.AttemptID, StepID: a.lost.stepID, Reason: ReasonEventsLost,
+		Text: fmt.Sprintf("observations omitted from this task log: %d", a.lost.events), LostEvents: a.lost.events,
+	}
+	return payload.event(tasks.AgentError, a.lost.step)
+}
+
+// ReportLoss stores any remaining loss notice after the attempt ends, retrying
+// while the daemon runs. Cancelling the task does not cancel its audit write.
+func (a *Attempt) ReportLoss(stopping context.Context, retryEvery time.Duration) {
+	if over := a.overLimit; over.events > 0 {
+		a.addLoss(over.events, over.stepID, over.step)
+		a.overLimit = loss{}
+	}
+	if a.lost.events == 0 {
+		return
+	}
+	notice := a.lossNotice()
+	for retried := false; ; retried = true {
+		err := a.Recorder.Store.RecordTaskEvent(context.WithoutCancel(stopping), a.Task.ID, notice)
+		if err == nil {
+			a.lost = loss{}
+			return
+		}
+		if !retried {
+			log.Printf("record the %d lost events of task %s: %v", a.lost.events, a.Task.ID, err)
+		}
+		if errors.Is(err, storage.ErrNotFound) {
+			return
+		}
+		select {
+		case <-stopping.Done():
+			return
+		case <-time.After(retryEvery):
+		}
 	}
 }
 
@@ -149,6 +210,7 @@ type Step struct {
 
 	mu            sync.Mutex
 	pending       []agentObservation
+	discarded     int
 	lastMessage   bool
 	capturedBytes int
 	capExceeded   bool
@@ -275,6 +337,7 @@ func (s *Step) observe(event agents.Event) {
 		}
 	}
 	if !s.Attempt.admit(kind) {
+		s.discarded++
 		return
 	}
 	payload.clip(storage.MaxAgentEventBytes)
@@ -285,8 +348,13 @@ func (s *Step) observe(event agents.Event) {
 func (s *Step) flush(ctx context.Context) {
 	s.mu.Lock()
 	pending := s.pending
+	discarded := s.discarded
 	s.pending = nil
+	s.discarded = 0
 	s.mu.Unlock()
+	if discarded > 0 {
+		s.Attempt.overLimit = loss{events: s.Attempt.overLimit.events + discarded, stepID: s.ID, step: s.Index}
+	}
 	if len(pending) == 0 {
 		return
 	}
@@ -294,7 +362,7 @@ func (s *Step) flush(ctx context.Context) {
 	for _, observation := range pending {
 		events = append(events, observation.payload.event(observation.kind, s.Index))
 	}
-	s.Attempt.persist(ctx, events)
+	s.Attempt.persist(ctx, s.ID, events)
 }
 
 // Stable reason codes for an edit step that must not reach approval.
@@ -302,6 +370,9 @@ const (
 	ReasonNoChanges  = "no_changes"
 	ReasonIncomplete = "incomplete"
 )
+
+// ReasonEventsLost marks the notice that events are missing from the log of a task.
+const ReasonEventsLost = "events_lost"
 
 // RecordReason adds a feed observation that names why a step failed.
 func (a *Attempt) RecordReason(ctx context.Context, stepID string, index int, reason string) {
@@ -312,5 +383,5 @@ func (a *Attempt) RecordReason(ctx context.Context, stepID string, index int, re
 	default:
 		payload.Text = "the agent reported unfinished work"
 	}
-	a.persist(ctx, []tasks.Event{payload.event(tasks.AgentError, index)})
+	a.persist(ctx, stepID, []tasks.Event{payload.event(tasks.AgentError, index)})
 }
