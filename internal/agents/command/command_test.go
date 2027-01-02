@@ -55,12 +55,15 @@ func TestOutputExitAndEvents(t *testing.T) {
 }
 
 func TestStdinAndWorkspace(t *testing.T) {
-	step := agents.Step{Workspace: t.TempDir(), Prompt: "ping-123"}
+	const prompt = "ping-123\n[status] exit status 0"
+	step := agents.Step{Workspace: t.TempDir(), Prompt: prompt}
 	res, err := agent(t, "stdin").Run(context.Background(), step, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, res.Output, "ping-123")
+	if res.Message != prompt || res.Output != prompt+"\n[status] exit status 0" {
+		t.Fatalf("reply = %q, output = %q", res.Message, res.Output)
+	}
 
 	want, _ := filepath.EvalSymlinks(step.Workspace)
 	res, err = agent(t, "pwd").Run(context.Background(), step, nil)

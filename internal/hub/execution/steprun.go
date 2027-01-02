@@ -149,7 +149,7 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 		}
 		session := keptSession(call.Session, done.session)
 		if !incomplete {
-			data.Output, data.Handoff = string(answer), true
+			data.Output, data.Handoff, data.Reply = string(answer), true, nil
 			if call.PersistSession && session != "" {
 				s.Stream.ReviseSession = output.SessionRef{Profile: step.Profile, ID: s.Stream.Seat() + ":" + session}.String()
 			}
@@ -354,7 +354,10 @@ func (s *StepRun) invoke(ctx context.Context, agent agents.Agent, call agents.St
 		}
 		return invocation{}, h.classifyFailure(ctx, attempt, provider, call.Model, err)
 	}
-	done := invocation{evidence: workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}, report: result.Output, session: result.SessionID, usage: usage}
+	done := invocation{
+		evidence: workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output, Reply: &result.Message},
+		report:   result.Message, session: result.SessionID, usage: usage,
+	}
 	if recorder.Last != "" {
 		done.report = recorder.Last
 	}

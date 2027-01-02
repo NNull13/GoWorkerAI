@@ -63,6 +63,18 @@ func TestPromptSendsTypedHandoffAsObject(t *testing.T) {
 	}
 }
 
+func TestPromptSendsReplyWithoutDiagnostics(t *testing.T) {
+	step := Step{From: []string{"write", "empty"}}
+	evidence := map[string]StepEvidence{
+		"write": {Step: "write", Reply: new("hello"), Output: "hello\n[status] exit status 0"},
+		"empty": {Step: "empty", Reply: new(""), Output: "[status] exit status 0"},
+	}
+	got := Prompt("Instructions.", step, json.RawMessage(`{}`), evidence, "")
+	if !strings.Contains(got, `"output":"hello"`) || strings.Contains(got, "[status]") || strings.Contains(got, `"reply":`) {
+		t.Fatalf("prompt = %s", got)
+	}
+}
+
 func TestPromptWithoutFromHasNoHandoff(t *testing.T) {
 	evidence := map[string]StepEvidence{"implement": {Step: "implement", Output: `{"a":1}`, Handoff: true}}
 	got := Prompt("Instructions.", Step{Prompt: "Do it."}, json.RawMessage(`{}`), evidence, "")

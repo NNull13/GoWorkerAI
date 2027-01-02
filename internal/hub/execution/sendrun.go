@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -278,37 +279,5 @@ func (r *TaskRun) childAnswer(ctx context.Context, child tasks.Task) (string, er
 		return "", err
 	}
 	flow, _ := catalog.FindWorkflow(child.Workflow)
-	events, err := r.Runner.Store.Events(ctx, child.ID, tasks.StepCompleted, tasks.FixAttemptCompleted, tasks.AgentMessage)
-	if err != nil {
-		return "", err
-	}
-	for _, event := range slices.Backward(events) {
-		if event.Step >= len(flow.Steps) {
-			continue
-		}
-		switch flow.Steps[event.Step].Kind {
-		case workflows.StepAgent:
-		case workflows.StepWorkflow, workflows.StepTool, workflows.StepAction:
-			// A branch can end with one, and its parent has no other way to read it.
-			if !tasks.IsParallelWorkflow(child.Workflow) {
-				continue
-			}
-		default:
-			continue
-		}
-		var data struct {
-			Output string `json:"output"`
-			Text   string `json:"text"`
-		}
-		if err := json.Unmarshal(event.Data, &data); err != nil {
-			return "", err
-		}
-		if data.Output != "" {
-			return data.Output, nil
-		}
-		if data.Text != "" {
-			return data.Text, nil
-		}
-	}
-	return "", nil
+	return (evidence.History{Store: r.Runner.Store}).LastAnswer(ctx, child, flow, true)
 }

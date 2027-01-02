@@ -119,7 +119,7 @@ func lookUp(from, task, project string, inputs map[string]json.RawMessage, prior
 		return inputs[name]
 	}
 	if whole, ok := prior[from]; ok {
-		return text(whole.Output)
+		return text(whole.Answer())
 	}
 	return handoffField(from, prior)
 }

@@ -76,7 +76,7 @@ func (h *Reader) Result(ctx context.Context, id string) (client.TaskResult, erro
 	if result.Text, result.TextTruncated, err = h.readAnswer(id, answer.Log); err != nil {
 		// A task from before the answers were kept, or one whose files were
 		// pruned, has only the end of the answer in its evidence.
-		result.Text, result.TextTruncated = answer.Output, true
+		result.Text, result.TextTruncated = answer.Answer(), true
 	}
 	return result, nil
 }

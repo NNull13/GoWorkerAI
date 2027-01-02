@@ -213,7 +213,7 @@ triggers:
 
   `after` names a workflow that is allowed on the project. `outcome` is `succeeded` (the default), `failed`, which includes the work that a person rejected, or `any` of these. A task that is cancelled, or interrupted and waiting for you, starts nothing. Only tasks that end after publication count, each one once, also when they end while the daemon is off. The next task starts within a second. When the work of a task goes into a branch by an [automatic delivery](#delivery-into-a-branch), the trigger waits until it is there, or until the delivery fails.
 
-  Templates can use `.task` (its ID), `.workflow`, `.status` (`succeeded`, `failed` or `rejected`), `.reason` (why it failed), `.title`, `.result` (what its last agent step answered, cut to 16 KiB), `.branch` and `.commit` (where its work is, empty if it left none), and `.inputs.NAME` for each input of that workflow, empty if the task did not have it. The result comes from an agent that may have read untrusted text: treat it as untrusted input too.
+  Templates can use `.task` (its ID), `.workflow`, `.status` (`succeeded`, `failed` or `rejected`), `.reason` (why it failed, empty on success), `.title`, `.result` (the last completed agent step's answer, cut to 16 KiB), `.branch` and `.commit` (where its work is, empty if it left none), and `.inputs.NAME` for each input of that workflow, empty if the task did not have it. The result comes from an agent that may have read untrusted text: treat it as untrusted input too.
 
   Workflows that would start each other in a circle are refused at publication. If an agent of a task that the trigger started launches the first workflow again, its end is passed over with the reason `own_chain`. So a chain always ends. `cron`, `timezone`, `catch_up`, `sample`, `repository`, `branch`, `label` and `mail` are not allowed. Changing `after` or `outcome` starts from the tasks that end later.
 - `webhook` starts the workflow when another program sends a request with the key of the trigger. It needs [`webhooks`](#webhooks), which decides who can reach it, and `max_per_hour` or `max_per_day`, so that whoever gets the key cannot spend without end:
@@ -1046,9 +1046,11 @@ steps:
 | --- | --- |
 | `from: input.NAME` | An input of the task. |
 | `from: STEP.FIELD` | A scalar field that an earlier agent, tool, workflow, or parallel step hands over. |
-| `from: STEP` | The whole answer of an earlier agent step. |
+| `from: STEP` | The bounded answer of an earlier agent step, or its validated typed handoff. |
 | `from: task.id` or `from: task.project` | The number or the project of the task. |
 | `value: …` | Always the same value. |
+
+Adapter status and diagnostic lines stay in the audit evidence. Whole-answer references keep any matching lines the agent wrote itself.
 
 An input that is not in `with` takes the task input of the same name. The types must agree, and the step that is read must always run before this one. The inputs of a `mail` are `to`, `subject` and `body`, with several addresses separated by commas.
 
@@ -1154,7 +1156,7 @@ A `workflow` step starts tasks in another workflow. The daemon sends the work di
 - The default `wait: true` frees the parent's execution place until the selected children finish. Any approval stays with its child. Cancelling the parent also requests cancellation of its unfinished waited-for children.
 - The default `on_failure: stop` fails the parent if any child fails, is cancelled, is interrupted, or is rejected. The remaining children finish first. Use `continue` to inspect the results in later steps. With `wait: false`, the parent moves on immediately and leaves the children to finish independently. Omit `on_failure` in that case.
 
-The waiting step hands over `total`, `succeeded`, `failed`, `ok` and a `tasks` list. Each entry includes `id`, `title`, `status`, `branch`, `result` and `reason`. The result is the child's last agent answer, with typed answers represented as JSON text. Long results are clipped to keep the whole handoff within 64 KiB. Without `for_each`, the handoff also includes top-level `task` (the child ID), `status`, `branch` and `result`. A decision can read scalar fields such as `send.ok`. A step with `wait: false` hands over `total` and `tasks`, with only the ID and title of each child.
+The waiting step hands over `total`, `succeeded`, `failed`, `ok` and a `tasks` list. Each entry includes `id`, `title`, `status`, `branch`, `result` and `reason`. The result is the child's last agent answer, with typed answers represented as JSON text. If its latest agent step sent a message and then failed, the result is that last message. Long results are clipped to keep the whole handoff within 64 KiB. Without `for_each`, the handoff also includes top-level `task` (the child ID), `status`, `branch` and `result`. A decision can read scalar fields such as `send.ok`. A step with `wait: false` hands over `total` and `tasks`, with only the ID and title of each child.
 
 A workflow step may run inside a decision path. Launch routes can have at most three sends in succession and cannot cycle through workflow steps or `task.submit` grants. A circle that goes through a workflow step and a [`workflow` trigger](#triggers) is refused too, and the message shows the route. A workflow named in a `task.submit` grant cannot contain a workflow step. Only agent steps can be named by `revise`, `rework` or `judge`.
 

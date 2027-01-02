@@ -15,6 +15,9 @@ type StepEvidence struct {
 	Report   string `json:"report"`
 	Log      string `json:"log"`
 	Output   string `json:"output,omitempty"`
+	// Reply is the plain-text answer or check stdout. Nil is used for older records and
+	// other step outputs. An empty reply is still an answer.
+	Reply *string `json:"reply,omitempty"`
 	// Handoff marks Output as the validated typed handoff of the step: a
 	// canonical JSON object instead of the agent's report text.
 	Handoff bool `json:"handoff,omitempty"`
@@ -24,6 +27,14 @@ type StepEvidence struct {
 	// after the step. The hub fills it in memory for a read-only step's prompt;
 	// it is never stored or sent as part of the entry.
 	Changed *ChangedFiles `json:"-"`
+}
+
+// Answer returns the text or validated handoff available to later steps.
+func (e StepEvidence) Answer() string {
+	if e.Reply != nil {
+		return *e.Reply
+	}
+	return e.Output
 }
 
 // Statuses of a changed file.
@@ -113,7 +124,8 @@ func Prompt(instructions string, step Step, inputs json.RawMessage, evidence map
 		if !ok {
 			continue
 		}
-		e := entry{StepEvidence: value, Output: value.Output}
+		e := entry{StepEvidence: value, Output: value.Answer()}
+		e.Reply = nil
 		if value.Handoff && json.Valid([]byte(value.Output)) {
 			e.Output, e.Handoff = "", json.RawMessage(value.Output)
 		}

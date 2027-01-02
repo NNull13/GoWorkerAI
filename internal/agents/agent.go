@@ -99,8 +99,8 @@ func (s Step) PromptWithRules(resume bool) string {
 
 // Result is how an agent step ended.
 type Result struct {
-	Message   string // the agent's final message, bounded
-	Output    string // bounded summary: useful output and final status
+	Message   string // bounded final reply, containing only the agent's text
+	Output    string // bounded diagnostic summary for operators, including final status
 	Usage     Usage
 	SessionID string // provider session identifier, empty if none
 	ExitCode  int    // -1 if not started, killed by a signal, or not reaped
