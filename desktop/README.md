@@ -84,6 +84,8 @@ A task that is not finished cannot go on after its workflow is renamed or delete
 
 When it asks, the page of the task shows the action, its data, which you can correct, what it changes, what is already done and what follows. The button says what it does, such as **Merge**. **Go on without it** leaves it out. To change a protected branch, type its name. When an action fails, only that one asks again. When nobody knows whether it happened, you can also answer that it did.
 
+When you retry an action, the page keeps the last values it tried, including your corrections. You can edit those values again before approving. If the workflow's source data or the action's target changes before the retry runs, the page asks you to review the updated proposal.
+
 ### Sending work to another workflow
 
 **+ Send to a workflow** adds a step that starts tasks of another workflow. The template **Split a task** has one ready.

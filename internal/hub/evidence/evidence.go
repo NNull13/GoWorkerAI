@@ -3,6 +3,7 @@
 package evidence
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -33,6 +34,8 @@ type Results struct {
 	Cut string
 	// Started is the step whose tool was about to act outside and did not say how it ended.
 	Started string
+	// StartedWith is the permission consumed by that step, if it had one.
+	StartedWith *Permit
 	// Permit is what a person decided about the action that comes next, if it
 	// asked. It holds for one try.
 	Permit *Permit
@@ -42,6 +45,16 @@ type Results struct {
 type Permit struct {
 	Action tasks.Action
 	Answer tasks.ActionAnswer
+	// SourceData is the workflow data before any correction in this series of tries.
+	SourceData json.RawMessage
+}
+
+// Data returns what the person approved for this try.
+func (p *Permit) Data() json.RawMessage {
+	if len(p.Answer.Data) > 0 {
+		return p.Answer.Data
+	}
+	return p.Action.Data
 }
 
 // LastStep returns the last step before position index that the task ran, or "".

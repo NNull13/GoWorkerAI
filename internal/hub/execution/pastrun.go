@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,7 +51,7 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 		if event.Step < len(p.workflow.Steps) {
 			p.evidence.Started = p.workflow.Steps[event.Step].ID
 		}
-		p.evidence.Permit = nil
+		p.evidence.StartedWith, p.evidence.Permit = p.evidence.Permit, nil
 	case tasks.StepSkipped:
 		// Neither a skipped step nor a decision changes the workspace, so an
 		// approval before it still holds.
@@ -64,7 +65,7 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 			return err
 		}
 		p.evidence.Add(step)
-		p.evidence.Started, p.evidence.Permit = "", nil
+		p.evidence.Started, p.evidence.StartedWith, p.evidence.Permit = "", nil, nil
 		if _, i, ok := p.workflow.Step(step.Step); !ok || !slices.Contains([]workflows.StepKind{workflows.StepTool, workflows.StepAction, workflows.StepWorkflow}, p.workflow.Steps[i].Kind) {
 			// Tool, action and workflow steps leave this workspace alone.
 			p.approved = nil
@@ -86,7 +87,7 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 	case tasks.ApprovalSuperseded, tasks.TaskRepinned:
 		// A repin moves the task to the active revision on the operator's
 		// decision, so an approval pinned to the prior revision no longer gates it.
-		p.approved, p.evidence.Permit = nil, nil
+		p.approved, p.evidence.StartedWith, p.evidence.Permit = nil, nil, nil
 	case tasks.EventKind(tasks.Paused):
 		reason, err := reasonOf(event)
 		if err != nil {
@@ -139,8 +140,19 @@ func (p *pastRun) approve(ctx context.Context, event tasks.Event) error {
 	if subject.Action == nil {
 		return nil
 	}
-	p.evidence.Started, p.evidence.Permit = "", &evidence.Permit{Action: *subject.Action}
-	return json.Unmarshal(event.Data, &p.evidence.Permit.Answer)
+	action := subject.Action
+	permit := &evidence.Permit{Action: *action, SourceData: action.Data}
+	if err := json.Unmarshal(event.Data, &permit.Answer); err != nil {
+		return err
+	}
+	// A retry that shows the last attempted data inherits its source. Older
+	// approvals have the same subject and answer format.
+	if started := p.evidence.StartedWith; started != nil && p.evidence.Started == action.Step &&
+		(action.Why == tasks.AskFailed || action.Why == tasks.AskUncertain) && bytes.Equal(action.Data, started.Data()) {
+		permit.SourceData = started.SourceData
+	}
+	p.evidence.Started, p.evidence.StartedWith, p.evidence.Permit = "", nil, permit
+	return nil
 }
 
 func (p *pastRun) requestChanges(ctx context.Context, event tasks.Event) error {
@@ -164,7 +176,7 @@ func (p *pastRun) requestChanges(ctx context.Context, event tasks.Event) error {
 	case tasks.ActorAuto:
 		p.evidence.Railed = append(p.evidence.Railed, row.Feedback)
 	}
-	p.evidence.Started, p.evidence.Permit = "", nil
+	p.evidence.Started, p.evidence.StartedWith, p.evidence.Permit = "", nil, nil
 	// The next approval shows the revision's attempts, not the history it replaces.
 	p.approved, p.evidence.Ordered = nil, nil
 	p.revision = &evidence.Revision{Step: p.workflow.Steps[index].ID, Feedback: row.Feedback, Named: p.workflow.Steps[event.Step].Revise != ""}

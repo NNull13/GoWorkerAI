@@ -120,7 +120,7 @@ An approval of an [action step](CONFIGURATION.md#actions) has `action`, everywhe
 - `done`: the actions that already happened, as `{step, name, result?}`.
 - `next`: the ones that follow, as `{step, name, data?, from?, asks}`. `from` names where the data that is not known yet comes from.
 
-With `approve`, `data` replaces all the data of the action, up to 48 KiB. `skip` goes on without the action. `done` counts it as done and is only valid when `why` is `uncertain`. Data that the action cannot take returns `INPUT_INVALID`.
+With `approve`, `data` replaces all the data of the action, up to 48 KiB. An approval opened to retry a failed or uncertain attempt includes the last attempted values in the action's `data`. Approve without replacement data to retry those values. If the workflow data or target has changed, the action opens another approval with `why: changed` before trying again. `skip` goes on without the action. `done` counts it as done and is only valid when `why` is `uncertain`. Data that the action cannot take returns `INPUT_INVALID`.
 
 #### Approval hash
 

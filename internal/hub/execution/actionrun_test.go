@@ -2,9 +2,11 @@ package execution_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -230,6 +232,41 @@ func TestActionSendsWhatWasApproved(t *testing.T) {
 				t.Errorf("sent %q, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestActionRetriesWithCorrectedData(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(tellStep, ""))
+	h.sending(func(context.Context) error { return errors.New("the channel is closed") })
+	id := h.submit(t, `{}`)
+	approval, _ := h.asked(t, "")
+	const first = `{"to":"Hello, Eva."}`
+	const second = `{"to":"Hello, Bea."}`
+	for _, attempt := range []struct{ correction, want string }{
+		{first, first},
+		{"", first},
+		{second, second},
+		{"", second},
+	} {
+		h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(attempt.correction)})
+		retry, action := h.asked(t, approval.ID)
+		if action.Why != tasks.AskFailed || string(action.Data) != attempt.want {
+			t.Fatalf("retry shows %s with %q, want %s with %q", action.Data, action.Why, attempt.want, tasks.AskFailed)
+		}
+		approval = retry
+	}
+	h.sending(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	h.answer(t, approval, tasks.ActionAnswer{})
+	retry, action := h.asked(t, approval.ID)
+	if action.Why != tasks.AskUncertain || string(action.Data) != second {
+		t.Fatalf("uncertain retry shows %s with %q", action.Data, action.Why)
+	}
+	h.sending(nil)
+	h.answer(t, retry, tasks.ActionAnswer{})
+	h.ended(t, id)
+	if got := h.got(); len(got) != 1 || got[0] != second {
+		t.Errorf("sent %q, want %s", got, second)
 	}
 }
 
@@ -460,7 +497,18 @@ func TestActionRequestChanges(t *testing.T) {
 // A stop in the middle leaves in doubt whether the action happened, and the next
 // daemon asks a person instead of doing it again.
 func TestActionCutByAStop(t *testing.T) {
-	t.Parallel()
+	t.Run("same source", func(t *testing.T) {
+		t.Parallel()
+		testActionCutByAStop(t, false)
+	})
+	t.Run("changed source", func(t *testing.T) {
+		t.Parallel()
+		testActionCutByAStop(t, true)
+	})
+}
+
+func testActionCutByAStop(t *testing.T, changedSource bool) {
+	t.Helper()
 	started := make(chan struct{}, 1)
 	h := &toolHub{dir: t.TempDir(), kind: "code", prompts: map[string]string{}, answer: func(ctx context.Context) ([]byte, error) {
 		started <- struct{}{}
@@ -472,27 +520,60 @@ func TestActionCutByAStop(t *testing.T) {
 		"profiles":{"dev":{"adapter":"fake","access":"read_only"}},
 		"tools":[{"name":"send","kind":"code","language":"go","source":%q,"description":"Sends","outside":true,"timeout":"30s",
 			"examples":[{"input":{"to":"a"},"output":{"id":{"is":"any"}}}]}],
-		"workflows":{"demo":{"projects":["repo"],"steps":[
+		"workflows":{"demo":{"projects":["repo"],"inputs":{"to":{"type":"string","required":true,"max_bytes":100}},"steps":[
 			{"id":"write","type":"agent","profile":"dev"},
-			{"id":"tell","type":"action","action":"send","with":{"to":{"from":"write"}}}]}}}`, t.TempDir(), sendCode))
-	id := h.submit(t)
+			{"id":"tell","type":"action","action":"send","with":{"to":{"from":"input.to"}}}]}}}`, t.TempDir(), sendCode))
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(`{"to":"Hello, Ana."}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	approval := hubtest.NextApproval(t, h.db, "")
-	if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{}); err != nil {
+	const corrected = `{"to":"Hello, Eva."}`
+	if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{Data: json.RawMessage(corrected)}); err != nil {
 		t.Fatal(err)
 	}
 	<-started
 	stop()
-	h.open(t)
+	stop = h.open(t)
 	approval = hubtest.NextApproval(t, h.db, approval.ID)
-	if !strings.Contains(string(approval.Subject), `"why":"uncertain"`) {
+	if !strings.Contains(string(approval.Subject), `"why":"uncertain"`) || !strings.Contains(string(approval.Subject), `"data":`+corrected) {
 		t.Fatalf("approval = %s", approval.Subject)
 	}
-	if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{Answer: tasks.AnswerDone}); err != nil {
+	stop()
+	want := corrected
+	if changedSource {
+		// Change the source underneath the pending approval while the daemon is stopped.
+		want = `{"to":"Hello, Bea."}`
+		dsn := url.URL{Scheme: "file", Path: filepath.Join(h.dir, "state.db"), RawQuery: "_pragma=busy_timeout(5000)"}
+		db, err := sql.Open("sqlite", dsn.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, updateErr := db.ExecContext(t.Context(), "UPDATE tasks SET inputs = ? WHERE workflow = 'demo'", want)
+		if err := errors.Join(updateErr, db.Close()); err != nil {
+			t.Fatalf("update source data: %v", err)
+		}
+	}
+	h.answer = func(context.Context) ([]byte, error) { return []byte(`{"id":"m1"}`), nil }
+	h.open(t)
+	if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{}); err != nil {
 		t.Fatal(err)
 	}
-	hubtest.WaitForStatus(t, h.db, id, tasks.Succeeded)
-	if got := h.used(); len(got) != 1 {
-		t.Errorf("used %d times", len(got))
+	if changedSource {
+		approval = hubtest.NextApproval(t, h.db, approval.ID)
+		if !strings.Contains(string(approval.Subject), `"why":"changed"`) || !strings.Contains(string(approval.Subject), `"data":`+want) {
+			t.Fatalf("approval = %s", approval.Subject)
+		}
+		if got := h.used(); len(got) != 1 {
+			t.Fatalf("sent %q before the changed data was approved", got)
+		}
+		if _, err := h.AnswerAction(t.Context(), approval.ID, approval.Hash, "", tasks.ActionAnswer{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hubtest.WaitForStatus(t, h.db, task.ID, tasks.Succeeded)
+	if got := h.used(); len(got) != 2 || got[0] != corrected || got[1] != want {
+		t.Errorf("sent %q, want %s then %s", got, corrected, want)
 	}
 }
 
