@@ -234,6 +234,14 @@ func TestActionSendsWhatWasApproved(t *testing.T) {
 			if got := h.got(); len(got) != 1 || got[0] != tt.want {
 				t.Errorf("sent %q, want %s", got, tt.want)
 			}
+			actionReport := reportedAction(t, h, id)
+			if actionReport.StepID != "notice" || actionReport.Name != "tell" || actionReport.Result != "done" || len(actionReport.Attempts) != 1 {
+				t.Fatalf("action report = %+v", actionReport)
+			}
+			attempt := actionReport.Attempts[0]
+			if attempt.Data != tt.want || attempt.Corrected != (tt.data != "") || attempt.DecidedBy == nil || attempt.DecidedBy.Kind != tasks.ActorOperator {
+				t.Errorf("attempt = %+v", attempt)
+			}
 		})
 	}
 }
@@ -291,6 +299,86 @@ func TestActionRefusesWhatItCannotUse(t *testing.T) {
 	if got := h.got(); len(got) != 0 {
 		t.Errorf("sent %q after it was left out", got)
 	}
+	if actionReport := reportedAction(t, h, id); actionReport.Result != "skipped" || len(actionReport.Attempts) != 0 ||
+		actionReport.DecidedBy == nil || actionReport.DecidedBy.Kind != tasks.ActorOperator {
+		t.Errorf("skipped action report = %+v", actionReport)
+	}
+}
+
+func reportedAction(t *testing.T, h *actionHub, id string) client.ReportAction {
+	t.Helper()
+	report, err := h.Report(t.Context(), id)
+	if err != nil || len(report.Actions) != 1 {
+		t.Fatalf("report actions = %+v, err = %v", report.Actions, err)
+	}
+	for _, handoff := range report.Handoffs {
+		if handoff.StepID == report.Actions[0].StepID {
+			t.Errorf("action also appeared as a handoff: %+v", handoff)
+		}
+	}
+	return report.Actions[0]
+}
+
+func TestActionReportRedactsDataAndFailure(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(tellStep, `,"on_failure":"continue"`))
+	h.sending(func(context.Context) error { return errors.New("remote refused Bearer sensitive-value") })
+	id := h.submit(t, `{}`)
+	approval, _ := h.asked(t, "")
+	h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"to":"Bearer sensitive-value"}`)})
+	h.ended(t, id)
+	action := reportedAction(t, h, id)
+	const reason = "tool execution failed: remote refused Bearer [redacted]"
+	if action.Result != "failed" || action.Reason != reason || len(action.Attempts) != 1 {
+		t.Fatalf("failed action = %+v", action)
+	}
+	attempt := action.Attempts[0]
+	if attempt.Result != "failed" || attempt.Reason != reason || attempt.Data != `{"to":"Bearer [redacted]"}` || !attempt.Corrected {
+		t.Errorf("failed attempt = %+v", attempt)
+	}
+}
+
+func TestActionReportFitsEscapedDataInAuditEvent(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(tellStep, ""))
+	id := h.submit(t, `{}`)
+	approval, _ := h.asked(t, "")
+	data := json.RawMessage(`{"to":"` + strings.Repeat(`\\`, client.MaxReportExcerptBytes) + `"}`)
+	h.answer(t, approval, tasks.ActionAnswer{Data: data})
+	h.ended(t, id)
+	if got := h.got(); len(got) != 1 || got[0] != string(data) {
+		t.Fatal("action did not receive the full approved data")
+	}
+	action := reportedAction(t, h, id)
+	if len(action.Attempts) != 1 || !action.Attempts[0].DataTruncated || !strings.HasPrefix(action.Attempts[0].Data, `{"to":"`) {
+		t.Fatalf("action report lacks a shortened input preview: %+v", action)
+	}
+}
+
+// The handoff of a failure can take almost the whole event.
+func TestActionGoesOnAfterALongFailure(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"action", "tool"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			step := fmt.Sprintf(tellStep, `,"on_failure":"continue","approval":"never"`)
+			if kind == "tool" {
+				step = `{"id":"notice","type":"tool","tool":"tell","with":{"to":{"from":"write.note"}},"on_failure":"continue"}`
+			}
+			h := newActionHub(t, step+`,{"id":"close","type":"agent","profile":"dev"}`)
+			h.sending(func(context.Context) error { return errors.New(strings.Repeat("x", workflows.MaxStoredAnswer-100)) })
+			id := h.submit(t, `{}`)
+			h.ended(t, id)
+			if h.runs != 2 {
+				t.Errorf("the agents ran %d times, want 2", h.runs)
+			}
+			action := reportedAction(t, h, id)
+			if action.Result != "failed" || !strings.Contains(action.Reason, "xxx") || len(action.Reason) > client.MaxReportExcerptBytes ||
+				len(action.Attempts) != 1 || action.Attempts[0].Reason != action.Reason {
+				t.Errorf("action = %+v", action)
+			}
+		})
+	}
 }
 
 func TestActionAsksByRule(t *testing.T) {
@@ -322,7 +410,7 @@ func TestActionAsksByRule(t *testing.T) {
 func TestActionsGoOnFromTheOneThatFailed(t *testing.T) {
 	t.Parallel()
 	h := newActionHub(t, fmt.Sprintf(openStep, "")+`,{"id":"notice","type":"action","action":"tell","with":{"to":{"from":"pr.url"}},"approval":"never"}`)
-	h.sending(func(context.Context) error { return errors.New("the channel is closed") })
+	h.sending(func(context.Context) error { return errors.New("the channel is closed for Bearer secret-value") })
 	id := h.submit(t, `{}`)
 	approval, action := h.asked(t, "")
 	if want := `{"title":"Hello, Ana.","body":"","into":"develop","draft":false}`; string(action.Data) != want || action.Fixed {
@@ -334,11 +422,18 @@ func TestActionsGoOnFromTheOneThatFailed(t *testing.T) {
 	h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"title":"Say hello","body":"","into":"develop","draft":true}`)})
 
 	approval, action = h.asked(t, approval.ID)
-	if action.Step != "notice" || action.Why != tasks.AskFailed || !strings.Contains(action.Detail, "the channel is closed") {
+	if action.Step != "notice" || action.Why != tasks.AskFailed || action.Detail != "tool execution failed: the channel is closed for Bearer [redacted]" {
 		t.Fatalf("action = %+v", action)
 	}
 	if len(action.Done) != 1 || !strings.Contains(string(action.Done[0].Result), "pull/1") {
 		t.Errorf("done = %+v", action.Done)
+	}
+	report, err := h.Report(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Actions) != 2 || !strings.Contains(report.Actions[0].Output, `"url":"https://git.test/o/r/pull/1"`) {
+		t.Errorf("report actions = %+v", report.Actions)
 	}
 	hubtest.FailureGit(t, h.remote, "cat-file", "-e", "goworker/"+id+":work")
 	h.sending(nil)
@@ -380,6 +475,19 @@ func TestOpenPullRequestNeverTwice(t *testing.T) {
 		if len(h.pulls) != 1 {
 			t.Errorf("pull requests = %+v", h.pulls)
 		}
+		actionReport := reportedAction(t, h, id)
+		if actionReport.Result != "done" || len(actionReport.Attempts) != 2 {
+			t.Fatalf("retried action report = %+v", actionReport)
+		}
+		first, second := actionReport.Attempts[0], actionReport.Attempts[1]
+		if first.Destination != "develop" || second.Destination != "develop" {
+			t.Errorf("destinations = %q and %q, want develop", first.Destination, second.Destination)
+		}
+		if first.Result != "failed" || !strings.Contains(first.Reason, "signed out") ||
+			first.DecidedBy == nil || first.DecidedBy.Kind != tasks.ActorWorkflow ||
+			second.Result != "done" || second.DecidedBy == nil || second.DecidedBy.Kind != tasks.ActorOperator {
+			t.Errorf("retried attempts = %+v", actionReport.Attempts)
+		}
 	})
 	t.Run("nothing changed", func(t *testing.T) {
 		t.Parallel()
@@ -412,6 +520,15 @@ func TestActionInDoubt(t *testing.T) {
 			h.ended(t, id)
 			if got := h.got(); len(got) != tt.want {
 				t.Errorf("sent %q, want %d", got, tt.want)
+			}
+			actionReport := reportedAction(t, h, id)
+			result := "done"
+			if tt.answer == tasks.AnswerDone {
+				result = "done_by_person"
+			}
+			if actionReport.Result != result || len(actionReport.Attempts) != 1+tt.want || actionReport.Attempts[0].Result != "uncertain" ||
+				actionReport.DecidedBy == nil || actionReport.DecidedBy.Kind != tasks.ActorOperator {
+				t.Errorf("uncertain action report = %+v", actionReport)
 			}
 		})
 	}

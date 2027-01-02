@@ -47,6 +47,34 @@ func TestReportCommandUsage(t *testing.T) {
 	}
 }
 
+func TestReportActionTextAndJSON(t *testing.T) {
+	const wire = `{"task":{"id":"t_0001"},"actions":[{"step":1,"step_id":"notify","name":"send_mail","result":"done","output":"{\"url\":\"https://git.test/o/r/pull/1\"}","output_truncated":true,"decided_by":{"kind":"operator"},"attempts":[{"result":"failed","reason":"server refused"},{"result":"done","destination":"hooks.example.com","data":"{\"message\":\"corrected\"}","corrected":true,"data_truncated":true}]}]}`
+	var fixture client.TaskReport
+	if err := json.Unmarshal([]byte(wire), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	text := FormatReport(fixture)
+	for _, want := range []string{"ACTIONS", "notify (send_mail): done, 2 attempt(s)", "Decided by: operator",
+		"Attempt 1: failed", "server refused", "Destination: hooks.example.com", "Output [truncated]:", "https://git.test/o/r/pull/1", `Corrected data [truncated]: {"message":"corrected"}`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("report lacks %q:\n%s", want, text)
+		}
+	}
+	t.Run("json over socket", func(t *testing.T) {
+		c, _ := startRecordingDaemon(t, map[string]canned{"GET /tasks/t_0001/report": {body: wire}})
+		var out strings.Builder
+		if err := ReportCommand(t.Context(), c, []string{"t_0001", "--json"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		var report client.TaskReport
+		if err := json.Unmarshal([]byte(out.String()), &report); err != nil || len(report.Actions) != 1 || len(report.Actions[0].Attempts) != 2 ||
+			!report.Actions[0].OutputTruncated || !strings.Contains(report.Actions[0].Output, "https://git.test/o/r/pull/1") ||
+			!report.Actions[0].Attempts[1].Corrected || !report.Actions[0].Attempts[1].DataTruncated {
+			t.Fatalf("action report JSON = %s, error = %v", out.String(), err)
+		}
+	})
+}
+
 func TestFormatReportEscapesControlsAndKeepsEveryLine(t *testing.T) {
 	report := client.TaskReport{
 		Task:       client.ReportTask{ID: "t_0001", Status: client.TaskFailed, Reason: "bad\x1b[2Jreason"},

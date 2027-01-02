@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -39,6 +40,10 @@ func write(path, body string, shared bool) error {
 		// The launcher only saves time, for example when TMPDIR is on another
 		// volume, so a plain script replaces it.
 	}
+	// A process that another test starts meanwhile would inherit the open file, and
+	// Linux does not run a file that somebody can still write ("text file busy").
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	return os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700)
 }
 

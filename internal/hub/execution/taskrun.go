@@ -48,6 +48,8 @@ type TaskRun struct {
 	// checked is the timing of the check that ran last, zero after any other
 	// step.
 	checked output.CheckTiming
+	// toolOutcome is the outcome of the current step when it uses an external tool.
+	toolOutcome *evidence.ActionEnd
 	// isSetUp says that the setup command of the project ran in the workspace.
 	isSetUp bool
 }
@@ -155,6 +157,7 @@ func (r *TaskRun) advance(ctx context.Context, index int) (int, tasks.Status, er
 	if step.Send != nil {
 		return r.sendWork(ctx, step, index)
 	}
+	r.toolOutcome = nil
 	data, session, err := r.runStep(ctx, step, index, 0, nil)
 	if err != nil && step.Kind == workflows.StepCheck {
 		data, err = r.repair(ctx, step, index, err)
@@ -181,14 +184,17 @@ func (r *TaskRun) advance(ctx context.Context, index int) (int, tasks.Status, er
 			return 0, tasks.Waiting, nil
 		}
 	}
-	next, err := r.complete(ctx, step, index, data, session)
+	next, err := r.complete(ctx, step, index, data, session, r.toolOutcome)
 	return next, "", err
 }
 
 // complete stores the evidence of a finished step and returns the position of
 // the next one: an earlier one when a review sends the work back.
-func (r *TaskRun) complete(ctx context.Context, step workflows.Step, index int, data workflows.StepEvidence, session string) (int, error) {
-	payload, err := json.Marshal(data)
+func (r *TaskRun) complete(ctx context.Context, step workflows.Step, index int, data workflows.StepEvidence, session string, action *evidence.ActionEnd) (int, error) {
+	payload, err := json.Marshal(struct {
+		workflows.StepEvidence
+		Action *evidence.ActionEnd `json:"action,omitempty"`
+	}{data, action})
 	if err != nil {
 		return 0, err
 	}

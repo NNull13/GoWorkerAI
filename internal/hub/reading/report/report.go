@@ -23,18 +23,22 @@ var Kinds = []tasks.EventKind{
 	tasks.EventKind(tasks.AwaitingApproval),
 	tasks.ApprovalApproved, tasks.ApprovalRejected, tasks.ApprovalExpired, tasks.ApprovalCancelled,
 	tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.StepDecided,
+	tasks.ToolStarted, tasks.StepSkipped,
 }
+
+// GoesOn reports whether the step of a task is known to go on when its tool fails.
+type GoesOn func(task tasks.Task, step string) bool
 
 // Build turns the tasks of a tree, parents before children, into one
 // nested report. Totals always cover the whole tree. The serialized report
 // stays under client.MaxReportBytes: when it would not, the detail of the
 // latest tasks goes first, then the root's, then whole tasks, and the report
-// says so.
-func Build(tree []storage.TaskAudit) client.TaskReport {
+// says so. It asks goesOn only about events that lack the outcome of an action.
+func Build(tree []storage.TaskAudit, goesOn GoesOn) client.TaskReport {
 	nodes := make([]*client.TaskReport, len(tree))
 	index := make(map[string]int, len(tree))
 	for i, audit := range tree {
-		report := ofTask(audit)
+		report := ofTask(audit, goesOn)
 		nodes[i] = &report
 		index[audit.Task.ID] = i
 	}
@@ -84,7 +88,7 @@ func Build(tree []storage.TaskAudit) client.TaskReport {
 }
 
 // ofTask reports one task alone: no children and own totals only.
-func ofTask(audit storage.TaskAudit) client.TaskReport {
+func ofTask(audit storage.TaskAudit, goesOn GoesOn) client.TaskReport {
 	task := audit.Task
 	inputs := stringInputs(task.Inputs)
 	report := client.TaskReport{
@@ -107,7 +111,8 @@ func ofTask(audit storage.TaskAudit) client.TaskReport {
 		report.Task.Branch, report.Task.Commit = task.Delivery.Branch, task.Delivery.Commit
 	}
 	report.Steps = stepsOf(audit.Steps, audit.Events)
-	readEvents(&report, audit.Events)
+	actionCompletions := readActions(&report, audit, goesOn)
+	readEvents(&report, audit.Events, actionCompletions)
 	if task.Status.Terminal() {
 		for i := range report.Repairs {
 			if report.Repairs[i].State == "incomplete" {

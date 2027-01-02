@@ -75,7 +75,15 @@ func (r *TaskRun) pass(ctx context.Context, index int) (int, error) {
 		next++
 	}
 	for ; next < len(workflow.Steps) && workflow.Route(next, taken) == workflows.RouteSkips; next++ {
-		data, err := json.Marshal(evidence.Decision{Step: workflow.Steps[next].ID})
+		step := workflow.Steps[next]
+		var action *evidence.ActionEnd
+		if step.Kind == workflows.StepAction {
+			action = &evidence.ActionEnd{Name: step.Tool, Result: "skipped", Reason: "the workflow path was not taken"}
+		}
+		data, err := json.Marshal(struct {
+			Step   string              `json:"step"`
+			Action *evidence.ActionEnd `json:"action,omitempty"`
+		}{step.ID, action})
 		if err != nil {
 			return 0, err
 		}

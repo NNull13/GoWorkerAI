@@ -22,7 +22,7 @@ func TestKeepsEveryDescendantInTheTotals(t *testing.T) {
 		}
 		tree[i] = storage.TaskAudit{Task: task, Steps: []storage.StepUsage{{Step: 0, StepID: "implement", Profile: "p", Provider: "fake", Duration: time.Second}}}
 	}
-	report := Build(tree)
+	report := Build(tree, nil)
 	if report.TreeTotals.Tasks != depth || report.TreeTotals.Steps != depth {
 		t.Fatalf("tree totals = %+v, want %d tasks", report.TreeTotals, depth)
 	}
@@ -53,7 +53,7 @@ func TestDropsDetailToFitTheClientLimit(t *testing.T) {
 		}
 		tree[i] = storage.TaskAudit{Task: task, Events: events, Steps: []storage.StepUsage{{StepID: "s", Profile: "p", Provider: "fake", TokensIn: new(int64(1))}}}
 	}
-	report := Build(tree)
+	report := Build(tree, nil)
 	raw, err := json.Marshal(report)
 	if err != nil || len(raw) > client.MaxReportBytes {
 		t.Fatalf("report is %d bytes, limit %d: %v", len(raw), client.MaxReportBytes, err)
@@ -81,7 +81,7 @@ func TestKeepsAnOversizedRootUnderTheLimit(t *testing.T) {
 	for i := 2; i <= 4; i++ {
 		tree = append(tree, storage.TaskAudit{Task: tasks.Task{ID: fmt.Sprintf("t_%04d", i), ParentID: "t_0001", Source: "agent/t_0001"}, Events: manyNotes(1)})
 	}
-	report := Build(tree)
+	report := Build(tree, nil)
 	raw, err := json.Marshal(report)
 	if err != nil || len(raw) > client.MaxReportBytes {
 		t.Fatalf("report is %d bytes, limit %d: %v", len(raw), client.MaxReportBytes, err)
@@ -101,7 +101,7 @@ func TestKeepsLargeChoicesUnderTheLimit(t *testing.T) {
 	for i := 1; i <= kids; i++ {
 		tree[i] = storage.TaskAudit{Task: tasks.Task{ID: fmt.Sprintf("t_%04d", i+1), ParentID: "t_0001", Source: "agent/t_0001", Inputs: inputs}}
 	}
-	report := Build(tree)
+	report := Build(tree, nil)
 	raw, err := json.Marshal(report)
 	if err != nil || len(raw) > client.MaxReportBytes {
 		t.Fatalf("report is %d bytes, limit %d: %v", len(raw), client.MaxReportBytes, err)
@@ -120,7 +120,7 @@ func TestChoicesExcludeRecoveryRetries(t *testing.T) {
 		{Task: tasks.Task{ID: "t_0002", ParentID: "t_0001", Source: "agent/t_0001", Workflow: "implement"}},
 		{Task: tasks.Task{ID: "t_0003", ParentID: "t_0001", Source: "recovery", Workflow: "implement"}},
 	}
-	report := Build(tree)
+	report := Build(tree, nil)
 	if len(report.Choices) != 1 || report.Choices[0].ID != "t_0002" || len(report.Children) != 2 || report.TreeTotals.Tasks != 3 {
 		t.Fatalf("choices %+v, children %d, tree %+v", report.Choices, len(report.Children), report.TreeTotals)
 	}
@@ -136,7 +136,7 @@ func TestRepairsCarryTheScopeOfTheirCheck(t *testing.T) {
 		ev(tasks.CheckFailed, 1, `{"step":"check","exit_code":1,"scope_result":"mixed"}`),
 		ev(tasks.FixAttemptStarted, 0, `{"step":"implement","attempt":2}`),
 	}}
-	report := Build([]storage.TaskAudit{audit})
+	report := Build([]storage.TaskAudit{audit}, nil)
 	if len(report.Repairs) != 2 || report.Repairs[0].ScopeResult != "in_scope" || report.Repairs[1].ScopeResult != "mixed" {
 		t.Fatalf("repairs = %+v", report.Repairs)
 	}
@@ -209,12 +209,12 @@ func TestShowsHandledAndFailedRepairs(t *testing.T) {
 		Task:   tasks.Task{ID: "t_0001", Status: tasks.Failed, HandledAt: time.Unix(5, 0), HandledNote: "fixed by hand"},
 		Events: []storage.AuditEvent{repair(tasks.FixAttemptStarted)},
 	}
-	report := ofTask(audit)
+	report := ofTask(audit, nil)
 	if !report.Task.Handled || report.Task.HandledNote != "fixed by hand" || len(report.Repairs) != 1 || report.Repairs[0].State != "failed" {
 		t.Fatalf("report = %+v", report)
 	}
 	audit.Task.Status = tasks.Running
-	if got := ofTask(audit).Repairs[0].State; got != "incomplete" {
+	if got := ofTask(audit, nil).Repairs[0].State; got != "incomplete" {
 		t.Fatalf("running repair = %q", got)
 	}
 }

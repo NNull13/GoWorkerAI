@@ -256,3 +256,11 @@ func Clip(text string, limit int) string {
 func HoldsSecret(text string) bool {
 	return slices.ContainsFunc(builtinSecrets, func(s secretPattern) bool { return s.pattern.MatchString(text) })
 }
+
+// RedactSecrets masks the spans matched by the builtin secret patterns.
+func RedactSecrets(text, replacement string) string {
+	for _, secret := range builtinSecrets {
+		text = secret.pattern.ReplaceAllLiteralString(text, replacement)
+	}
+	return text
+}

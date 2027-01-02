@@ -112,6 +112,7 @@ func writeReport(b *strings.Builder, r client.TaskReport) {
 	writeDecisions(b, r.Decisions)
 	writeChecks(b, r.Checks)
 	writeRepairs(b, r.Repairs)
+	writeActions(b, r.Actions)
 	writeHandoffs(b, r.Handoffs)
 	writeApprovals(b, r.Approvals)
 	writeOutOfScope(b, r.OutOfScope)
@@ -199,6 +200,45 @@ func writeRepairs(b *strings.Builder, repairs []client.ReportRepair) {
 		if p.Excerpt != "" {
 			fmt.Fprintf(b, "  %s repair %d%s:\n", cell(p.StepID), p.Attempt, truncatedMark(p.Truncated))
 			block(b, "    ", p.Excerpt)
+		}
+	}
+}
+
+func writeActions(b *strings.Builder, actions []client.ReportAction) {
+	if len(actions) == 0 {
+		return
+	}
+	b.WriteString("\nACTIONS\n")
+	for _, action := range actions {
+		fmt.Fprintf(b, "  %s (%s): %s, %d attempt(s)\n", cell(action.StepID), cell(action.Name), cell(strings.ReplaceAll(action.Result, "_", " ")), len(action.Attempts))
+		if action.DecidedBy != nil {
+			fmt.Fprintf(b, "    Decided by: %s\n", cell(action.DecidedBy.String()))
+		}
+		if action.Reason != "" {
+			fmt.Fprintf(b, "    Reason: %s\n", cell(action.Reason))
+		}
+		if action.Output != "" {
+			fmt.Fprintf(b, "    Output%s: %s\n", truncatedMark(action.OutputTruncated), cell(action.Output))
+		}
+		for i, attempt := range action.Attempts {
+			fmt.Fprintf(b, "    Attempt %d: %s", i+1, cell(attempt.Result))
+			if attempt.DecidedBy != nil {
+				fmt.Fprintf(b, " (by %s)", cell(attempt.DecidedBy.String()))
+			}
+			_ = b.WriteByte('\n')
+			if attempt.Reason != "" {
+				fmt.Fprintf(b, "      Reason: %s\n", cell(attempt.Reason))
+			}
+			if attempt.Destination != "" {
+				fmt.Fprintf(b, "      Destination: %s\n", cell(attempt.Destination))
+			}
+			if attempt.Data != "" {
+				label := "Data"
+				if attempt.Corrected {
+					label = "Corrected data"
+				}
+				fmt.Fprintf(b, "      %s%s: %s\n", label, truncatedMark(attempt.DataTruncated), cell(attempt.Data))
+			}
 		}
 	}
 }

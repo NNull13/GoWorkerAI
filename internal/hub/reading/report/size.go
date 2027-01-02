@@ -80,6 +80,16 @@ func shortenTexts(n *client.TaskReport) {
 		n.Approvals[i].Feedback, _ = shorten(n.Approvals[i].Feedback, false)
 		n.Approvals[i].Reason, _ = shorten(n.Approvals[i].Reason, false)
 	}
+	for i := range n.Actions {
+		action := &n.Actions[i]
+		action.Reason, _ = shorten(action.Reason, false)
+		action.Output, action.OutputTruncated = shorten(action.Output, action.OutputTruncated)
+		for j := range action.Attempts {
+			attempt := &action.Attempts[j]
+			attempt.Reason, _ = shorten(attempt.Reason, false)
+			attempt.Data, attempt.DataTruncated = shorten(attempt.Data, attempt.DataTruncated)
+		}
+	}
 	for i := range n.Choices {
 		n.Choices[i].Brief, _ = shorten(n.Choices[i].Brief, false)
 		n.Choices[i].Touches, _ = shorten(n.Choices[i].Touches, false)

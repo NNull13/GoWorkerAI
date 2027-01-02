@@ -39,13 +39,31 @@ type attemptBroker struct {
 // UseTool uses a tool for a step of the workflow itself, which needs no agent
 // and no grant: the configuration names the tool in the step.
 func (h *Sessions) UseTool(ctx context.Context, task tasks.Task, tool string, input json.RawMessage) (tools.Result, error) {
-	h.mu.Lock()
-	active := h.brokers[task.AttemptID]
-	h.mu.Unlock()
-	if active == nil || active.broker == nil {
+	broker := h.brokerOf(task)
+	if broker == nil {
 		return tools.Result{}, errors.New("task has no active broker")
 	}
-	return active.broker.Call(ctx, tools.Request{TaskID: task.ID, Grants: []string{tool}, Tool: tool, Input: input})
+	return broker.Call(ctx, tools.Request{TaskID: task.ID, Grants: []string{tool}, Tool: tool, Input: input})
+}
+
+// Destination says where a tool of a step would send input, or nothing when it
+// is not known. UseTool with the returned context sends there.
+func (h *Sessions) Destination(ctx context.Context, task tasks.Task, tool string, input json.RawMessage) (context.Context, string) {
+	broker := h.brokerOf(task)
+	if broker == nil {
+		return ctx, ""
+	}
+	return broker.Destination(ctx, tool, input)
+}
+
+// brokerOf returns the broker of the running attempt of task, or nil.
+func (h *Sessions) brokerOf(task tasks.Task) *tools.Broker {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if active := h.brokers[task.AttemptID]; active != nil {
+		return active.broker
+	}
+	return nil
 }
 
 // CallTool invokes a tool with the exact live profile's pinned grants.

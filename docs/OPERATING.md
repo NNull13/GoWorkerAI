@@ -13,7 +13,7 @@ How to follow a task from submission to delivery in the terminal. If you have no
 | Decide | `goworker approve TASK`, `goworker request-changes TASK --feedback "..."` or `goworker reject TASK --reason "..."` |
 | Merge finished work into your branch | `goworker deliver TASK` |
 | Give a conflicting delivery back to the team | `goworker resolve TASK` |
-| Know why a task failed | `goworker report TASK` |
+| See why a task failed and what its actions did | `goworker report TASK` shows each action's outcome, attempts, destination, who decided, and bounded input and output previews with credentials redacted. Corrected inputs are marked. Use `--json` for [structured history](API.md#task-report). |
 | Stop starting work, and go on | `goworker pause`, `goworker resume` |
 
 The workflow and its inputs, here `implement` and `task`, are those of the [starter team](../README.md#ready-made-teams). The rest of this page explains each step. `goworker help --agent` prints a condensed copy for an agent, `goworker guide` a [guide](../client/guide/AGENT_GUIDE.md) for one that starts from nothing, and `goworker mcp` sends the same text to its clients.

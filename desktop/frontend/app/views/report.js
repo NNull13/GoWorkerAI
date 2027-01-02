@@ -79,13 +79,66 @@ function reportCheckItem(check) {
   return item;
 }
 
-function reportExcerpt(text, truncated) {
+function reportExcerpt(text, truncated, cutKey = "report.excerpt_cut") {
   const body = element("pre", "report-excerpt", text);
   body.tabIndex = 0;
   const wrap = element("div");
   wrap.append(body);
-  if (truncated) wrap.append(element("span", "report-cut", t("report.excerpt_cut")));
+  if (truncated) wrap.append(element("span", "report-cut", t(cutKey)));
   return wrap;
+}
+
+function reportActionItem(action) {
+  const resultKeys = {
+    done: "report.action.done",
+    failed: "report.action.failed",
+    skipped: "report.action.skipped",
+    done_by_person: "report.action.done_by_person",
+    pending: "report.action.pending",
+    uncertain: "report.action.uncertain",
+    rejected: "report.action.rejected",
+    cancelled: "report.action.cancelled",
+    expired: "report.action.expired",
+    superseded: "report.action.superseded",
+  };
+  const result = (value) => t(resultKeys[value] ?? "report.action.uncertain");
+  const appendDetails = (item, entry) => {
+    if (entry.decided_by) {
+      const who = entry.decided_by.kind === "workflow" ? t("report.action.workflow_actor") : actorText(entry.decided_by);
+      item.append(element("span", "", t("events.by", { who })));
+    }
+    if (entry.reason) item.append(element("q", "report-quote", entry.reason));
+  };
+  const item = element("li");
+  item.append(element("span", "", t("report.action.outcome", {
+    step: action.step_id, name: action.name, result: result(action.result),
+  })));
+  appendDetails(item, action);
+  if (action.output) {
+    item.append(element("span", "", t("report.action.output")),
+      reportExcerpt(action.output, action.output_truncated, "report.action.output_cut"));
+  }
+  const attempts = action.attempts ?? [];
+  if (attempts.length) {
+    const list = element("ul", "report-list");
+    for (const [index, attempt] of attempts.entries()) {
+      const row = element("li");
+      row.append(element("span", "", t("report.action.attempt", {
+        number: formatNumber(index + 1), result: result(attempt.result),
+      })));
+      appendDetails(row, attempt);
+      if (attempt.destination) {
+        row.append(element("span", "", t("report.action.destination", { destination: attempt.destination })));
+      }
+      if (attempt.data) {
+        row.append(element("span", "", t(attempt.corrected ? "report.action.corrected_data" : "report.action.data")),
+          reportExcerpt(attempt.data, attempt.data_truncated, "report.action.data_cut"));
+      }
+      list.append(row);
+    }
+    item.append(list);
+  }
+  return item;
 }
 
 function renderTaskReport(report) {
@@ -110,6 +163,7 @@ function renderTaskReport(report) {
       return item;
     }),
     reportSection("report.decisions", GoWorkerLogic.taskDecisions(report.decisions?.map((item) => ({ label: labels.get(item.step), ...item }))), decisionItem),
+    reportSection("report.actions", report.actions, reportActionItem),
     reportSection("report.approvals", report.approvals, (approval) => {
       const item = element("li");
       item.append(badge(approval.state));

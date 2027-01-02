@@ -36,6 +36,15 @@ type Runner struct {
 	sent map[string]int
 }
 
+// resolved is the address that a webhook had when it was read, or why it had none.
+type resolved struct {
+	target *url.URL
+	err    error
+}
+
+// resolvedKey is the key of the resolved address in the context of one call.
+type resolvedKey struct{}
+
 // answer is what the agent reads. Without Sent it says what to correct.
 type answer struct {
 	Sent   bool   `json:"sent"`
@@ -79,6 +88,34 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, _ str
 // Close implements tools.Runner.
 func (*Runner) Close(string) {}
 
+// Destination implements tools.Addresser with the host alone, because the rest of
+// the address can be its key. The context keeps the address, because its secret
+// can change before the message is sent.
+func (r *Runner) Destination(ctx context.Context, def workflows.Tool, _ json.RawMessage) (context.Context, string) {
+	target, err := r.target(ctx, def)
+	ctx = context.WithValue(ctx, resolvedKey{}, resolved{target: target, err: err})
+	if err != nil {
+		return ctx, ""
+	}
+	return ctx, target.Host
+}
+
+// target returns the address that Destination left in ctx, or else resolves it.
+func (r *Runner) target(ctx context.Context, def workflows.Tool) (*url.URL, error) {
+	if known, ok := ctx.Value(resolvedKey{}).(resolved); ok {
+		return known.target, known.err
+	}
+	address, err := process.ResolveRef(def.Credential, r.Secrets)
+	if err != nil {
+		return nil, err
+	}
+	target, err := url.Parse(address)
+	if err != nil || target.Host == "" || (target.Scheme != "https" && target.Scheme != "http") {
+		return nil, errors.New("the address of the webhook must start with https:// or http://")
+	}
+	return target, nil
+}
+
 // Check sends a message that says that it is a test.
 func (r *Runner) Check(ctx context.Context, def workflows.Tool) error {
 	result, err := r.send(ctx, def, "Test from GoWorkerAI: this webhook works.")
@@ -91,13 +128,9 @@ func (r *Runner) Check(ctx context.Context, def workflows.Tool) error {
 // send posts body once. Redirects are not followed, because they would take the
 // message to an address that nobody chose.
 func (r *Runner) send(ctx context.Context, def workflows.Tool, body string) (answer, error) {
-	address, err := process.ResolveRef(def.Credential, r.Secrets)
+	target, err := r.target(ctx, def)
 	if err != nil {
 		return answer{}, err
-	}
-	target, err := url.Parse(address)
-	if err != nil || target.Host == "" || (target.Scheme != "https" && target.Scheme != "http") {
-		return answer{}, errors.New("the address of the webhook must start with https:// or http://")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(payload(target.Hostname(), body)))
 	if err != nil {
