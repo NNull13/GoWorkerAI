@@ -195,6 +195,8 @@ function cockpitDecisionRow(row, first, ready) {
   const reason = waitReason(row);
   if (row.kind === "delivery" && row.item.conflicts?.length) copy.title = row.item.conflicts.join("\n");
   if (reason) copy.append(element("p", "decision-reason", GoWorkerLogic.firstLine(reason, 240)));
+  const line = failure && failureLine(row);
+  if (line) copy.append(line);
   const facts = row.item.kind === "approval" ? approvalFacts(row) : "";
   if (facts) copy.append(element("p", "decision-facts numeric", facts));
   if (row.changed) copy.append(element("span", "changed", t("notices.changed")));

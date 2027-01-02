@@ -109,6 +109,8 @@ async function loadTaskHistory(id) {
     if (shownTaskId === id) {
       appendEvents(taskEvents.get(id), true);
       updateSummaryTimes(taskEvents.get(id));
+      const task = currentSnapshot?.tasks.find((task) => task.id === id);
+      if (task?.status === "failed") renderStopBanner(task);
     }
   } catch {
     // The live feed still shows what it has; the next selection tries again.

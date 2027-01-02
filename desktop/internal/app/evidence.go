@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -78,7 +79,8 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 	if subject.Snapshot != "" {
 		// The gate snapshot names the change under review, not a later one.
 		diff, err := b.api.TaskDiff(ctx, task.ID, subject.Snapshot)
-		out.DiffUnavailable = err != nil
+		missing := errors.Is(err, &client.APIError{Code: "NOT_FOUND"})
+		out.DiffUnavailable = err != nil && (!missing || storedChange(events.Events))
 		out.Files = parseDiff(string(diff.Patch))
 	}
 	reviewed := make([]string, len(subject.Evidence))
@@ -88,6 +90,19 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 	out.Checks = passedChecks(events.Events, cfg.Workflows[task.Workflow], value.Step)
 	out.Summary = workSummary(events.Events, value.ID, reviewed)
 	return out, nil
+}
+
+// storedChange reports whether a step or a repair of the task stored a change.
+// An approval before the first of them, as in a task that only has actions,
+// names a snapshot that the daemon never stored.
+func storedChange(events []client.Event) bool {
+	return slices.ContainsFunc(events, func(event client.Event) bool {
+		var data struct {
+			Report string `json:"report"`
+		}
+		return (event.Kind == "step_completed" || event.Kind == "fix_attempt_completed") &&
+			json.Unmarshal(event.Data, &data) == nil && data.Report != ""
+	})
 }
 
 // TaskWork returns the last change that a task stored and what its first agent

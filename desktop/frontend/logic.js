@@ -4445,12 +4445,33 @@
     return null;
   }
 
-  // checkFailure gives the short reason of a failed check without showing its output.
+  // ERROR_LINES match a line that says by itself what is wrong: one that starts with its place, such as
+  // `./greet.go:7:6: message` or `app.ts(3,1): message`, or with the word error, such as `TypeError: message`.
+  const ERROR_LINES = [
+    /^\s*\S*\.[a-z]\w*(?::\d+(?::\d+)?|\(\d+(?:,\d+)?\)):(?!\s*(?:(?:\w*warning|note|info)\s*:|\d+:))\s*\S/i,
+    /^\s*(?:\S+:\s+)?(?:\w*(?:error|exception)|fatal|panic)(?:\[\w+\]|\s+\w+)?:\s*\S/i,
+  ];
+
+  // checkErrorLine is the first line of the output in a check_failed reason that says what is wrong, or ""
+  // when none does: a guess would mislead more than no line.
+  function checkErrorLine(reason) {
+    const start = reason.indexOf("\n");
+    if (start < 0) return "";
+    const output = reason.slice(start + 1);
+    // The excerpt can contain both the failure lines and the end of the output in that order.
+    // The daemon puts "…" where it cuts a line.
+    const line = output.replace(/\x1b\[[\d;]*m/g, "").split("\n")
+      .find((part) => !part.startsWith("…") && !part.endsWith("…") && ERROR_LINES.some((pattern) => pattern.test(part)));
+    return firstLine(line?.trim());
+  }
+
+  // checkFailure gives the short reason of a failed check, and the line of its output that explains it
+  // when no test has a name.
   function checkFailure(reason) {
     const text = String(reason ?? "");
     if (!/^(?:check_failed(?:_out_of_scope|_timeout)?(?=[:\s]|$)|(?:step \S+: )?checks? (?:failed|timed out)\b)/.test(text)) return null;
     const tests = [...new Set(Array.from(text.matchAll(/(?:^|\n\s*|checks? failed:\s*)--- FAIL: (\S+)/g), (match) => match[1]))];
-    if (!tests.length) return { key: "cockpit.why.check" };
+    if (!tests.length) return { key: "cockpit.why.check", line: checkErrorLine(text) };
     return { key: tests.length === 1 ? "cockpit.why.test" : "cockpit.why.tests", params: { tests } };
   }
 

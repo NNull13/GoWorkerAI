@@ -41,13 +41,16 @@ func TestApprovalReadsTheReviewedDiffFromTheDaemon(t *testing.T) {
 	tests := []struct {
 		name            string
 		subject         string
+		events          []client.Event
 		wantFiles       int
 		wantUnavailable bool
 		wantRequest     string
 	}{
-		{"reviewed diff", `{"snapshot":"ab12","evidence":[{"step":"implement","snapshot":"older"}]}`, 1, false, "GET /tasks/t_2/diff?snapshot=ab12"},
-		{"pruned diff", `{"snapshot":"gone"}`, 0, true, "GET /tasks/t_2/diff?snapshot=gone"},
-		{"no snapshot", `{}`, 0, false, ""},
+		{"reviewed diff", `{"snapshot":"ab12","evidence":[{"step":"implement","snapshot":"older"}]}`, nil, 1, false, "GET /tasks/t_2/diff?snapshot=ab12"},
+		{"pruned diff", `{"snapshot":"gone"}`, []client.Event{{Kind: "step_completed", Data: json.RawMessage(`{"report":"artifacts/t_2/implement.diff"}`)}}, 0, true, "GET /tasks/t_2/diff?snapshot=gone"},
+		{"pruned repair", `{"snapshot":"gone"}`, []client.Event{{Kind: "fix_attempt_completed", Data: json.RawMessage(`{"report":"artifacts/t_2/fix.diff"}`)}}, 0, true, "GET /tasks/t_2/diff?snapshot=gone"},
+		{"only actions", `{"snapshot":"gone"}`, []client.Event{{Kind: "awaiting_approval", Data: json.RawMessage(`{}`)}}, 0, false, "GET /tasks/t_2/diff?snapshot=gone"},
+		{"no snapshot", `{}`, nil, 0, false, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,7 +64,7 @@ func TestApprovalReadsTheReviewedDiffFromTheDaemon(t *testing.T) {
 				reply(w, http.StatusOK, client.Task{ID: r.PathValue("id"), Inputs: json.RawMessage(`{}`)})
 			})
 			mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, _ *http.Request) {
-				reply(w, http.StatusOK, client.EventList{})
+				reply(w, http.StatusOK, client.EventList{Events: tt.events})
 			})
 			mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
 				reply(w, http.StatusOK, client.Revision{ID: "rev1", Data: []byte(`{}`)})

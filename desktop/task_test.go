@@ -285,9 +285,11 @@ func TestBannerSaysWhyTheTaskEnded(t *testing.T) {
 	runNode(t, fakeWindow+`
 const logic = require(process.argv[1]);
 const catalog = new Set(["task.reason_code.cancel_requested", "failure.reason.changed_after_review"]);
-for (const [status, reason, want] of [
+for (const [status, reason, want, line] of [
   ["failed", "workspace changed after the last reviewed step; submit a new run", 'failure.reason.changed_after_review{"step":"","why":""}'],
   ["failed", "claude: unexpected end of the answer\nmore", "claude: unexpected end of the answer"],
+  ["failed", "check_failed: step test failed with exit status 1; see x\n./greet.go:7:6: Bye redeclared in this block", "cockpit.why.check", "./greet.go:7:6: Bye redeclared in this block"],
+  ["failed", "check_failed: step test failed with exit status 1; see x\nFAIL", "cockpit.why.check"],
   ["failed", "", "task.banner.no_reason.failed"],
   ["cancelled", "cancel_requested", "task.reason_code.cancel_requested"],
 ]) {
@@ -297,6 +299,35 @@ for (const [status, reason, want] of [
   context.task = { id: "t_1", status, reason };
   vm.runInContext("var quotaCountdownTimer = null, currentSnapshot = {tasks: [task]}; renderStopBanner(task)", context);
   assert.equal($("task-stop-banner").children[0].children[0].children[1].textContent, want, reason);
+  assert.equal($("task-stop-banner").children[0].children[1]?.textContent, line, reason);
 }
 `, "logic.js", "app/ui.js", "app/views/flight.js", "app/views/task.js")
+}
+
+func TestOutOfScopeBannerUsesRecordedCheckOutput(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+(async () => {
+  const { context, $ } = makeWindow();
+  const log = "artifacts/t_1/test.log";
+  const line = "./greet.go:7:6: Bye redeclared in this block";
+  const task = { id: "t_1", status: "failed", reason: "check_failed_out_of_scope: step test; see " + log };
+  Object.assign(context, {
+    GoWorkerLogic: require(process.argv[1]), quotaCountdownTimer: null, currentSnapshot: { tasks: [task] }, task,
+    shownTaskId: task.id, icon: (name) => new context.FakeNode(name),
+  });
+  load(context, ...process.argv.slice(2));
+  Object.assign(context, { appendEvents() {}, updateSummaryTimes() {} });
+  context.request = async () => [
+    { seq: 1, kind: "check_failed", data: { log, output: "Lines that report a failure:\nFAIL\nEnd of the output:\n" + line } },
+    { seq: 2, kind: "check_failed", data: { log: "artifacts/t_1/other.log", output: "other.go:1:1: unrelated" } },
+  ];
+  const banner = () => $("task-stop-banner").children[0].children;
+  vm.runInContext("renderStopBanner(task)", context);
+  assert.equal(banner()[0].children[1].textContent, "cockpit.why.check");
+  assert.equal(banner()[1], undefined, "only the log path is known");
+  await vm.runInContext("loadTaskHistory(task.id)", context);
+  assert.equal(banner()[1]?.textContent, line, "the matching check event supplies the diagnostic");
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+`, "logic.js", "app/ui.js", "app/views/flight.js", "app/views/task.js", "app/api.js")
 }
