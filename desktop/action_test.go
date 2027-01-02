@@ -65,6 +65,33 @@ function open(action) {
 `, "logic.js", "app/ui.js", "app/views/tool_editor.js", "app/views/tool_step.js", "app/views/action.js", "app/views/approval.js")
 }
 
+// On a phone the text of an action takes the whole width and is as tall as what it says, also while a
+// person corrects it. On a wider window the box around the field takes no part in the layout.
+func TestActionTextOnAPhone(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context } = makeWindow();
+Object.assign(context, { actionEdits: {}, toolbox: { functions: [] }, connections: () => [], connectionActs: () => true, icon: () => "" });
+const create = context.document.createElement;
+context.document.createElement = (tag) => Object.assign(create(tag), { tagName: tag.toUpperCase() });
+load(context, ...process.argv.slice(2));
+context.action = { name: "tell", kind: "code", why: "policy", data: { body: "Hello\nAna", times: 2 } };
+const panel = vm.runInContext("actionPanel(action, () => {})", context);
+const [body, times] = panel.children.find(({ className }) => className === "action-data").children.map(({ children }) => children[1]);
+assert.equal(body.className, "action-text");
+assert.equal(body.dataset.text, "Hello\nAna");
+const [field] = body.children;
+field.value = "Hello\nAna\nand Eva"; field.oninput();
+assert.equal(body.dataset.text, field.value, "the copy follows each correction");
+assert.equal(vm.runInContext("actionEdits.body", context), field.value);
+assert.equal(times.tagName, "INPUT", "a number has one line and needs no copy");
+
+const css = fs.readFileSync(process.argv[1], "utf8");
+assert.match(css, /\n\.action-text \{ display: contents; \}\n@media \(max-width: 520px\) \{\n  \.action-data \.example-field \{ grid-template-columns: minmax\(0, 1fr\); \}\n  \.action-text \{ display: grid;/);
+assert.match(css, /\.action-text::after \{ content: attr\(data-text\)[^}]*white-space: pre-wrap/);
+`, "style.css", "app/ui.js", "app/views/tool_editor.js", "app/views/tool_step.js", "app/views/action.js")
+}
+
 // A step that carries out an action is written as it was read, with when it asks.
 func TestActionStep(t *testing.T) {
 	t.Parallel()
