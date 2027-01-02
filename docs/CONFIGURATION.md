@@ -10,6 +10,7 @@ This document defines the operator manifest, the task request, and the publish a
 | --- | --- |
 | Decide on every change yourself | `rails: {approval: {policy: always}}` at the top level |
 | Choose a model | `model: sonnet` in a profile |
+| Choose how hard the model thinks | `effort: high` in a profile |
 | Install the dependencies of the project | `setup: {argv: [npm, ci], timeout: 10m}` in the project |
 | Change the tests that run | `check: {argv: ["make", "test"], timeout: 10m}` in the project |
 | Add a project | Another entry in `projects`, and its name in the `projects` list of each workflow it uses |
@@ -554,6 +555,7 @@ Claude Code receives a temporary mode-0600 configuration in the attempt artifact
 | `model` | no | One explicit model for the adapter, on one line of at most 256 bytes. Omit both model fields to use the adapter's default. |
 | `models` | no | One to four distinct model names for the same adapter, in preference order, each valid as `model`. Mutually exclusive with `model`. |
 | `model_strategy` | no | `fallback` (default) or `rotate`. Requires at least two entries in `models`. |
+| `effort` | no | Reasoning effort of the model: `low`, `medium`, `high`, `xhigh`, or `max`. Omit it to use the agent's own. Not part of the workflow authority. See [Reasoning effort](#reasoning-effort). |
 | `alternates` | no | One to three other providers that share the work of the profile, in order, each `{adapter, model}`; `model` is optional. Every adapter must support the access, network, and limits of the profile. Mutually exclusive with `models`. |
 | `adapter_strategy` | no | `fallback` (default) or `rotate`. Requires `alternates`. See [Several providers](#several-providers). |
 | `skills` | no | Names of top-level skills granted to this profile. |
@@ -607,6 +609,34 @@ All models in `models` share the same adapter and permissions. Model lists
 and strategies are excluded from workflow authority. The fake adapter supports
 `quota-<duration>` model names such as `quota-30m` to simulate a model-scoped
 refusal for dry runs.
+
+### Reasoning effort
+
+`effort` says how hard the model thinks before it answers. More effort takes
+longer and uses more tokens. It applies to every model and provider of the
+profile. Each adapter passes it to its CLI:
+
+| Adapter | Argument |
+| --- | --- |
+| `codex` | `-c model_reasoning_effort="EFFORT"` |
+| `claude` | `--effort EFFORT` |
+| `antigravity` | `--effort EFFORT` |
+| `fake` | none; it has no model |
+
+Without `effort`, the CLI decides. Codex uses the default of each model, which
+is `low` for some of them, so set it when the work needs more thought.
+
+Publication rejects any other value. It does not check that the model accepts
+the effort, because the catalog of a provider can be out of reach. The member
+editor of the window offers only the efforts that the catalog lists for the
+model, and `GET /models` returns them. Codex and Claude Code list them;
+Antigravity does not.
+
+`goworker doctor` prints the effort of each profile, or `agent default`, also
+when its CLI is missing or does not answer. With `--json`, the row of such a
+profile has no `version` and says why in `error`.
+`goworker report` prints the one each step asked for. Changing it does not change
+the authority of the profile, so it needs no confirmation.
 
 ### Several providers
 
@@ -1501,7 +1531,7 @@ profiles:
     network: false
 ```
 
-By default the step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules. `--restricted` ignores your own `~/.claude/settings.json` too, so your hooks do not run in agent steps. `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
+By default the step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input, plus `--effort EFFORT` when the profile sets `effort`. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules. `--restricted` ignores your own `~/.claude/settings.json` too, so your hooks do not run in agent steps. `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
 
 These options also keep Claude Code from discovering repository instructions, so the daemon supplies the [project instructions](#project-instructions). This discovery starts at the repository root and follows explicit imports. It skips automatic discovery of subfolder `CLAUDE.md` files, `.claude/rules`, and your own `~/.claude/CLAUDE.md`.
 
@@ -1513,7 +1543,7 @@ Replace the executable and repository paths for your installation. Use `goworker
 
 Doctor checks whether each project's folder exists, allows read and write access, and is the root of a Git working tree. It reports Git checks that time out. Each project row in JSON has `project`, `folder`, `status`, and a boolean `ok`. The daemon checks folders for the published configuration using its own filesystem and permissions. With an older daemon that lacks this check, doctor reads the published configuration and checks folders as the CLI user. It also checks as the CLI user for a named file or the local fallback, and notes that daemon access may differ. Project findings leave the exit status unchanged.
 
-By default the adapter runs `codex -a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
+By default the adapter runs `codex -a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox MODE [--model M] -`, with `-c model_reasoning_effort="EFFORT"` before `exec` when the profile sets `effort`, in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
 
 The adapter reports each command Codex runs as a tool call with its result (exit code and clipped output), and file changes when Codex reports them as such. Edits made through shell commands appear only as commands. At the end of a turn it reports token usage: input, cached input, output, and reasoning tokens. Codex reports no cost, so cost stays unknown.
 

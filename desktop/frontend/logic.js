@@ -1135,6 +1135,51 @@
       ...(profile?.alternates ?? []).map(({ adapter, model }) => ({ adapter, model: model ?? "" }))];
   }
 
+  const efforts = ["low", "medium", "high", "xhigh", "max"];
+
+  // memberModelList is the ordered list of models that the form saves. A member with several
+  // providers has none: each provider runs its one model.
+  function memberModelList(providers) {
+    return providers.length > 1 ? undefined : providers[0]?.models?.filter(Boolean);
+  }
+
+  // memberModels lists every model that can run a member, each with its provider.
+  function memberModels(providers) {
+    const list = memberModelList(providers);
+    return providers.flatMap(({ adapter, model }) => (list?.length ? list : [model]).map((id) => ({ adapter, id })));
+  }
+
+  function catalogEntry({ adapter, id }, catalogs) {
+    return catalogs.get(adapter)?.find((entry) => entry.id === id);
+  }
+
+  // acceptsEffort is true for a model that is not in the catalog of its provider, or whose entry
+  // does not say what it accepts.
+  function acceptsEffort(model, effort, catalogs) {
+    const levels = catalogEntry(model, catalogs)?.supported_reasoning_levels;
+    return !levels?.length || levels.some((level) => level.effort === effort);
+  }
+
+  // memberEfforts lists the efforts that every model of a member accepts. byDefault is the one that
+  // the only model uses on its own, when the catalog says so.
+  function memberEfforts(providers, catalogs) {
+    const models = memberModels(providers);
+    const byDefault = models.length === 1 ? catalogEntry(models[0], catalogs)?.default_reasoning_level : "";
+    return {
+      offered: efforts.filter((effort) => models.every((model) => acceptsEffort(model, effort, catalogs))),
+      byDefault: efforts.includes(byDefault) ? byDefault : "",
+    };
+  }
+
+  // addsEffortConflict tells whether an edit gives a model an effort that it does not accept. A pair
+  // that was already saved does not count, so the rest of that member can still be edited.
+  function addsEffortConflict(providers, effort, saved, catalogs) {
+    if (!effort) return false;
+    const wasSaved = (model) => effort === saved.effort
+      && saved.models.some(({ adapter, id }) => adapter === model.adapter && id === model.id);
+    return memberModels(providers).some((model) => !acceptsEffort(model, effort, catalogs) && !wasSaved(model));
+  }
+
   // applyMemberProviders writes who runs the profile and how they share the work.
   // Providers that take turns work at the same time, so the member gets a place
   // for each one, and the hub and the projects room for them.
@@ -1179,6 +1224,7 @@
       if (path === `${profPrefix}.network`) return "network";
       if (path === `${profPrefix}.instructions` || path === `${profPrefix}.instructions_file`) return "instructions";
       if (path === `${profPrefix}.model` || path === `${profPrefix}.models` || path.startsWith(`${profPrefix}.models[`)) return "model";
+      if (path === `${profPrefix}.effort`) return "effort";
       if (path === `${profPrefix}.timeout`) return "timeout";
       if (path === `${profPrefix}.isolation`) return "isolation";
       if (path === `${profPrefix}.max_turns`) return "max_turns";
@@ -1344,6 +1390,10 @@
       const model = edit.model === null ? "" : String(edit.model).trim();
       if (model === "") delete profile.model;
       else profile.model = model;
+    }
+    if (edit.effort !== undefined) {
+      if (edit.effort) profile.effort = edit.effort;
+      else delete profile.effort;
     }
     if (edit.timeout !== undefined) {
       const timeout = edit.timeout === null ? "" : String(edit.timeout).trim();
@@ -5172,6 +5222,10 @@
     providerLabelKey,
     splitProfileGrants,
     memberProviders,
+    memberModels,
+    memberEfforts,
+    addsEffortConflict,
+    memberModelList,
     memberFieldForPath,
     applyMemberEdit,
     copyName,

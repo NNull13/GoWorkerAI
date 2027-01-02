@@ -191,6 +191,7 @@ type StepUsage struct {
 	Profile      string
 	Provider     string
 	Model        string
+	Effort       string // as the profile asked for it; empty when it left it to the agent CLI
 	StartedAt    time.Time
 	Duration     time.Duration
 	TokensIn     *int64

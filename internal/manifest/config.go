@@ -183,6 +183,8 @@ type Profile struct {
 	Model         *string  `json:"model,omitempty" yaml:"model,omitempty"`
 	Models        []string `json:"models,omitempty" yaml:"models,omitempty"`
 	ModelStrategy string   `json:"model_strategy,omitempty" yaml:"model_strategy,omitempty"`
+	// Effort is one of workflows.Efforts; empty leaves it to the agent CLI.
+	Effort string `json:"effort,omitempty" yaml:"effort,omitempty"`
 
 	// Alternates are other adapters that can run the profile, in order of
 	// preference after Adapter. AdapterStrategy says how the work is shared.

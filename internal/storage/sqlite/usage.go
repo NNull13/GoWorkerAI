@@ -89,9 +89,9 @@ func insertStepUsage(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64,
 	durationMS := max(int64(0), usage.Duration.Milliseconds())
 	_, err := tx.ExecContext(ctx, `INSERT INTO step_usage
 		(attempt_id, seq, task_id, step, step_id, member, profile, provider, model,
-		 started_at, duration_ms, tokens_in, tokens_out, cached, reasoning, cost_micro_usd)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		attemptNum, seq, taskNum, usage.Step, stepID, usage.Member, usage.Profile, usage.Provider, usage.Model,
+		 effort, started_at, duration_ms, tokens_in, tokens_out, cached, reasoning, cost_micro_usd)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		attemptNum, seq, taskNum, usage.Step, stepID, usage.Member, usage.Profile, usage.Provider, usage.Model, usage.Effort,
 		usage.StartedAt.UTC().UnixMilli(), durationMS,
 		usage.TokensIn, usage.TokensOut, usage.Cached, usage.Reasoning, usage.CostMicroUSD)
 	return err
@@ -225,7 +225,7 @@ func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, 
 	return queryTaskSteps(ctx, s.readDB, taskNum)
 }
 
-const stepUsageRows = `SELECT u.task_id, a.attempt_no, u.step, u.step_id, u.member, u.profile, u.provider, u.model,
+const stepUsageRows = `SELECT u.task_id, a.attempt_no, u.step, u.step_id, u.member, u.profile, u.provider, u.model, u.effort,
 	u.started_at, u.duration_ms, u.tokens_in, u.tokens_out, u.cached, u.reasoning, u.cost_micro_usd
 	FROM step_usage u
 	JOIN attempts a ON a.id = u.attempt_id `
@@ -250,7 +250,7 @@ func eachStepUsage(ctx context.Context, q queryer, add func(int64, storage.StepU
 		var u storage.StepUsage
 		var taskNum, started, duration int64
 		var in, outTokens, cached, reasoning, cost sql.NullInt64
-		if err := rows.Scan(&taskNum, &u.Attempt, &u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider, &u.Model,
+		if err := rows.Scan(&taskNum, &u.Attempt, &u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider, &u.Model, &u.Effort,
 			&started, &duration, &in, &outTokens, &cached, &reasoning, &cost); err != nil {
 			return err
 		}

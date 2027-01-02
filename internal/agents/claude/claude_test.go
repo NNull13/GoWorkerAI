@@ -84,6 +84,7 @@ func TestArgv(t *testing.T) {
 			head + "--tools Read,Grep,Glob --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch" + tail + "|review it"},
 		{"read_only with model", agents.Step{Prompt: "p", Access: "read_only", Model: "sonnet"},
 			tail + " --model sonnet|p"},
+		{"effort", agents.Step{Prompt: "p", Model: "sonnet", Effort: "high"}, tail + " --model sonnet --effort high|p"},
 		{"turn limit", agents.Step{Prompt: "p", MaxTurns: 7}, tail + " --max-turns 7|p"},
 		{"read_only with network", agents.Step{Prompt: "p", Access: "read_only", Network: true},
 			head + "--tools Read,Grep,Glob,WebFetch,WebSearch --allowedTools Read,Grep,Glob,WebFetch,WebSearch --disallowedTools Bash,Edit,Write,NotebookEdit" + tail},
@@ -151,6 +152,7 @@ func TestInvalidSteps(t *testing.T) {
 		{"negative timeout", agents.Step{Prompt: "p", Timeout: -time.Second}, "negative timeout"},
 		{"model flag", agents.Step{Prompt: "p", Model: "--dangerously-skip-permissions"}, "invalid model"},
 		{"model space", agents.Step{Prompt: "p", Model: "a b"}, "invalid model"},
+		{"unknown effort", agents.Step{Prompt: "p", Effort: "ultra"}, "invalid effort"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

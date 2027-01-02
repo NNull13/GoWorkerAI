@@ -105,6 +105,10 @@ const (
 	ModelRotate   = "rotate"
 )
 
+// Efforts lists the reasoning efforts a profile can ask of its model, from the
+// least to the most.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
 // CanEdit reports whether an agent with the access may change its workspace.
 func CanEdit(access string) bool { return access == AccessEdit || access == AccessEditAndRun }
 
@@ -117,6 +121,8 @@ type Profile struct {
 	Model         string
 	Models        []string
 	ModelStrategy string
+	// Effort is one of Efforts; empty leaves it to the agent CLI.
+	Effort string
 	// Alternates are the other ways to run the profile, after Adapter in order
 	// of preference. A profile with alternates has at most one model of its own.
 	Alternates []Choice

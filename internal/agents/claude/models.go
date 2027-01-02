@@ -54,9 +54,10 @@ func parseModels(output []byte) ([]agents.Model, error) {
 		}
 		var payload struct {
 			Models *[]struct {
-				Value       string `json:"value"`
-				Name        string `json:"displayName"`
-				Description string `json:"description"`
+				Value       string   `json:"value"`
+				Name        string   `json:"displayName"`
+				Description string   `json:"description"`
+				Efforts     []string `json:"supportedEffortLevels"`
 			} `json:"models"`
 		}
 		if event.Reply.Subtype != "success" || json.Unmarshal(event.Reply.Payload, &payload) != nil || payload.Models == nil {
@@ -64,7 +65,11 @@ func parseModels(output []byte) ([]agents.Model, error) {
 		}
 		var models []agents.Model
 		for _, entry := range *payload.Models {
-			models = append(models, agents.Model{ID: entry.Value, Name: entry.Name, Description: entry.Description})
+			model := agents.Model{ID: entry.Value, Name: entry.Name, Description: entry.Description}
+			for _, effort := range entry.Efforts {
+				model.ReasoningLevels = append(model.ReasoningLevels, agents.ReasoningLevel{Effort: effort})
+			}
+			models = append(models, model)
 		}
 		return agents.ValidateModels(models)
 	}

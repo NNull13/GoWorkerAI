@@ -1454,14 +1454,20 @@
                       <p id="error-member-model" class="field-error" role="alert" hidden></p>
                     </div>
                     <div class="form-field">
+                      <label for="member-effort"><span data-i18n="team.field.effort">Effort</span></label>
+                      <select id="member-effort"></select>
+                      <small class="field-hint" data-i18n="team.field.effort_hint">How hard the model thinks. More effort takes longer and uses more tokens.</small>
+                      <p id="error-member-effort" class="field-error" role="alert" hidden></p>
+                    </div>
+                  </div>
+
+                  <div class="advanced-row">
+                    <div class="form-field">
                       <label for="member-timeout"><span data-i18n="team.field.timeout">Timeout</span></label>
                       <input id="member-timeout" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.timeout_placeholder">
                       <small class="field-hint" data-i18n="team.field.timeout_hint">How long one step may run before it is stopped. A number with its unit: 45m, 2h or 1h30m. Empty means 30m.</small>
                       <p id="error-member-timeout" class="field-error" role="alert" hidden></p>
                     </div>
-                  </div>
-
-                  <div class="advanced-row">
                     <div class="form-field">
                       <label for="member-isolation"><span data-i18n="team.field.isolation">Isolation</span></label>
                       <select id="member-isolation">

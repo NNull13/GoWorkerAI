@@ -75,6 +75,7 @@ type Step struct {
 	Prompt         string            // instructions and task data
 	Rules          string            // committed project instructions that the CLI does not load on its own
 	Model          string            // optional provider model name
+	Effort         string            // one of workflows.Efforts; empty leaves it to the agent CLI
 	Access         string            // workflows.Access* level; empty means workflows.AccessReadOnly
 	Network        bool              // whether the agent's own tools and commands may use the network
 	DenyRead       []string          // absolute paths the agent's commands must not read, where its sandbox can enforce it

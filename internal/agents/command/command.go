@@ -41,14 +41,14 @@ func New(argv []string) (*Agent, error) {
 	return &Agent{argv: slices.Clone(argv)}, nil
 }
 
-// Run executes the command once. Model, Access and Network must be empty.
+// Run executes the command once. Model, Effort, Access and Network must be empty.
 func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
 	res.ExitCode = -1
 	switch {
 	case step.Timeout < 0:
 		return res, errors.New("command: negative timeout")
-	case step.Model != "" || step.Access != "" || step.Network:
-		return res, errors.New("command: uses only Argv; Model, Access and Network must be empty")
+	case step.Model != "" || step.Effort != "" || step.Access != "" || step.Network:
+		return res, errors.New("command: uses only Argv; Model, Effort, Access and Network must be empty")
 	}
 	path, err := exec.LookPath(a.argv[0])
 	if err != nil {

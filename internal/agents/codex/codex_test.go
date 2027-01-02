@@ -59,6 +59,13 @@ func TestArgvAndPrompt(t *testing.T) {
 	}
 	mustContain(t, res.Output, `-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox read-only --model gpt-x -`)
 
+	step.Effort = "high"
+	res, err = agent(t, "codex-args").Run(context.Background(), step, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, res.Output, `-c model_reasoning_effort="high" exec --json --ephemeral --sandbox read-only --model gpt-x -`)
+
 	step = agents.Step{Workspace: t.TempDir(), Prompt: "fix the test"}
 	res, err = agent(t, "codex-ok").Run(context.Background(), step, nil)
 	if err != nil {
@@ -147,6 +154,7 @@ func TestValidation(t *testing.T) {
 		"access":             {Workspace: ws, Prompt: "x", Access: "danger-full-access"},
 		"model flag":         {Workspace: ws, Prompt: "x", Model: "--yolo"},
 		"model space":        {Workspace: ws, Prompt: "x", Model: "a b"},
+		"unknown effort":     {Workspace: ws, Prompt: "x", Effort: "ultra"},
 		"no prompt":          {Workspace: ws},
 		"negative timeout":   {Workspace: ws, Prompt: "x", Timeout: -1},
 		"missing workspace":  {Workspace: filepath.Join(ws, "nope"), Prompt: "x"},

@@ -119,7 +119,7 @@ func TestDuplicateMember(t *testing.T) {
 	runNode(t, fakeWindow+`
 const { context, $, focused } = makeWindow();
 const logic = require(process.argv[1]);
-const profile = { adapter: "claude", model: "sonnet", alternates: [{ adapter: "codex", model: "gpt" }], adapter_strategy: "rotate", access: "read_only", network: true,
+const profile = { adapter: "claude", model: "sonnet", effort: "max", alternates: [{ adapter: "codex", model: "gpt" }], adapter_strategy: "rotate", access: "read_only", network: true,
   instructions: "Read it all.", tools: ["search", "tracker.read"], skills: ["go"], timeout: "1h0m0s", isolation: "none", max_turns: 9, max_continues: 1 };
 const config = {
   tools: [{ name: "search", kind: "script" }, { name: "tracker", kind: "mcp" }],
@@ -316,12 +316,12 @@ func TestMemberModelPicker(t *testing.T) {
 const { context } = makeWindow();
 const logic = require(process.argv[1]);
 const requests = [];
+const provider = {adapter: "codex", model: "old", models: ["old", "second"]};
 Object.assign(context, {
-  GoWorkerLogic: logic,
+  GoWorkerLogic: logic, teamDrawerState: {effort: "", providers: [provider]},
   request: (url) => new Promise((resolve) => requests.push({url, resolve})),
 });
 load(context, ...process.argv.slice(2));
-const provider = {adapter: "codex", model: "old", models: ["old", "second"]};
 const fields = context.memberModelFields(provider, true);
 const [choices, status, controls] = fields.children;
 const [first, manual] = choices.children[0].children;
@@ -383,6 +383,138 @@ const settle = () => new Promise(setImmediate);
   assert.equal(switched.profiles.ada.model_strategy, undefined);
 })().catch((error) => { console.error(error); process.exitCode = 1; });
 `, "logic.js", "app/ui.js", "app/views/team.js")
+}
+
+func TestMemberEffortPicker(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+const logic = require(process.argv[1]);
+const levels = (...names) => names.map((effort) => ({ effort }));
+const provider = { adapter: "codex", model: "" };
+const state = { effort: "max", providers: [provider] };
+let answer;
+Object.assign(context, { GoWorkerLogic: logic, teamDrawerState: state, request: () => new Promise((resolve) => { answer = resolve; }) });
+load(context, ...process.argv.slice(2));
+const select = $("member-effort");
+const offered = () => select.children.map((option) => option.value);
+const fields = context.memberModelFields(provider, true);
+context.renderEfforts();
+assert.deepEqual(offered(), ["", "low", "medium", "high", "xhigh", "max"], "without a list every effort is offered");
+(async () => {
+  answer({ providers: [{ id: "codex", state: "ok", models: [
+    { id: "small", name: "Small", supported_reasoning_levels: levels("low", "high", "ultra"), default_reasoning_level: "low" },
+    { id: "other", name: "Other", supported_reasoning_levels: levels("high", "max") },
+    { id: "silent", name: "Silent" },
+  ] }] });
+  await new Promise(setImmediate);
+  const model = fields.children[0].children[0].children[0];
+  model.value = "small";
+  model.onchange();
+  assert.deepEqual(offered(), ["", "low", "high", "max"]);
+  assert.equal(select.value, "max", "a saved effort stays chosen");
+  assert.equal(select.children.at(-1).textContent, 'team.effort.missing{"effort":"team.effort.max"}');
+  assert.deepEqual(select.children.filter((option) => option.disabled).map((option) => option.value), ["max"], "it cannot be chosen again");
+  assert.equal(select.children[0].textContent, 'team.effort.default_named{"effort":"team.effort.low"}');
+  select.value = "high";
+  select.onchange();
+  assert.equal(state.effort, "high");
+  model.value = "silent";
+  model.onchange();
+  assert.equal(offered().length, 6, "a model that does not say accepts all");
+  assert.equal(select.value, "high");
+
+  const catalogs = new Map([["codex", [{ id: "a", supported_reasoning_levels: levels("low", "high") }]], ["claude", [{ id: "b", supported_reasoning_levels: levels("high", "max") }]]]);
+  assert.deepEqual(logic.memberEfforts([{ adapter: "codex", model: "a" }, { adapter: "claude", model: "b" }], catalogs), { offered: ["high"], byDefault: "" });
+  catalogs.get("codex").push({ id: "old", supported_reasoning_levels: levels("low") });
+  const primary = { adapter: "codex", model: "a", models: ["a", "old"] };
+  assert.deepEqual(logic.memberEfforts([primary], catalogs).offered, ["low"]);
+  assert.deepEqual(logic.memberEfforts([primary, { adapter: "claude", model: "b" }], catalogs).offered, ["high"], "with a second provider the old list does not run");
+
+  const only = (effort) => ({ providers: [{ id: "codex", state: "ok", models: [{ id: "small", name: "Small", supported_reasoning_levels: levels(effort) }] }] });
+  provider.model = "small";
+  context.memberModelFields(provider, true);
+  const answerOld = answer;
+  context.memberModelFields(provider, true);
+  answer(only("high"));
+  await new Promise(setImmediate);
+  assert.deepEqual(offered(), ["", "high"]);
+  answerOld(only("low"));
+  await new Promise(setImmediate);
+  context.renderEfforts();
+  assert.deepEqual(offered(), ["", "high"], "the answer of a picker that is gone changes nothing");
+
+  const config = { team: { ada: {} }, profiles: { ada: { adapter: "codex", effort: "low" } } };
+  const edited = (effort) => logic.applyMemberEdit(config, { originalName: "ada", effort }).profiles.ada.effort;
+  assert.deepEqual([edited("high"), edited(""), edited(undefined)], ["high", undefined, "low"]);
+  assert.equal(logic.memberFieldForPath("profiles.ada.effort", "ada", "ada"), "effort");
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+`, "logic.js", "app/ui.js", "app/views/team.js")
+}
+
+// An edit cannot save an effort that the new model does not accept, but a pair saved before stays.
+func TestMemberEffortConflict(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $, focused } = makeWindow();
+const logic = require(process.argv[1]);
+const radios = {}, sent = [];
+class RequestError extends Error {}
+Object.assign(context, { GoWorkerLogic: logic, currentConfigRevision: "r1", pendingAuthorityPublish: null, RequestError, post: JSON.parse,
+  request: async (_, body) => { sent.push(body.config.profiles.ada); return {}; } });
+load(context, ...process.argv.slice(2));
+Object.assign(context, { renderProviders() {}, refreshDrawerChips() {}, ensureAdapterOption() {}, populateIsolationOptions() {}, finishTeamSave() {},
+  showMemberRole() {}, copyRoleShare: () => null, memberDraft: () => "",
+  setRadioValue: (name, value, fallback) => { radios[name] = value || fallback; }, selectedRadioValue: (name) => radios[name] });
+vm.runInContext('modelCatalogs.set("codex", ' + JSON.stringify([
+  { id: "big", supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] },
+  { id: "small", supported_reasoning_levels: [{ effort: "low" }] },
+  { id: "tiny", supported_reasoning_levels: [{ effort: "low" }] },
+]) + ')', context);
+const open = (profile) => {
+  context.currentConfig = { team: { ada: { role: "Dev" } }, profiles: { ada: { adapter: "codex", ...profile } } };
+  context.teamDrawerState = { isNew: false, memberName: "ada" };
+  context.populateDrawerFromConfig();
+  return context.teamDrawerState;
+};
+const save = async () => {
+  const before = sent.length;
+  await context.submitTeamDrawer({ preventDefault() {} });
+  return sent.length > before ? sent.at(-1) : null;
+};
+(async () => {
+  let state = open({ model: "big" });
+  state.effort = "high";
+  state.providers[0].model = "small";
+  assert.equal(await save(), null, "the new pair is not sent");
+  assert.equal($("error-member-effort").textContent, "team.effort.unsupported");
+  assert.equal($("error-member-effort").hidden, false);
+  assert.equal($("member-advanced").open, true);
+  assert.equal(focused.at(-1), $("member-effort"));
+  state.effort = "low";
+  assert.equal((await save()).effort, "low");
+  state.effort = "";
+  assert.equal((await save()).effort, undefined, "the agent default is always accepted");
+
+  state = open({ model: "big", effort: "high" });
+  state.providers[0].model = "small";
+  assert.equal(await save(), null, "a saved effort does not follow to a model that rejects it");
+
+  state = open({ model: "small", effort: "high" });
+  $("member-instructions").value = "Be brief.";
+  const kept = await save();
+  assert.deepEqual([kept.model, kept.effort, kept.instructions], ["small", "high", "Be brief."], "a saved pair stays");
+  state.effort = "max";
+  assert.equal(await save(), null, "another effort that it rejects is new");
+
+  state = open({ models: ["small", "big"], effort: "high" });
+  state.providers[0].models.reverse();
+  state.providers[0].model = "big";
+  assert.deepEqual((await save()).models, ["big", "small"], "a new order adds no pair");
+  state.providers[0].models.push("tiny");
+  assert.equal(await save(), null, "one more model that rejects it does");
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+`, "logic.js", "app/views/team.js")
 }
 
 func TestMemberModelReplacesListForSameAdapter(t *testing.T) {

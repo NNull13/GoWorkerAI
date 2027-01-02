@@ -76,6 +76,12 @@ If you started without a project, use **Connect a project** in Team, Workflows, 
   by hand. Clearing the only model field uses the provider default. Blank rows
   in an ordered list are skipped when you save. You can save while discovery
   is unavailable. **Refresh models** reads the provider again.
+  **Effort**, next to the model, sets how hard the model thinks. It offers only
+  the efforts that the catalog lists for every model of the member, or all of
+  them when the catalog does not say. If you change the model or the effort to
+  a pair that the catalog rules out, choose another effort before you save. A
+  pair that was already saved stays while you edit the rest. **Let the agent
+  choose** names the default of the model when the catalog gives it.
 
 - **Providers** shows quota windows and recorded tokens for today, 7 days or 30 days. Open a provider's model table for runs, new and cached input, output, share of reported tokens, and any cost the provider reported. The daily chart and **Not used by the team** start closed. **Read now** refreshes the limits through the provider CLIs without starting an agent or using tokens. Quota percentages include use outside GoWorkerAI.
 - **Workflows** shows a card for each workflow, with its steps drawn and what starts it. Run it from its card, or choose **Edit**, its name or its drawing to open its graph. Drag a step from the bar to the line where it goes, and choose a step to see its settings. Add triggers with **+ Trigger** in the graph of the workflow. A workflow can have several triggers, including a schedule, commits on a branch, a pull request, a labelled GitHub issue, an email, or a request from another program: [Connect a trigger](../docs/TRIGGERS.md) goes step by step. The **Triggers** overview below the cards shows status and history, lets you pause or resume a trigger, and opens its workflow for editing. **+ Action** ends it, or goes on, with something that happens: see [Actions](#actions). **+ Decision** splits a workflow into paths, each with its rules and steps. **+ Send to a workflow** starts tasks of another workflow, and **+ At the same time** works on several parts at once. **What it is for** says what the workflow does, and each input can say what to write in it: people read both in **New task**, and other agents use them to choose a workflow. Under **More options**, **Ask when something is missing** lets an agent stop and ask you; the task shows the question with a box for the answer. **View YAML** shows the result.

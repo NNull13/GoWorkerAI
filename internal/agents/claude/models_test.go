@@ -3,6 +3,7 @@ package claude
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
@@ -22,7 +23,7 @@ IFS= read -r request || exit 2
 		wantErr      error
 	}{
 		{"catalog", `printf '%s\n' '{"type":"control_response","response":{"request_id":"other"}}' '` + initReply +
-			`{"account":{"email":"private"},"models":[{"value":"example","displayName":"Example","description":"Example model"}]}}}'
+			`{"account":{"email":"private"},"models":[{"value":"example","displayName":"Example","description":"Example model","supportedEffortLevels":["low","max"]}]}}}'
 if IFS= read -r extra; then exit 4; fi`, nil},
 		{"broken", `printf '%s\n' '` + initReply + `{"models":[{}]}}}'`, agents.ErrModelOutput},
 		{"empty", `printf '%s\n' '` + initReply + `{"models":[]}}}'`, agents.ErrNoModels},
@@ -36,7 +37,8 @@ if IFS= read -r extra; then exit 4; fi`, nil},
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("models error = %v, want %v", err, tt.wantErr)
 			}
-			if err == nil && (len(got) != 1 || got[0].ID != "example" || got[0].Name != "Example" || got[0].Description != "Example model") {
+			if err == nil && (len(got) != 1 || got[0].ID != "example" || got[0].Name != "Example" || got[0].Description != "Example model" ||
+				!slices.Equal(got[0].ReasoningLevels, []agents.ReasoningLevel{{Effort: "low"}, {Effort: "max"}})) {
 				t.Fatalf("models = %+v", got)
 			}
 		})

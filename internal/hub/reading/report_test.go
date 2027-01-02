@@ -60,7 +60,7 @@ func reportFixture(t *testing.T) (*hub.Hub, tasks.Task, tasks.Task) {
 			t.Fatal(err)
 		}
 	}
-	implement := storage.StepUsage{Step: 0, StepID: "implement", Member: "alice", Profile: "coder", Provider: "fake",
+	implement := storage.StepUsage{Step: 0, StepID: "implement", Member: "alice", Profile: "coder", Provider: "fake", Effort: "high",
 		Duration: 2 * time.Second, TokensIn: ptr(100), TokensOut: ptr(20), Cached: ptr(40)}
 	review := storage.StepUsage{Step: 1, StepID: "review", Member: "reviewer", Profile: "reviewer", Provider: "fake", Duration: time.Second}
 	step(implement, `{"step":"implement","output":"{\"status\":\"done\",\"out_of_scope\":[\"docs are stale\"]}","handoff":true}`)
@@ -181,7 +181,7 @@ const reportRunConfig = `{
 	"max_slots":5,
 	"projects":{"repo":{"root":"/repo","max_parallel":5,"check":{"argv":["fake-check"]}}},
 	"tools":[{"name":"task.submit","kind":"hub","workflows":["route"]}],
-	"profiles":{"coord":{"adapter":"fake","tools":["task.submit"]},"ada":{"adapter":"fake","model":"ada","access":"edit"}},
+	"profiles":{"coord":{"adapter":"fake","tools":["task.submit"]},"ada":{"adapter":"fake","model":"ada","effort":"high","access":"edit"}},
 	"team":{
 		"pilot":{"profile":"coord","role":"coordinator","description":"Queues work."},
 		"ada":{"profile":"ada","role":"implementer","description":"Implements."}
@@ -219,7 +219,9 @@ func TestReportOfAFakeRunWithAChildAndARevision(t *testing.T) {
 	}
 	parent := hubtest.SubmitRoute(t, h)
 	for range 2 { // the first run, then its repair
-		hubtest.ReceiveCall(t, agentsFor)
+		if call := hubtest.ReceiveCall(t, agentsFor); call.Step.Effort != "high" {
+			t.Errorf("the agent got effort %q, want high", call.Step.Effort)
+		}
 		agentsFor.Release <- struct{}{}
 	}
 	first := approvalOf(t, db, parent.ID, 1)
@@ -262,8 +264,8 @@ func TestReportOfAFakeRunWithAChildAndARevision(t *testing.T) {
 		t.Fatalf("steps = %+v, waits = %+v", report.Steps, waits)
 	}
 	for i, want := range []int64{waits[0].WaitedMS, 0, waits[1].WaitedMS} {
-		if got := report.Steps[i]; got.Member != "ada" || got.Profile != "ada" || got.WaitedMS != want {
-			t.Errorf("step %d = %+v, want member ada waiting %dms", i, got, want)
+		if got := report.Steps[i]; got.Member != "ada" || got.Profile != "ada" || got.Effort != "high" || got.WaitedMS != want {
+			t.Errorf("step %d = %+v, want member ada at high effort waiting %dms", i, got, want)
 		}
 	}
 	if len(report.Checks) != 3 || report.Checks[0].Result != "failed" || !report.Checks[0].Repaired ||

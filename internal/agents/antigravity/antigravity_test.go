@@ -78,6 +78,37 @@ func TestPoliciesAndArgv(t *testing.T) {
 	}
 }
 
+func TestEffortArgv(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, effort string
+		want         []string // what follows the model
+		wantErr      bool
+	}{
+		{name: "left to the agent"},
+		{name: "high", effort: "high", want: []string{"--effort", "high"}},
+		{name: "unknown", effort: "ultra", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			flags, err := Flags(workflows.AccessReadOnly, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args, err := cliArgs(agents.Step{Prompt: "p", Model: "m", Effort: tt.effort, Network: true}, "/agy")
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("cliArgs error = %v, want error %t", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if got, want := args[slices.Index(args, "--model")+2:], slices.Concat(tt.want, flags); !slices.Equal(got, want) {
+				t.Fatalf("after the model = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // The commands of a step write the build cache that it gives them, and nothing
 // beside it.
 func TestBuildCacheIsWritable(t *testing.T) {
