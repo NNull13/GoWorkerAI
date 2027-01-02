@@ -89,7 +89,8 @@ function appendTranscript(list, event) {
   if (data.call_id) header.title = data.call_id;
   row.append(header);
   const reasonKey = `transcript.reason.${data.reason}`;
-  const text = data.usage ? showUsage(data.usage) : data.path ? `${data.change ?? ""} ${data.path}` : data.reason && has(reasonKey) ? t(reasonKey)
+  const reasonParams = data.lost_events == null ? {} : { count: formatNumber(data.lost_events) };
+  const text = data.usage ? showUsage(data.usage) : data.path ? `${data.change ?? ""} ${data.path}` : data.reason && has(reasonKey) ? t(reasonKey, reasonParams)
     : event.kind === "agent_tool_call" && data.text ? GoWorkerLogic.toolCallText(data.text) : data.text;
   if (text) row.append(...(words ? answerNodes(text) : [element("pre", "", text)]));
   if (data.truncated) row.append(element("span", "empty", t("transcript.truncated")));

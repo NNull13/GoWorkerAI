@@ -182,6 +182,12 @@ func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
 	})
 }
 
+// committedTasks names the tasks of the events that a transaction added. Every
+// write runs it while it holds the only write connection, so it must read just
+// those rows: left to choose, SQLite walks the whole events_task index for the
+// DISTINCT, and each write gets slower as the log grows.
+const committedTasks = "SELECT DISTINCT task_id FROM events NOT INDEXED WHERE seq > ?"
+
 func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error)) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -201,7 +207,7 @@ func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error))
 	}
 	var taskIDs []string
 	if scoped != nil {
-		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT task_id FROM events WHERE seq > ?", before)
+		rows, err := tx.QueryContext(ctx, committedTasks, before)
 		if err != nil {
 			return err
 		}

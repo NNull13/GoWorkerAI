@@ -36,6 +36,7 @@
 - **Tools says who uses each one.** A tool used by an action of a workflow showed "Nobody uses it" and could be deleted. Now **Tools** names the workflow, and the tool cannot be deleted or turned off while it is in use.
 - **A failed check says what went wrong.** The window shows the first line of the output that explains it, such as `./greet.go:7:6: Bye redeclared in this block`. A task that only has actions no longer shows an empty **What changed**.
 - **Only the words of the agent are passed on.** Mails, webhooks, other workflows and later steps no longer get internal lines such as `[codex] turn.completed`. A task that ends well has no reason, in place of "no changes to deliver".
+- **The log of a task keeps its events when many agents work at once.** They were lost when the database was busy for five seconds. Each write is now faster as the history grows, and if something is left out the log says how much.
 
 ## 2.0.0 - 2026-12-27
 

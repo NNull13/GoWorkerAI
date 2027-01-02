@@ -107,6 +107,7 @@ func (h *Runner) Run(ctx context.Context, task tasks.Task) {
 	default:
 		h.Deliverer.Complete(task, project.Root, status, err, out.TakePendingUsage()...)
 	}
+	out.ReportLoss(h.Deliverer.Stopping, h.Deliverer.RetryEvery)
 }
 
 // classifyFailure attributes a quota or login failure of an agent step to its
