@@ -165,15 +165,23 @@ func TestServerFollowsTheConfiguration(t *testing.T) {
 	}
 
 	// Senders that say nothing take the places, and the next one waits outside.
-	for range maxConnections {
+	takePlace := func() {
+		t.Helper()
 		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", first))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = conn.Close() })
 	}
-	if err := reach(first); err == nil {
-		t.Fatal("no place was taken")
+	for range maxConnections {
+		takePlace()
+	}
+	// The server frees the place of an earlier sender a moment after its answer,
+	// so one of these may have found all of them taken and left one free.
+	for deadline := time.Now().Add(waitFor); reach(first) == nil; takePlace() {
+		if time.Now().After(deadline) {
+			t.Fatal("no place was taken")
+		}
 	}
 
 	f.publish(fmt.Sprintf(`{"reach":"computer","port":%d}`, second), inboxTrigger)
