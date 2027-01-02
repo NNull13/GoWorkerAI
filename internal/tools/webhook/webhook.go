@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -106,17 +106,23 @@ func (r *Runner) send(ctx context.Context, def workflows.Tool, body string) (ans
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "GoWorkerAI")
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
+	res, reached, err := tools.Send(&client, req)
 	if err != nil {
 		// The error of the client has the whole address, which is a secret.
 		if failure, ok := errors.AsType[*url.Error](err); ok {
 			err = failure.Err
 		}
-		return answer{}, fmt.Errorf("send to %s: %w", target.Host, err)
+		err = fmt.Errorf("send to %s: %w", target.Host, err)
+		if reached {
+			err = fmt.Errorf("%w: %w", tools.ErrUncertain, err)
+		}
+		return answer{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	// The status already says whether it arrived, so a cut in the answer does not matter.
-	data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	data, err := tools.ReadReply(res)
+	if err != nil {
+		return answer{}, fmt.Errorf("%w: send to %s: %w", tools.ErrUncertain, target.Host, err)
+	}
 	result := answer{Sent: res.StatusCode >= 200 && res.StatusCode < 300, Status: res.StatusCode, Answer: shorten(hide(target, string(data)))}
 	if !result.Sent {
 		result.Error = target.Host + " answered " + res.Status

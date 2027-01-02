@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 
@@ -96,7 +97,7 @@ func (s *stdio) call(ctx context.Context, method string, params, result any) err
 	select {
 	case v := <-ch:
 		if v.err != nil {
-			return v.err
+			return fmt.Errorf("%w: %w", errNoAnswer, v.err)
 		}
 		return v.value.decode(result)
 	case <-ctx.Done():

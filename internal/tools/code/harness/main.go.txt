@@ -3,12 +3,19 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
+	"syscall"
 
 	"workshop/tool"
 )
@@ -28,6 +35,8 @@ type result struct {
 	Output *tool.Output `json:"output,omitempty"`
 	Error  string       `json:"error,omitempty"`
 	Sent   []sent       `json:"sent,omitempty"`
+	// Uncertain says that it may have acted before it failed.
+	Uncertain bool `json:"uncertain,omitempty"`
 }
 
 // rehearsal answers every request itself, so that nothing leaves this computer.
@@ -50,6 +59,56 @@ func (r *rehearsal) RoundTrip(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
+// watcher sends each request and notes in its error whether it may have arrived.
+type watcher struct {
+	next http.RoundTripper
+	// reached says that some request had a connection.
+	reached atomic.Bool
+}
+
+func (w *watcher) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A redirect follows a request that did arrive.
+	var reached atomic.Bool
+	reached.Store(req.Response != nil)
+	// The connection is ready, encryption included, just before the request goes out.
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		reached.Store(true)
+		w.reached.Store(true)
+	}}
+	res, err := w.next.RoundTrip(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+	if err != nil {
+		return nil, &requestError{err, reached.Load()}
+	}
+	// The body of a switch of protocols can also be written.
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		res.Body = watchedBody{res.Body}
+	}
+	return res, nil
+}
+
+type watchedBody struct{ io.ReadCloser }
+
+func (b watchedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		err = &requestError{err, true}
+	}
+	return n, err
+}
+
+type requestError struct {
+	error
+	reached bool
+}
+
+func (e *requestError) Unwrap() error { return e.error }
+
+// Timeout is what url.Error looks for.
+func (e *requestError) Timeout() bool {
+	var slow net.Error
+	return errors.As(e.error, &slow) && slow.Timeout()
+}
+
 func main() {
 	// What the function prints is its log. Only the result goes to standard output.
 	out := os.Stdout
@@ -57,6 +116,8 @@ func main() {
 	var call struct {
 		Input  json.RawMessage `json:"input"`
 		Answer *answer         `json:"answer"`
+		// Watch says that the code sends with the client that the harness can watch.
+		Watch bool `json:"watch"`
 	}
 	data, err := io.ReadAll(os.Stdin)
 	if err == nil {
@@ -70,15 +131,20 @@ func main() {
 	}
 	var r result
 	var pretended *rehearsal
-	if call.Answer != nil {
+	var watched *watcher
+	switch {
+	case call.Answer != nil:
 		pretended = &rehearsal{answer: *call.Answer}
 		http.DefaultTransport = pretended
+	case call.Watch:
+		watched = &watcher{next: http.DefaultTransport}
+		http.DefaultTransport = watched
 	}
 	if err == nil {
 		r.Output, err = run(in)
 	}
 	if err != nil {
-		r.Output, r.Error = nil, err.Error()
+		r.Output, r.Error, r.Uncertain = nil, err.Error(), cut(err, watched)
 		if r.Error == "" {
 			r.Error = "the function returned an error without words"
 		}
@@ -89,8 +155,53 @@ func main() {
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(r); err != nil {
-		_ = encoder.Encode(result{Error: err.Error()})
+		// The function already did its work.
+		_ = encoder.Encode(result{Error: err.Error(), Uncertain: true})
 	}
+}
+
+// streamError is what the error of an HTTP/2 stream fills, because net/http has
+// no public type for it. The names of the fields have to be these.
+type streamError struct {
+	StreamID uint32
+	Code     uint32
+	Cause    error
+}
+
+func (streamError) Error() string { return "stream error" }
+
+// cut reports whether err is a request that failed after it may have arrived, so
+// the other side may have done what it was asked. Without watched, which knows
+// that, every failed request of a client is in doubt.
+func cut(err error, watched *watcher) bool {
+	var request *requestError
+	if errors.As(err, &request) {
+		return request.reached
+	}
+	// The client replaces the error of a request when its own time limit ends.
+	var client *url.Error
+	if errors.As(err, &client) && client.Op != "parse" {
+		return watched == nil || watched.reached.Load()
+	}
+	var failed *net.OpError
+	var untrusted *tls.CertificateVerificationError
+	if errors.As(err, &failed) && (failed.Op == "dial" || failed.Op == "proxyconnect") || errors.As(err, &untrusted) {
+		return false
+	}
+	var slow net.Error
+	if errors.As(err, &slow) && slow.Timeout() {
+		return true
+	}
+	var stream streamError
+	if errors.As(err, &stream) {
+		return true
+	}
+	for _, cause := range []error{io.EOF, io.ErrUnexpectedEOF, syscall.ECONNRESET, syscall.ECONNABORTED, syscall.EPIPE} {
+		if errors.Is(err, cause) {
+			return true
+		}
+	}
+	return false
 }
 
 func run(in tool.Input) (out *tool.Output, err error) {

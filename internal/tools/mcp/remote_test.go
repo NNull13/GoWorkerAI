@@ -1,14 +1,17 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -116,5 +119,56 @@ func TestProbeListsALocalServer(t *testing.T) {
 	infos, err := Probe(t.Context(), workflows.Tool{Name: "local", Kind: "mcp", Command: buildFixture(t)}, nil)
 	if err != nil || len(infos) != 1 || infos[0].Name != "echo" {
 		t.Fatalf("probe = %+v, %v", infos, err)
+	}
+}
+
+// A call whose answer is lost may have done its work. One that the server
+// refuses, or that never reached it, did not.
+func TestRemoteCallInDoubt(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, method, answer string
+		want                 bool
+	}{
+		{"cut before the answer", "tools/call", "", true},
+		{"cut inside the answer", "tools/call", "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 90\r\n\r\n{\"jsonrpc\"", true},
+		{"cut inside the events", "tools/call", "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: hello\n\n", true},
+		{"refused", "tools/call", "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n", false},
+		{"cut inside the reason of a gateway", "tools/call", "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 900\r\n\r\n" + strings.Repeat("x", 300), true},
+		{"cut past what is read of a gateway", "tools/call", "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 131072\r\n\r\n" + strings.Repeat("x", 80<<10), true},
+		{"cut inside a refusal", "tools/call", "HTTP/1.1 400 Bad Request\r\nContent-Length: 90\r\n\r\nno", true},
+		{"answer to another request", "tools/call", "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 49\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":99,\"result\":{\"content\":[]}}", true},
+		{"cut before the call", "initialize", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			inner := remoteServer(t, false).Config.Handler
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				if !strings.Contains(string(body), tt.method+`"`) {
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					inner.ServeHTTP(w, r)
+					return
+				}
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_, _ = io.WriteString(conn, tt.answer)
+				_ = conn.Close()
+			}))
+			t.Cleanup(server.Close)
+			def := workflows.Tool{Name: "docs", Kind: "mcp", Mode: "brokered", URL: server.URL, Credential: "secret:good", ProtocolVersion: "2025-03-26", Expose: []string{"search"}}
+			runner := &Runner{Secrets: secrets}
+			defer runner.Close("t_1")
+			_, _, err := runner.Run(t.Context(), "t_1", def, "search", json.RawMessage(`{}`))
+			if err == nil || errors.Is(err, tools.ErrUncertain) != tt.want {
+				t.Errorf("error = %v, want uncertain %t", err, tt.want)
+			}
+		})
 	}
 }

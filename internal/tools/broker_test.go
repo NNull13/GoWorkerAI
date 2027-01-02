@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -104,5 +105,31 @@ func TestAuditSaysWhenAToolActed(t *testing.T) {
 		if got := a.calls[len(a.calls)-1].Acts; got != tt.want {
 			t.Errorf("%s: acts = %t, want %t", tt.name, got, tt.want)
 		}
+	}
+}
+
+type cutRunner struct{}
+
+func (cutRunner) Run(context.Context, string, workflows.Tool, string, json.RawMessage) ([]byte, bool, error) {
+	return nil, false, fmt.Errorf("%w: cut by sentinel-secret", ErrUncertain)
+}
+
+func (cutRunner) Close(string) {}
+
+func TestBrokerSaysThatAToolMayHaveActed(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		kind string
+		// tells is true for the tools whose errors name no secrets.
+		tells bool
+	}{{"webhook", true}, {"mail", true}, {"code", true}, {"mcp", false}} {
+		t.Run(tt.kind, func(t *testing.T) {
+			t.Parallel()
+			b := New(workflows.Catalog{Tools: []workflows.Tool{{Name: "send", Kind: tt.kind}}}, map[string]Runner{tt.kind: cutRunner{}}, &recorder{})
+			_, err := b.Call(t.Context(), Request{Tool: "send", Grants: []string{"send"}, Input: json.RawMessage(`{}`)})
+			if !errors.Is(err, ErrUncertain) || strings.Contains(err.Error(), "sentinel-secret") != tt.tells {
+				t.Errorf("error = %v, want uncertain with its cause %t", err, tt.tells)
+			}
+		})
 	}
 }

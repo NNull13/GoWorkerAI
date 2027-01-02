@@ -148,6 +148,12 @@ func TestToolStepInDoubtAsks(t *testing.T) {
 	h, _ := newToolHub(t, "continue", wait)
 	hubtest.WaitForStatus(t, h.db, h.submit(t), tasks.Interrupted)
 
+	h, _ = newToolHub(t, "continue", func(context.Context) ([]byte, error) { return nil, fmt.Errorf("%w: EOF", tools.ErrUncertain) })
+	task := hubtest.WaitForStatus(t, h.db, h.submit(t), tasks.Interrupted)
+	if !strings.Contains(task.Reason, "EOF") || len(h.used()) != 1 {
+		t.Errorf("reason = %q after %d uses", task.Reason, len(h.used()))
+	}
+
 	h, _ = newToolHub(t, "stop", func(context.Context) ([]byte, error) { return []byte(`{"id":"m1"}`), nil })
 	id := h.submit(t)
 	hubtest.WaitForStatus(t, h.db, id, tasks.Succeeded)

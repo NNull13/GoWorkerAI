@@ -15,12 +15,14 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -149,6 +151,8 @@ func compose(from string, to []string, subject, body string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// deliver hands the mail over. Once its text is on the way, only an answer of
+// the server says that it did not take it.
 func deliver(client *smtp.Client, from string, to []string, message []byte) error {
 	if err := client.Mail(from); err != nil {
 		return err
@@ -162,10 +166,13 @@ func deliver(client *smtp.Client, from string, to []string, message []byte) erro
 	if err != nil {
 		return err
 	}
-	if _, err := w.Write(message); err != nil {
-		return err
+	if _, err = w.Write(message); err == nil {
+		err = w.Close()
 	}
-	if err := w.Close(); err != nil {
+	if _, answered := errors.AsType[*textproto.Error](err); err != nil && !answered {
+		return fmt.Errorf("%w: the connection to the mail server broke: %w", tools.ErrUncertain, err)
+	}
+	if err != nil {
 		return err
 	}
 	// The mail is on its way, whatever the goodbye says.

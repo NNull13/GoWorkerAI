@@ -3,6 +3,7 @@ package code
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -51,5 +52,26 @@ func TestRunnerLimitsWhatActsOutside(t *testing.T) {
 		if limited := err != nil && strings.Contains(err.Error(), "limit"); limited != outside || outside && w.calls != maxOutside {
 			t.Errorf("outside %t: %d calls, %v", outside, w.calls, err)
 		}
+	}
+}
+
+func TestRunnerSaysWhenTheCodeMayHaveActed(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name                     string
+		outside, uncertain, want bool
+	}{
+		{"cut outside", true, true, true},
+		{"refused outside", true, false, false},
+		{"cut without acting", false, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := &Runner{Workshop: &fakeWorkshop{outcome: functions.Outcome{Error: "EOF", Uncertain: tt.uncertain}}}
+			_, _, err := r.Run(t.Context(), "t1", workflows.Tool{Name: "send", Kind: "code", Outside: tt.outside}, "", nil)
+			if err == nil || errors.Is(err, tools.ErrUncertain) != tt.want {
+				t.Errorf("error = %v, want uncertain %t", err, tt.want)
+			}
+		})
 	}
 }

@@ -15,13 +15,16 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// Why a call to a tool did not run.
+// Why a call to a tool did not run, or did not end well.
 var (
 	ErrNotGranted    = errors.New("tool not granted")
 	ErrNeedsApproval = errors.New("tool needs approval")
 	ErrInvalidInput  = errors.New("invalid tool input")
 	ErrTimeout       = errors.New("tool timeout")
 	ErrUnknownTool   = errors.New("unknown tool")
+	// ErrUncertain reports a failure after the tool began to act, such as a
+	// connection that broke before the answer.
+	ErrUncertain = errors.New("the tool may have acted already")
 )
 
 // MaxOutput is the most bytes of a tool result that an agent receives.
@@ -164,9 +167,15 @@ func (b *Broker) Call(ctx context.Context, req Request) (result Result, err erro
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		if def.Kind == "hub" || def.Kind == "code" || def.Kind == "mail" || def.Kind == "webhook" {
-			// The errors of the daemon, of a mail, of a webhook and of the code of a person name no
-			// secrets, and tell the agent what to correct.
+		// The errors of the daemon, of a mail, of a webhook and of the code of a person name no
+		// secrets, and tell the agent what to correct.
+		clean := def.Kind == "hub" || def.Kind == "code" || def.Kind == "mail" || def.Kind == "webhook"
+		switch uncertain := errors.Is(err, ErrUncertain); {
+		case clean && uncertain:
+			return result, err
+		case uncertain:
+			return result, ErrUncertain
+		case clean:
 			return result, fmt.Errorf("tool execution failed: %w", err)
 		}
 		return result, errors.New("tool execution failed")

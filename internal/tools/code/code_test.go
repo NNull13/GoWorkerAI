@@ -2,9 +2,19 @@ package code
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -189,9 +199,12 @@ func TestTry(t *testing.T) {
 	t.Parallel()
 	w := newWorkshop(t)
 	for language, source := range languages(t, w) {
-		for _, tt := range []struct{ mode, want string }{
-			{"local", ""}, {"error", "refused with <SEND_TOKEN>"}, {"panic", "panic: oops"}, {"exit", "exit status 3 and no result"},
-			{"slow", "more than 1s"}, {"long", "larger than 64 KiB"},
+		for _, tt := range []struct {
+			mode, want string
+			uncertain  bool
+		}{
+			{"local", "", false}, {"error", "refused with <SEND_TOKEN>", false}, {"panic", "panic: oops", false}, {"exit", "exit status 3 and no result", true},
+			{"slow", "more than 1s", true}, {"long", "larger than 64 KiB", true},
 		} {
 			t.Run(language+"/"+tt.mode, func(t *testing.T) {
 				t.Parallel()
@@ -203,7 +216,7 @@ func TestTry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if tt.want == "" && (got.Error != "" || string(got.Output["id"]) != `"local"`) || !strings.Contains(got.Error, tt.want) {
+				if tt.want == "" && (got.Error != "" || string(got.Output["id"]) != `"local"`) || !strings.Contains(got.Error, tt.want) || got.Uncertain != tt.uncertain {
 					t.Errorf("outcome = %+v", got)
 				}
 				if strings.Contains(got.Log+got.Error, key) {
@@ -248,5 +261,277 @@ func TestCheckSkipsWhatItCannotRehearse(t *testing.T) {
 	report, err := w.Check(t.Context(), functions.Function{Language: functions.Go, Source: source, Outside: true, Examples: []functions.Example{example("ana", "")}})
 	if err != nil || len(report.Examples) != 1 || !report.Examples[0].Skipped || !report.Passes() {
 		t.Errorf("report = %+v, %v", report, err)
+	}
+}
+
+// goCall trusts the certificate in its key. It does not use SSL_CERT_FILE, which
+// macOS ignores in a module as old as the one of the tools, and it does not name a
+// transport, because then the harness would not watch it.
+const goCall = `package tool
+
+import (
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+)
+
+type Input struct {
+	URL string ` + "`json:\"url\"`" + `
+}
+
+type Output struct{}
+
+func init() {
+	certificate, err := os.ReadFile(os.Getenv("TEST_CERTIFICATE"))
+	if err != nil {
+		panic(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(certificate)
+	os.Setenv("GODEBUG", "x509usefallbackroots=1")
+	x509.SetFallbackRoots(roots)
+}
+
+func Run(in Input) (Output, error) {
+	res, err := http.DefaultClient.Post(in.URL, "text/plain", strings.NewReader("hello"))
+	if err != nil {
+		return Output{}, fmt.Errorf("tell the channel: %w", err)
+	}
+	defer res.Body.Close()
+	if _, err := io.ReadAll(res.Body); err != nil {
+		return Output{}, fmt.Errorf("tell the channel: %w", err)
+	}
+	return Output{}, nil
+}
+`
+
+const pythonCall = `import os
+import urllib.request
+from dataclasses import dataclass
+
+
+@dataclass
+class Input:
+    url: str
+
+
+@dataclass
+class Output:
+    pass
+
+
+def run(data: Input) -> Output:
+    os.environ["SSL_CERT_FILE"]  # says that the tool needs this key
+    try:
+        with urllib.request.urlopen(data.url, data=b"hello") as res:
+            res.read()
+    except Exception as e:
+        raise ValueError("tell the channel")
+    return Output()
+`
+
+// hangUp returns the address of a server that reads what comes first and closes.
+func hangUp(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Read(make([]byte, 64<<10))
+			_ = conn.Close()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+// The code returns the error of its request, which says if it was sent.
+func TestTryKnowsABrokenConnection(t *testing.T) {
+	t.Parallel()
+	w := newWorkshop(t)
+	var arrived sync.Map // The protocol of each POST, by the name of its test.
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.Method == http.MethodPost {
+			arrived.Store(r.URL.Query().Get("test"), r.Proto)
+		}
+		switch r.URL.Path {
+		case "/body":
+			w.WriteHeader(http.StatusOK)
+			_ = http.NewResponseController(w).Flush()
+		case "/moved":
+			http.Redirect(w, r, r.URL.Query().Get("to"), http.StatusSeeOther)
+			return
+		}
+		panic(http.ErrAbortHandler)
+	})
+	plain := httptest.NewServer(handler)
+	t.Cleanup(plain.Close)
+	// Go speaks HTTP/2 with this one, which resets the stream instead of closing.
+	second := httptest.NewUnstartedServer(handler)
+	second.EnableHTTP2 = true
+	second.StartTLS()
+	t.Cleanup(second.Close)
+	certificate := filepath.Join(t.TempDir(), "cert.pem")
+	if err := os.WriteFile(certificate, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: second.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.Secrets = func(string) (string, error) { return certificate, nil }
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	silent := hangUp(t)
+
+	sources := map[string]string{functions.Go: goCall, functions.Python: pythonCall}
+	// The harness cannot watch a client of its own, so every failed request is in doubt.
+	ownClient := strings.Replace(goCall, "http.DefaultClient", "(&http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}})", 1)
+	for language := range languages(t, w) {
+		for _, tt := range []struct {
+			name, address string
+			want          bool
+			// proto is how Go sends the POST that arrives, if one does.
+			proto string
+		}{
+			{"cut before the answer", plain.URL + "/?", true, "HTTP/1.1"},
+			{"cut inside the answer", plain.URL + "/body?", true, "HTTP/1.1"},
+			{"stream reset before the answer", second.URL + "/?", true, "HTTP/2.0"},
+			{"stream reset inside the answer", second.URL + "/body?", true, "HTTP/2.0"},
+			{"redirected to nobody", plain.URL + "/moved?to=" + closed.URL, true, "HTTP/1.1"},
+			{"stream redirected to nobody", second.URL + "/moved?to=" + closed.URL, true, "HTTP/2.0"},
+			{"redirected to a cut while it encrypts", plain.URL + "/moved?to=https://" + silent, true, "HTTP/1.1"},
+			{"redirected without end", plain.URL + "/moved?to=/moved", true, "HTTP/1.1"},
+			{"nobody listens", closed.URL + "/?", false, ""},
+			{"cut while it encrypts", "https://" + silent + "/?", false, ""},
+		} {
+			run := func(name, source string, want bool) {
+				t.Run(name+"/"+tt.name, func(t *testing.T) {
+					t.Parallel()
+					got, err := w.Try(t.Context(), functions.Function{Language: language, Source: source, Outside: true}, json.RawMessage(`{"url":"`+tt.address+"&test="+url.QueryEscape(t.Name())+`"}`), 20*time.Second)
+					if err != nil || !strings.Contains(got.Error, "tell the channel") || got.Uncertain != want {
+						t.Errorf("outcome = %+v, %v, want uncertain %t", got, err, want)
+					}
+					wantProto := tt.proto
+					if language == functions.Python && wantProto != "" {
+						wantProto = "HTTP/1.1"
+					}
+					if proto, _ := arrived.LoadOrStore(t.Name(), ""); proto != wantProto {
+						t.Errorf("the POST arrived with %q, want %q", proto, wantProto)
+					}
+				})
+			}
+			run(language, sources[language], tt.want)
+			if language == functions.Go {
+				run("go with its own client", ownClient, true)
+			}
+		}
+	}
+}
+
+// What cannot be written down comes after the code did its work.
+func TestTryKnowsAResultThatCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	w := newWorkshop(t)
+	sources := map[string]string{
+		functions.Go: `package tool
+
+import "math"
+
+type Input struct{}
+
+type Output struct {
+	Price float64 ` + "`json:\"price\"`" + `
+}
+
+func Run(Input) (Output, error) { return Output{Price: math.NaN()}, nil }
+`,
+		functions.Python: `from dataclasses import dataclass
+
+
+@dataclass
+class Input:
+    pass
+
+
+@dataclass
+class Output:
+    price: float
+
+
+def run(data: Input) -> Output:
+    return Output(price=float("nan"))
+`,
+	}
+	for language := range languages(t, w) {
+		t.Run(language, func(t *testing.T) {
+			t.Parallel()
+			got, err := w.Try(t.Context(), functions.Function{Language: language, Source: sources[language], Outside: true}, json.RawMessage(`{}`), 20*time.Second)
+			if err != nil || got.Error == "" || !got.Uncertain {
+				t.Errorf("outcome = %+v, %v, want uncertain", got, err)
+			}
+		})
+	}
+}
+
+const pythonMail = `import smtplib
+from dataclasses import dataclass
+
+
+@dataclass
+class Input:
+    port: int
+
+
+@dataclass
+class Output:
+    pass
+
+
+def run(data: Input) -> Output:
+    with smtplib.SMTP("127.0.0.1", data.port) as server:
+        server.sendmail("a@example.com", ["b@example.com"], "hello")
+    return Output()
+`
+
+// A mail server that leaves after the connection was made may have taken the mail.
+func TestTryKnowsABrokenMailConnection(t *testing.T) {
+	t.Parallel()
+	w := newWorkshop(t)
+	if _, ok := languages(t, w)[functions.Python]; !ok {
+		t.Skip("python is not installed")
+	}
+	for _, tt := range []struct {
+		name string
+		want bool
+	}{{"refused", false}, {"cut", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = listener.Close() }()
+			if tt.want {
+				go func() {
+					if conn, err := listener.Accept(); err == nil {
+						_ = conn.Close()
+					}
+				}()
+			} else {
+				_ = listener.Close()
+			}
+			input := fmt.Sprintf(`{"port":%d}`, listener.Addr().(*net.TCPAddr).Port)
+			got, err := w.Try(t.Context(), functions.Function{Language: functions.Python, Source: pythonMail, Outside: true}, json.RawMessage(input), 20*time.Second)
+			if err != nil || got.Error == "" || got.Uncertain != tt.want {
+				t.Errorf("outcome = %+v, %v, want uncertain %t", got, err, tt.want)
+			}
+		})
 	}
 }

@@ -35,6 +35,9 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, _ str
 	if err != nil {
 		return nil, false, err
 	}
+	if def.Outside && outcome.Uncertain {
+		return nil, false, fmt.Errorf("%w: %s", tools.ErrUncertain, outcome.Error)
+	}
 	if outcome.Error != "" {
 		return nil, false, errors.New(outcome.Error)
 	}

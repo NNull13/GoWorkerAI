@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -18,6 +19,10 @@ import (
 type outbox struct {
 	mails []string
 	to    []string
+	// cut is the command that it leaves without an answer, or "text" for the
+	// text of the mail. refuses says that it does not take the text.
+	cut     string
+	refuses bool
 }
 
 func (o *outbox) dial(context.Context, string) (net.Conn, error) {
@@ -37,7 +42,11 @@ func (o *outbox) serve(conn net.Conn) {
 			return
 		}
 		line = strings.TrimSpace(line)
-		switch verb, rest, _ := strings.Cut(line, " "); verb {
+		verb, rest, _ := strings.Cut(line, " ")
+		if verb == o.cut {
+			return
+		}
+		switch verb {
 		case "EHLO":
 			say("250-localhost\r\n250 AUTH PLAIN")
 		case "AUTH":
@@ -59,6 +68,13 @@ func (o *outbox) serve(conn net.Conn) {
 					break
 				}
 				text.WriteString(line)
+			}
+			if o.cut == "text" {
+				return
+			}
+			if o.refuses {
+				say("554 no")
+				continue
 			}
 			o.mails = append(o.mails, text.String())
 			say("250 ok")
@@ -134,5 +150,30 @@ func TestCheckSignsIn(t *testing.T) {
 	def.Credential = "secret:bad"
 	if err := r.Check(t.Context(), def); !errors.Is(err, ErrSignIn) {
 		t.Errorf("wrong password: %v", err)
+	}
+}
+
+// Once the text is on its way, only the server can say that it did not take it.
+func TestSaysWhenTheMailMayHaveLeft(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, cut string
+		refuses   bool
+		want      bool
+	}{
+		{name: "cut before the recipient", cut: "RCPT"},
+		{name: "cut before the text", cut: "DATA"},
+		{name: "text refused", refuses: true},
+		{name: "cut after the text", cut: "text", want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o, r, def := setup()
+			o.cut, o.refuses = tt.cut, tt.refuses
+			_, _, err := r.Run(t.Context(), "t_1", def, "", json.RawMessage(`{"to":["boss@example.com"],"subject":"x","body":"y"}`))
+			if err == nil || errors.Is(err, tools.ErrUncertain) != tt.want {
+				t.Errorf("error = %v, want uncertain %t", err, tt.want)
+			}
+		})
 	}
 }

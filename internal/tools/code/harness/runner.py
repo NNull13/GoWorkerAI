@@ -64,19 +64,77 @@ def rehearse(answer, sent):
     urllib.request.install_opener(opener)
 
 
+def inside(error, functions):
+    """Says if the error came up inside one of the functions."""
+    codes = [f.__code__ for f in functions]
+    trace = error.__traceback__
+    while trace is not None:
+        if trace.tb_frame.f_code in codes:
+            return True
+        trace = trace.tb_next
+    return False
+
+
+def connecting(error):
+    """Says if the error came up while the connection was being made, encryption included."""
+    import socket
+    making = [socket.create_connection]
+    if "ssl" in sys.modules:
+        making.append(sys.modules["ssl"].SSLSocket.do_handshake)
+    return inside(error, making)
+
+
+def redirected(error):
+    """Says if a redirect led nowhere, which comes after a request that did arrive."""
+    if "urllib.request" not in sys.modules:
+        return False
+    import urllib.error
+    import urllib.request
+    # Any other status is the answer of the address where the redirect led.
+    if isinstance(error, urllib.error.HTTPError) and error.code not in (301, 302, 303):
+        return False
+    # The handler has this function for every redirect, and opens the next address inside it.
+    return inside(error, [urllib.request.HTTPRedirectHandler.http_error_302])
+
+
+def cut(error):
+    """Says if a connection broke after it was made, so the other side may have acted."""
+    import http.client
+    import socket
+    broken = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout,
+              http.client.BadStatusLine, http.client.IncompleteRead)
+    # Some installations have no ssl, and then nothing used it.
+    if "ssl" in sys.modules:
+        broken += (sys.modules["ssl"].SSLEOFError,)
+    if "smtplib" in sys.modules:
+        broken += (sys.modules["smtplib"].SMTPServerDisconnected,)
+    seen = []
+    while error is not None and error not in seen:
+        if redirected(error):
+            return True
+        if isinstance(error, broken):
+            return not connecting(error)
+        seen.append(error)
+        reason = getattr(error, "reason", None)
+        error = reason if isinstance(reason, BaseException) else error.__cause__ or error.__context__
+    return False
+
+
 def main():
     out = sys.stdout
     sys.stdout = sys.stderr
-    result, sent = {}, []
+    result, sent, returned = {}, [], False
     try:
         call = json.load(sys.stdin)
         if call.get("answer"):
             rehearse(call["answer"], sent)
         module = load(sys.argv[1])
-        result["output"] = dataclasses.asdict(module.run(module.Input(**call["input"])))
+        output = module.run(module.Input(**call["input"]))
+        returned = True
+        result["output"] = dataclasses.asdict(output)
         json.dumps(result, allow_nan=False)
     except BaseException as e:
-        result = {"error": str(e) or type(e).__name__}
+        result = {"error": str(e) or type(e).__name__, "uncertain": returned or cut(e)}
     if sent:
         result["sent"] = sent
     json.dump(result, out, ensure_ascii=False)
