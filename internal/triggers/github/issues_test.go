@@ -111,6 +111,14 @@ func TestGitHubPoll(t *testing.T) {
 		{"unlabeled", "5", []string{event(7, "unlabeled", "goworker", "writer", "open", 3, cur)}, "", "7"},
 		{"closed issue", "5", []string{event(7, "labeled", "goworker", "writer", "closed", 3, cur)}, "", "7"},
 		{"before publication", "2026-01-01T10:00:00Z", []string{event(7, "labeled", "goworker", "writer", "open", 3, old)}, "", ""},
+		{"legacy publication minute", "2026-01-01T10:00:00Z", []string{
+			event(8, "labeled", "goworker", "writer", "open", 3, "2026-01-01T10:01:00Z"),
+			event(7, "labeled", "goworker", "writer", "open", 3, "2026-01-01T10:00:40Z"),
+		}, "8", ""},
+		{"exact publication at minute boundary", "2026-01-01T10:00:00.000Z", []string{
+			event(8, "labeled", "goworker", "writer", "open", 3, "2026-01-01T10:00:01Z"),
+			event(7, "labeled", "goworker", "writer", "open", 3, "2026-01-01T10:00:00Z"),
+		}, "8", ""},
 		{"already handled", "7", []string{event(7, "labeled", "goworker", "writer", "open", 3, cur)}, "", ""},
 		{"oldest eligible first", "5", []string{
 			event(9, "labeled", "goworker", "writer", "open", 4, cur),

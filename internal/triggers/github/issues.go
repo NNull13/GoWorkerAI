@@ -129,9 +129,13 @@ func (g *Issues) Poll(ctx context.Context, cursor string, _ time.Time) (triggers
 		afterID = id
 	} else if afterTime, err = time.Parse(time.RFC3339, cursor); err != nil {
 		return triggers.Poll{}, fmt.Errorf("parse github cursor: %w", err)
+	} else if cursor == afterTime.UTC().Truncate(time.Minute).Format(time.RFC3339) {
+		// Older versions only saved the minute. Skip it to avoid replaying
+		// labels that may have been added before publication.
+		afterTime = afterTime.Add(time.Minute - time.Nanosecond)
 	}
 	fresh := func(e issueEvent) bool {
-		return e.ID > afterID && (afterTime.IsZero() || e.CreatedAt.UTC().Truncate(time.Minute).After(afterTime.UTC().Truncate(time.Minute)))
+		return e.ID > afterID && (afterTime.IsZero() || e.CreatedAt.After(afterTime))
 	}
 	var events []issueEvent
 	for page := 1; page <= maxPages; page++ {

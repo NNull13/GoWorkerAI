@@ -7,10 +7,12 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
 )
 
 // syncTriggers reconciles runtime state with the published trigger
@@ -45,12 +47,19 @@ func syncTriggers(ctx context.Context, tx *sql.Tx, definitions map[string]string
 			return err
 		}
 	}
-	cursor := time.UnixMilli(now).UTC().Truncate(time.Minute).Format(time.RFC3339)
+	publishedAt := time.UnixMilli(now).UTC()
+	cursor := publishedAt.Truncate(time.Minute).Format(time.RFC3339)
+	// Fixed milliseconds distinguish an exact minute from a legacy rounded cursor.
+	exactCursor := publishedAt.Format("2006-01-02T15:04:05.000Z07:00")
 	for _, id := range slices.Sorted(maps.Keys(definitions)) {
 		sourceKey := definitions[id]
 		start := cursor
-		if sourceKey == "fire" {
+		source, _, _ := strings.Cut(sourceKey, "/")
+		switch source {
+		case triggers.FireSource:
 			start = ""
+		case triggers.GitHubSource, triggers.PullRequestSource:
+			start = exactCursor
 		}
 		if seq, waits, err := finishedStart(ctx, tx, sourceKey); err != nil {
 			return err

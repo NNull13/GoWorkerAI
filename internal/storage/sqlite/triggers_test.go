@@ -11,6 +11,26 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
+func TestGitHubTriggerPublicationCursors(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"github/owner/repo/ready", "pull_request/owner/repo/main"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			s := openTestStore(t, filepath.Join(t.TempDir(), "state.sqlite"))
+			s.SetClock(func() time.Time { return time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC) })
+			if _, err := s.Publish(ctx, "none", []byte(`{}`), storage.DispatchLimits{MaxSlots: 1,
+				Triggers: map[string]string{"intake": source}}); err != nil {
+				t.Fatal(err)
+			}
+			state, err := s.TriggerState(ctx, "intake")
+			if err != nil || state.Cursor != "2026-12-21T12:00:00.000Z" {
+				t.Fatalf("cursor = %q, %v, want exact minute boundary", state.Cursor, err)
+			}
+		})
+	}
+}
+
 func TestSyncTriggersKeepsUnchangedStateAndTreatsNilAsEmpty(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, filepath.Join(t.TempDir(), "state.sqlite"))
