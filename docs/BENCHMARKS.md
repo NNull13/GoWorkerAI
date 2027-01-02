@@ -40,7 +40,14 @@ The teams of two have too few runs to compare them with each other, or with one 
 | 2 | The agent did not get the rules of the folder | Fixed. 4 of 4 correct when repeated |
 | 1 | The provider reached its usage limit | The task waits and goes on by itself |
 
-The whole set was not run again after the fixes, so there is no new total.
+**After the fixes,** with all the changes of 2.0.1 in, Antigravity did the cases again, one run each:
+
+| Model in Antigravity | Cases | Correct | Median time | 90 % ended within |
+| --- | ---: | ---: | ---: | ---: |
+| `gemini-4-neon-low`, as in the night | 28, the whole set | 28 | 51 s | 78 s |
+| `claude-sonnet-5-5-medium` | 10 of the set | 10 | 43 s | 56 s |
+
+One run of each case is a small sample: it shows that the fixes work, not that every run will be correct.
 
 ## Load and recovery
 
@@ -67,7 +74,7 @@ It also made changes for this version in its own repository, with larger models:
 
 The work of the five that failed was finished later, in a new task or by hand.
 
-A last short check, with the changes of 2.0.1 that were ready by then, ran 8 of the cases with the cheap models and the three providers: 7 were correct. In the other one, the reviewer said that a person had to decide, and the test approves by itself.
+A short check before that, with the changes of 2.0.1 that were ready by then, ran 8 of the cases with the cheap models and the three providers: 7 were correct. In the other one, the reviewer said that a person had to decide, and the test approves by itself.
 
 ## What this does not say
 
