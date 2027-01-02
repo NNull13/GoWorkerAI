@@ -84,8 +84,8 @@ type configDTO struct {
 	MaxSlots   *int   `json:"max_slots,omitempty" yaml:"max_slots,omitempty"`
 	KeepAwake  *bool  `json:"keep_awake,omitempty" yaml:"keep_awake,omitempty"`
 
-	// Language is the language of agent replies: en (default) or es. It does
-	// not change tools or approvals, so it is not part of workflow authority.
+	// Language is the language of agent replies, en or es. When omitted,
+	// replies follow the task request's language. Workflow authority ignores it.
 	Language string `json:"language,omitempty" yaml:"language,omitempty"`
 
 	// Executables optionally binds an adapter type to an absolute executable

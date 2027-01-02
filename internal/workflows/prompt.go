@@ -81,13 +81,17 @@ const (
 	LanguageSpanish = "es"
 )
 
-// replyInstruction tells the agent which language to write in. An empty or
-// unknown language falls back to English.
+// replyInstruction tells the agent which language to write in. By default,
+// the task request determines the language.
 func replyInstruction(language string) string {
-	if language == LanguageSpanish {
+	switch language {
+	case LanguageEnglish:
+		return "Write all replies, summaries, and reports in English."
+	case LanguageSpanish:
 		return "Escribe todas las respuestas, resúmenes e informes en español."
+	default:
+		return "Write all replies, summaries, and reports in the language of the task request in the JSON inputs below, regardless of the language of the workflow step instructions."
 	}
-	return "Write all replies, summaries, and reports in English."
 }
 
 // Prompt composes operator instructions, the step prompt, the reply language

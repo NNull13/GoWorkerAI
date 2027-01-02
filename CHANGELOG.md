@@ -20,6 +20,7 @@
 - **Large files no longer stop a project.** A task that made a video or another binary file over 4 MiB was interrupted and held its project. Now it goes on and the evidence names the file by its content. Work that fails and does not fit in a patch stays on the branch `goworker/TASK-recovered`.
 - **A retry keeps your corrections.** When an action failed after you corrected its data, the next try went back to the first values and could send the wrong ones. Now it shows and sends the last ones you approved, also after a restart. It asks again if the work or the target changed.
 - **The whole message on a phone.** The text of an action that waits for your approval uses the whole width and is as tall as what it says, also while you correct it.
+- **Agents answer in your language.** Without `language` in the configuration, every agent was told to write in English, also to answer a customer who wrote in Spanish. Now they use the language of the request. Set `en` or `es` to fix one.
 
 ## 2.0.0 - 2026-12-27
 

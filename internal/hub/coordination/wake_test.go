@@ -359,6 +359,14 @@ func TestCoordinatorWakesAtOnceOnAChildFailure(t *testing.T) {
 	// The open child reaches its gate before the other one fails, so the digest is stable.
 	hubtest.WaitForStatus(t, rig.Db, open.ID, tasks.AwaitingApproval)
 	close(gate)
+	steps, err := rig.Db.TaskSteps(t.Context(), open.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 1 || steps[0].TokensIn == nil || steps[0].TokensOut == nil {
+		t.Fatalf("open child's steps = %+v, want one step with token usage", steps)
+	}
+	tokens := *steps[0].TokensIn + *steps[0].TokensOut
 	hubtest.WaitForStatus(t, rig.Db, failing.ID, tasks.Failed)
 	// No clock advance: a failure skips the batch window while a child is still open.
 	prompt := rig.Turn(t)
@@ -366,7 +374,7 @@ func TestCoordinatorWakesAtOnceOnAChildFailure(t *testing.T) {
 	want := `{"wake":1,"max_wakes":12,"children":[` +
 		`{"id":"` + failing.ID + `","workflow":"child","status":"failed","board_id":"FAIL"},` +
 		`{"id":"` + open.ID + `","workflow":"child","status":"awaiting_approval","board_id":"B","verdict":"approve"}],` +
-		`"events":[{"child":"` + open.ID + `","kind":"approval_requested","status":"awaiting_approval","workflow":"child","board_id":"B","verdict":"approve","tokens":838},` +
+		fmt.Sprintf(`"events":[{"child":%q,"kind":"approval_requested","status":"awaiting_approval","workflow":"child","board_id":"B","verdict":"approve","tokens":%d},`, open.ID, tokens) +
 		`{"child":"` + failing.ID + `","kind":"child_failed","status":"failed","workflow":"child","board_id":"FAIL","reason":"step review: review crashed"}],` +
 		`"notes":"watching"}`
 	if digest != want {
