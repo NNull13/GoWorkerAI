@@ -5,6 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime/quotedprintable"
+	"net"
+	"net/mail"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,14 +20,19 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/v2/internal/clitest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/prompts"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
+	mailtool "github.com/NNull13/GoWorkerAI/v2/internal/tools/mail"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
@@ -123,6 +133,54 @@ func TestWorkflowSendWaitsForAllChildren(t *testing.T) {
 				t.Fatalf("coordinator events = %+v, %v", events, err)
 			}
 		})
+	}
+}
+
+func TestWorkflowSendContinuesWithFailedChildReply(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := hubtest.OpenStore(t)
+	const lastMessage = "The child could not finish.\n[status] exit status 0"
+	h := hub.New(hub.Deps{
+		Store: db, Workspace: hubtest.MemoWorkspace{}, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+				cfg := fake.Config{Message: "The child started."}
+				if strings.Contains(step.Prompt, "Try to finish.") {
+					cfg.Message, cfg.ExitCode = lastMessage, 1
+				}
+				return fake.New(cfg).Run(ctx, step, sink)
+			}), nil
+		},
+	})
+	const config = `{
+	  "apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},
+	  "profiles":{"reader":{"adapter":"fake","access":"read_only"}},
+	  "workflows":{
+	    "parent":{"projects":["repo"],"steps":[
+	      {"id":"send","type":"workflow","workflow":"child","on_failure":"continue"}]},
+	    "child":{"projects":["repo"],"steps":[
+	      {"id":"read","type":"agent","profile":"reader","prompt":"Start reading."},
+	      {"id":"finish","type":"agent","profile":"reader","prompt":"Try to finish."}]}
+	  }}`
+	if _, err := h.Publish(ctx, []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := h.Submit(ctx, storage.Request{Workflow: "parent", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubtest.StartHub(t, h)
+	hubtest.WaitForStatus(t, db, parent.ID, tasks.Succeeded)
+	var handoff struct {
+		Status tasks.Status `json:"status"`
+		Result string       `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(sendResult(t, db, parent.ID)), &handoff); err != nil {
+		t.Fatal(err)
+	}
+	if handoff.Status != tasks.Failed || handoff.Result != lastMessage {
+		t.Fatalf("handoff = %+v, want failed child with result %q", handoff, lastMessage)
 	}
 }
 
@@ -571,5 +629,147 @@ func TestAgentTimeoutContinuations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAgentReplyReachesMailAndWorkflowTrigger(t *testing.T) {
+	const reply = "Hello, Ana.\n[claude] result: success\n[status] exit status 0"
+	cli := filepath.Join(t.TempDir(), "claude")
+	clitest.Write(t, cli, fmt.Sprintf("cat >/dev/null\nprintf '%%s\\n' '%s'",
+		fmt.Sprintf(`{"type":"result","subtype":"success","result":%q}`, reply)))
+	mailBody := make(chan string, 1)
+	db := hubtest.OpenStore(t)
+	root := hubtest.ParallelRepo(t)
+	h := hub.New(hub.Deps{
+		Store: db, Workspace: gitws.New(), StateDir: t.TempDir(),
+		Specs: append(hubtest.Adapters(), manifest.Adapter{Name: claude.Name, Policies: claude.Policies()}),
+		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+			if name == claude.Name {
+				return claude.New(cli)
+			}
+			return fake.New(fake.Config{}), nil
+		},
+		BrokerFactory: func(c workflows.Catalog, a tools.Auditor, _ tasks.Task) *tools.Broker {
+			runner := &mailtool.Runner{
+				Secrets: func(string) (string, error) { return "test", nil },
+				Dial: func(context.Context, string) (net.Conn, error) {
+					client, server := net.Pipe()
+					go receiveReplyMail(t, server, mailBody)
+					return client, nil
+				},
+			}
+			return tools.New(c, map[string]tools.Runner{"mail": runner}, a)
+		},
+	})
+	config := fmt.Appendf(nil, `{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},
+		"profiles":{"writer":{"adapter":"claude","access":"read_only"},"reader":{"adapter":"fake","access":"read_only"}},
+		"tools":[{"name":"mail","kind":"mail","address":"team@example.com","server":"localhost:465","credential":"secret:test","recipients":["ana@example.com"],"effect":false}],
+		"workflows":{
+			"send":{"projects":["repo"],"steps":[
+				{"id":"write","type":"agent","profile":"writer","prompt":"Write a reply."},
+				{"id":"send","type":"action","action":"mail","approval":"never","with":{
+					"to":{"value":"ana@example.com"},"subject":{"value":"Update"},"body":{"from":"write"}}}]},
+			"followup":{"projects":["repo"],"inputs":{"text":{"type":"string","max_bytes":300}},
+				"steps":[{"id":"read","type":"agent","profile":"reader"}]}},
+		"triggers":{"after_mail":{"source":"workflow","project":"repo","after":"send",
+			"target":{"workflow":"followup","inputs":{"text":"{{.result}} / {{.reason}}"}}}}}`, root)
+	if _, err := h.Publish(t.Context(), config, "none", true); err != nil {
+		t.Fatal(err)
+	}
+	hubtest.StartHub(t, h)
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "send", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := hubtest.WaitForStatus(t, db, task.ID, tasks.Succeeded)
+	if done.Reason != "" {
+		t.Fatalf("successful task reason = %q", done.Reason)
+	}
+	select {
+	case got := <-mailBody:
+		if got != reply {
+			t.Fatalf("mail body = %q, want %q", got, reply)
+		}
+	case <-time.After(hubtest.Wait):
+		t.Fatal("mail did not arrive")
+	}
+	var followup tasks.Task
+	deadline := time.Now().Add(hubtest.Wait)
+	for followup.ID == "" && time.Now().Before(deadline) {
+		hubtest.PollTimes(t, h, 1)
+		items, err := db.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			if item.Workflow == "followup" {
+				followup = item
+				break
+			}
+		}
+		if followup.ID == "" {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if followup.ID == "" {
+		t.Fatal("workflow trigger did not start a follow-up")
+	}
+	var inputs map[string]string
+	if err := json.Unmarshal(followup.Inputs, &inputs); err != nil || inputs["text"] != reply+" / " {
+		t.Fatalf("trigger inputs = %s, %v", followup.Inputs, err)
+	}
+	next := hubtest.WaitForStatus(t, db, followup.ID, tasks.Succeeded)
+	if next.Reason != "" || next.Delivery != nil {
+		t.Fatalf("unchanged task reason = %q, delivery = %+v", next.Reason, next.Delivery)
+	}
+	events, err := db.Events(t.Context(), task.ID, tasks.StepCompleted)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("audit events = %+v, %v", events, err)
+	}
+	var recorded workflows.StepEvidence
+	if err := json.Unmarshal(events[0].Data, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if want := reply + "\n[claude] result: success\n[status] exit status 0"; recorded.Output != want {
+		t.Fatalf("audit output = %q, want %q", recorded.Output, want)
+	}
+}
+
+func receiveReplyMail(t *testing.T, conn net.Conn, body chan<- string) {
+	t.Helper()
+	defer func() { _ = conn.Close() }()
+	defer close(body)
+	server := textproto.NewConn(conn)
+	_ = server.PrintfLine("220 localhost")
+	for {
+		line, err := server.ReadLine()
+		if err != nil {
+			return
+		}
+		switch verb, _, _ := strings.Cut(line, " "); verb {
+		case "EHLO":
+			_ = server.PrintfLine("250-localhost\r\n250 AUTH PLAIN")
+		case "AUTH":
+			_ = server.PrintfLine("235 ok")
+		case "DATA":
+			_ = server.PrintfLine("354 go")
+			message, err := mail.ReadMessage(server.DotReader())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			text, err := io.ReadAll(quotedprintable.NewReader(message.Body))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			body <- strings.TrimSuffix(string(text), "\n")
+			_ = server.PrintfLine("250 ok")
+		case "QUIT":
+			_ = server.PrintfLine("221 bye")
+			return
+		default:
+			_ = server.PrintfLine("250 ok")
+		}
 	}
 }

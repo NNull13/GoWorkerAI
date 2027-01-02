@@ -149,7 +149,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	res.Message = process.Clip(strings.TrimSpace(p.message), process.TailLimit)
 	res.SessionID = p.session
 	res.Usage = p.usage
-	res.Output = summary(p, errs, o.Status())
+	res.Output = summary(res.Message, p, errs, o.Status())
 	res.Failure = process.Clip(p.failure, 300)
 	if p.turnLimit && step.MaxTurns > 0 {
 		return res, fmt.Errorf("turn limit reached (%d)", step.MaxTurns)
@@ -218,10 +218,10 @@ func writeMCPConfig(step agents.Step) (string, error) {
 	return path, nil
 }
 
-func summary(p *parser, errs, status string) string {
+func summary(message string, p *parser, errs, status string) string {
 	var b strings.Builder
-	if m := strings.TrimSpace(p.message); m != "" {
-		b.WriteString(process.Clip(m, process.TailLimit) + "\n")
+	if message != "" {
+		b.WriteString(message + "\n")
 	}
 	b.WriteString("[claude] " + p.status() + "\n")
 	if errs = strings.TrimSpace(errs); errs != "" && !p.ok() {

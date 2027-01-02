@@ -14,7 +14,7 @@ import (
 )
 
 // Recorder keeps in Last the full text of the agent's last message. Adapters
-// bound Result.Output to a few KiB, which would cut a handoff.
+// bound Result.Message to a few KiB, which would cut a handoff.
 type Recorder struct {
 	agents.Agent
 	Last string

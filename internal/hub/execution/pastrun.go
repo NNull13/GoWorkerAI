@@ -35,7 +35,7 @@ func (h *Runner) restore(ctx context.Context, id string, workflow workflows.Work
 	past := &pastRun{hub: h, workflow: workflow,
 		evidence: evidence.Results{Latest: make(map[string]workflows.StepEvidence), Taken: make(workflows.Taken)}}
 	for _, event := range events {
-		if err := past.observe(ctx, event); err != nil {
+		if err := past.observe(ctx, id, event); err != nil {
 			return nil, err
 		}
 	}
@@ -43,7 +43,7 @@ func (h *Runner) restore(ctx context.Context, id string, workflow workflows.Work
 }
 
 // observe applies the next event of the task.
-func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
+func (p *pastRun) observe(ctx context.Context, id string, event tasks.Event) error {
 	switch event.Kind {
 	case tasks.CoordinatorWoken, tasks.EventKind(tasks.Waiting):
 		p.evidence.Round.Observe(event)
@@ -69,6 +69,13 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 		var step workflows.StepEvidence
 		if err := json.Unmarshal(event.Data, &step); err != nil {
 			return err
+		}
+		if step.Output != "" && event.Kind != tasks.CheckFailed && event.Step >= 0 && event.Step < len(p.workflow.Steps) {
+			kind := p.workflow.Steps[event.Step].Kind
+			history := evidence.History{Store: p.hub.Store}
+			if err := history.RecoverReply(ctx, id, event, kind, &step); err != nil {
+				return err
+			}
 		}
 		p.evidence.Add(step)
 		p.evidence.Started, p.evidence.StartedWith, p.evidence.Permit = "", nil, nil

@@ -356,6 +356,9 @@ func TestOddAnswers(t *testing.T) {
 			case err != nil:
 				t.Fatalf("err = %v", err)
 			}
+			if tt.stderr != "" && !strings.Contains(res.Output, strings.TrimSpace(tt.stderr)) {
+				t.Fatalf("missing stderr in %q", res.Output)
+			}
 			if res.Message != tt.message || res.Usage != tt.usage || (tt.wantIs == nil && tt.wantText == "" && res.ExitCode != tt.exit) {
 				t.Fatalf("exit %d message %q usage %+v, want %d %q %+v", res.ExitCode, res.Message, res.Usage, tt.exit, tt.message, tt.usage)
 			}

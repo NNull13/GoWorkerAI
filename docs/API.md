@@ -131,7 +131,7 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 - `snapshot` is the digest of the workspace base commit and captured diff at the gate.
 - `risk` is the risk gate's report on the change, when there is one.
 - `action` is the action that the approval is for, when there is one. A correction does not change the subject: it is in the `data` of the `approval_approved` event.
-- `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the state-relative diff path in `report`, the state-relative log path in `log` (slash-separated, such as `artifacts/t_0001/implement.log`), an optional bounded `output` excerpt, and `handoff`, present and true when `output` is the step's validated typed handoff.
+- `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the state-relative diff path in `report`, the state-relative log path in `log` (slash-separated, such as `artifacts/t_0001/implement.log`), an optional bounded `output` excerpt, and `handoff`, present and true when `output` is the step's validated typed handoff. An untyped agent step or successful check can also carry `reply`, the bounded answer or standard output used by later steps.
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created. The branch is gone once the work was delivered into another one, unless it was kept.
 

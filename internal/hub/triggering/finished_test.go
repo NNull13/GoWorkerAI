@@ -307,3 +307,24 @@ func TestWorkflowTriggerWaitsForItsLimit(t *testing.T) {
 	f.now = f.now.Add(time.Hour)
 	f.want("notes", "t_0001 succeeded: one / done @ ", "t_0002 succeeded: two / done too @ goworker/t_0002")
 }
+
+func TestWorkflowTriggerReadsLegacyReplyAndSuccessReason(t *testing.T) {
+	const trigger = `"intake":{"source":"workflow","project":"repo","after":"build",
+		"target":{"workflow":"notes","inputs":{"text":"{{.result}} / {{.reason}}"}}}`
+	f := newChainFixture(t, trigger)
+	id := f.build("repo", `{}`, "")
+	ctx := t.Context()
+	task, err := f.db.Claim(ctx)
+	if err != nil || task.ID != id {
+		t.Fatalf("claim = %+v, %v", task, err)
+	}
+	completed := storage.StepCompletion{Evidence: []byte(`{"step":"work","output":"Done.\n[claude] result: success\n[status] exit status 0"}`)}
+	usage := storage.StepUsage{StepID: "work", Profile: "agent", Provider: "claude", StartedAt: f.now}
+	if err := f.db.Advance(ctx, id, task.AttemptID, completed, usage); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Finish(ctx, id, task.AttemptID, tasks.Succeeded, "no changes to deliver", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	f.want("notes", "Done. / ")
+}

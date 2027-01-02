@@ -882,7 +882,7 @@
   // branchWork says where the changes of a parallel branch are, as "waiting", "joined", "deleted" or
   // "kept", or is "" when it made none. Its Git branch goes away once the task ends well with them.
   function branchWork(task, parent) {
-    if (!branchOf(task) || task.status !== "succeeded" || task.reason || !parent) return "";
+    if (!branchOf(task) || task.status !== "succeeded" || !task.delivery?.branch || task.reason === "no changes to deliver" || !parent) return "";
     if (parent.status === "succeeded") return "deleted";
     return FINISHED.includes(parent.status) ? "kept" : parent.status === "waiting" ? "waiting" : "joined";
   }

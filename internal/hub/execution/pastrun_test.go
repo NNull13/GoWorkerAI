@@ -36,7 +36,7 @@ func TestCutStepOfAPastRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			past := &pastRun{workflow: flow, evidence: evidence.Results{Latest: map[string]workflows.StepEvidence{}, Taken: workflows.Taken{}}}
 			for _, event := range append([]tasks.Event{stopped}, tt.after...) {
-				if err := past.observe(t.Context(), event); err != nil {
+				if err := past.observe(t.Context(), "t_0001", event); err != nil {
 					t.Fatal(err)
 				}
 			}

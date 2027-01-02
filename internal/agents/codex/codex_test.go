@@ -65,6 +65,9 @@ func TestArgvAndPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustContain(t, res.Output, "done: fix the test")
+	if !strings.Contains(res.Output, "[codex] turn.completed\n[status] exit status 0") {
+		t.Fatalf("missing diagnostics in %q", res.Output)
+	}
 	if res.Message != "done: fix the test" || res.SessionID != "t1" || res.Usage != (agents.Usage{Known: true, TokensIn: 1, TokensOut: 1, CacheUnknown: true}) {
 		t.Fatalf("%+v", res)
 	}

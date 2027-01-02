@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
@@ -97,7 +98,10 @@ func (l *finishedLog) read(ctx context.Context, ended storage.FinishedTask) (fin
 		// Its own branch is gone.
 		result.Branch, result.Commit = delivery.Into, delivery.Commit
 	}
-	if result.Result, err = l.h.lastAnswer(ctx, task.ID); err != nil {
+	if task.Status == tasks.Succeeded {
+		result.Reason = ""
+	}
+	if result.Result, err = l.h.lastAnswer(ctx, task); err != nil {
 		return result, err
 	}
 	result.OwnChain, err = l.h.Store.LedTo(ctx, l.id, task.ID)
@@ -105,21 +109,17 @@ func (l *finishedLog) read(ctx context.Context, ended storage.FinishedTask) (fin
 }
 
 // lastAnswer returns what the last agent step of a task answered.
-func (h *Poller) lastAnswer(ctx context.Context, id string) (string, error) {
-	events, err := h.Store.Events(ctx, id, tasks.StepCompleted)
+func (h *Poller) lastAnswer(ctx context.Context, task tasks.Task) (string, error) {
+	revision, err := h.Store.Revision(ctx, task.Revision)
 	if err != nil {
 		return "", err
 	}
-	for _, event := range slices.Backward(events) {
-		var evidence workflows.StepEvidence
-		if err := json.Unmarshal(event.Data, &evidence); err != nil {
-			return "", fmt.Errorf("decode %s event: %w", event.Kind, err)
-		}
-		if evidence.Output != "" {
-			return evidence.Output, nil
-		}
+	catalog, err := h.Catalogs.Catalog(revision)
+	if err != nil {
+		return "", err
 	}
-	return "", nil
+	flow, _ := catalog.FindWorkflow(task.Workflow)
+	return (evidence.History{Store: h.Store}).LastAnswer(ctx, task, flow, false)
 }
 
 // titleOf names a task as the window does: its summary or the first line of

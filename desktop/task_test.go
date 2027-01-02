@@ -215,7 +215,7 @@ for (const [lang, waiting, ended, conflict, failed, heading] of [
     const { hidden, className, textContent } = $("task-reason");
     return hidden ? null : [className, textContent];
   };
-  const [part] = branches.map((one) => ({ ...one, status: "succeeded" }));
+  const part = { ...branches[0], status: "succeeded", reason: "", delivery: { branch: "goworker/a" } };
   const work = (name) => context.t("task.branch.work." + name, { branch: "goworker/a" });
   assert.deepEqual(line({ ...plan, reason: "waiting for workflow tasks a, b, c" }), ["task-note", context.t("failure.reason.send_waiting_branches")]);
   assert.deepEqual(line({ ...plan, status: "running", reason: "odd" }), ["task-reason", context.t("task.reason", { reason: "odd" })]);
@@ -225,6 +225,9 @@ for (const [lang, waiting, ended, conflict, failed, heading] of [
   }
   assert.match(work("kept"), /goworker\/a\.$/);
   assert.equal(line({ ...part, reason: "no changes to deliver" }, plan), null);
+  for (const status of ["waiting", "awaiting_approval", "succeeded", "failed", "cancelled"]) {
+    assert.equal(line({ ...part, delivery: null }, { ...plan, status }), null, status);
+  }
   assert.equal(line({ ...part, workflow: "implement" }, plan), null);
 }
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/task.js")

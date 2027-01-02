@@ -77,6 +77,7 @@ func (s *StepRun) command(ctx context.Context, command workflows.Command, name s
 		data.Output = checks.Excerpt(s.Runner.CheckBody(logRel), process.Clip(result.Output, process.OutputLimit))
 		return workflows.StepEvidence{}, &CheckError{StepEvidence: data, ExitCode: result.ExitCode}
 	}
+	data.Reply = &result.Message
 	return data, nil
 }
 
