@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/output"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -156,4 +159,32 @@ func (r *TaskRun) capture(ctx context.Context, data *workflows.StepEvidence) err
 	}
 	data.Snapshot, data.Report = snapshot, reportRel
 	return nil
+}
+
+// readOnlyWorkspace tells what changed since a read-only step began.
+type readOnlyWorkspace interface {
+	BeginReadOnly(ctx context.Context, project, path, artifacts, base, step string) error
+	CheckReadOnly(ctx context.Context, project, path, artifacts, base string) (step string, files []string, err error)
+}
+
+// checkReadOnly fails when the read-only step that ran last changed files. index
+// is the position of the task.
+func (r *TaskRun) checkReadOnly(ctx context.Context, index int) error {
+	ws, ok := r.Tree.Workspaces.(readOnlyWorkspace)
+	if !ok {
+		return nil
+	}
+	step, files, err := ws.CheckReadOnly(ctx, r.Tree.Project, r.Tree.Path, r.Tree.Artifacts, r.Tree.Base)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	r.output.RecordReason(ctx, step, index, output.ReasonReadOnlyChanged)
+	var names []string
+	for _, file := range files[:min(len(files), maxNamedFiles)] {
+		names = append(names, strconv.Quote(file))
+	}
+	if more := len(files) - len(names); more > 0 {
+		names = append(names, fmt.Sprintf("+%d", more))
+	}
+	return fmt.Errorf("%s: step %s changed files with read-only access: %s", output.ReasonReadOnlyChanged, step, strings.Join(names, ", "))
 }

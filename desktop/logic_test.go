@@ -431,6 +431,7 @@ events.set("p", [sent(9, "send", ["a", "b"], false)]);
 assert.deepEqual(logic.stoppedWith(plan, batches, open), [], "nobody waits, so nothing stops");
 assert.deepEqual(tasks.slice(0, 2).concat({parent_id: "p", source: "agent"}, {parent_id: "p", source: "recovery"}).map(logic.parentLink), ["launched", "part", "launched", "retry"]);
 for (const [reason, code, params] of [
+  ['read_only_changed: step review changed files with read-only access: "added", "tracked"', "read_only_changed", {step: "review", files: '"added", "tracked"'}],
   ["waiting for workflow tasks a, b", "send_waiting", {}], ["waiting to resume sending work", "send_paused", {}],
   ["sent_task_failed: 2 of 5 tasks failed (a, b)", "send_failed", {failed: "2", total: "5"}],
 ]) {

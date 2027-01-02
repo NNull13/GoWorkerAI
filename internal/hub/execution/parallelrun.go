@@ -27,8 +27,8 @@ type branchWorkspace interface {
 
 var errNoBranches = errors.New("workspace does not support parallel branches")
 
-// maxConflictFiles bounds the files that a conflict of branches names.
-const maxConflictFiles = 10
+// maxNamedFiles bounds the files that the reason of a failure names.
+const maxNamedFiles = 10
 
 // branchStart returns where the branches of this round of the step at position
 // index start, as far as it is recorded. last is the latest event that can
@@ -129,8 +129,8 @@ func (r *TaskRun) joinParallel(ctx context.Context, index int, children []tasks.
 	err = ws.Combine(ctx, r.Tree.Project, r.Tree.Path, journal, r.Tree.Base, works)
 	if conflict, ok := errors.AsType[*workspaces.WorkConflictError](err); ok {
 		files := conflict.Files
-		if more := len(files) - maxConflictFiles; more > 0 {
-			files = append(slices.Clone(files[:maxConflictFiles]), fmt.Sprintf("and %d more", more))
+		if more := len(files) - maxNamedFiles; more > 0 {
+			files = append(slices.Clone(files[:maxNamedFiles]), fmt.Sprintf("and %d more", more))
 		}
 		return fmt.Errorf("branch_conflict: %s and %s changed %s; the work of each branch stays on its own Git branch: %s",
 			names[conflict.First], names[conflict.Second], strings.Join(files, ", "), strings.Join(kept, ", "))
