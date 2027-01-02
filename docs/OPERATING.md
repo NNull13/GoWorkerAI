@@ -16,7 +16,7 @@ How to follow a task from submission to delivery in the terminal. If you have no
 | Know why a task failed | `goworker report TASK` |
 | Stop starting work, and go on | `goworker pause`, `goworker resume` |
 
-The workflow and its inputs, here `implement` and `task`, are those of the [starter team](../README.md#ready-made-teams). The rest of this page explains each step. `goworker help --agent` prints a condensed copy for an agent, and `goworker mcp` sends the same text to its clients.
+The workflow and its inputs, here `implement` and `task`, are those of the [starter team](../README.md#ready-made-teams). The rest of this page explains each step. `goworker help --agent` prints a condensed copy for an agent, `goworker guide` a [guide](../client/guide/AGENT_GUIDE.md) for one that starts from nothing, and `goworker mcp` sends the same text to its clients.
 
 On a terminal the commands answer with text and name the command to run next. Into a pipe or a file, or with `--json` at the end, they print JSON, one value per line. A program should always add `--json`. `diff`, `logs`, `version` and `token create` print the same everywhere.
 

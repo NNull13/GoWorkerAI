@@ -1413,7 +1413,7 @@ kbd {
 .settings-group h3 { font-size: var(--t-m); font-weight: 660; color: var(--text); }
 .settings-form { display: grid; gap: 10px; }
 .settings-body .settings-form { gap: var(--s-3); min-width: 0; }
-.settings-body :is(.field-error, #autonomy-reason-hint):empty { display: none; }
+.settings-body :is(.field-error, #autonomy-reason-hint, #guide-status):empty { display: none; }
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-1) var(--s-3); }
 .settings-group dt { color: var(--muted); font-size: var(--t-s); }
 .settings-group dd { min-width: 0; font-size: var(--t-s); }

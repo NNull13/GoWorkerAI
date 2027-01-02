@@ -17,6 +17,7 @@ function paletteCommands() {
     ...tabNames.map((name) => command("palette.go", "go", $("tab-" + name).textContent.trim(), "", () => { setTab(name); $("tab-" + name).focus(); })),
     command("palette.go", "go", t("notices.title"), "I", openNotices),
     command("palette.go", "go", t("settings.title"), "", openSettings),
+    command("palette.go", "go", t("guide.copy"), "", () => { openSettings(); $("guide-copy").focus(); }),
     command("palette.go", "go", t("shortcuts.title"), "?", openShortcuts),
     ...Object.keys(currentConfig?.workflows ?? {}).map((name) => command("palette.flows", "decision", name, t("palette.edit"), () => { setTab("workflows"); openWorkflowEditor(name); })),
     ...tasks.filter((task) => !waiting(task)).map((task) => command("palette.tasks", "check", taskTitle(task), label(GoWorkerLogic.taskStatus(task)), () => openTask(task.id))),

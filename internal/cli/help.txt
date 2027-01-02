@@ -58,6 +58,7 @@ When something goes wrong
   storage          Show the disk use, or delete old run data
 
 Automation and other programs
+  guide            Print a guide to paste in the chat of your AI agent
   secrets          List or set the keys that the tools of agents use
   tools            Write, check and turn on tools made of code
   triggers         Add, change, try, start, pause or fire automatic triggers

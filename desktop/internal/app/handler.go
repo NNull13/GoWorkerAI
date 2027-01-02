@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/client/guide"
 )
 
 // A snapshot holds current state. Event history is served by the feed.
@@ -202,6 +203,8 @@ type Native struct {
 	ChooseFolders func() ([]string, error)
 	// ChooseFile asks where to save a file with a suggested name. It returns "" when the person cancels.
 	ChooseFile func(name string) (string, error)
+	// Install says where GoWorkerAI is on this computer, for the guide that agents get.
+	Install func() guide.Install
 }
 
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
@@ -210,6 +213,7 @@ func NewAssetHandler(assets http.Handler, data backend, native Native) http.Hand
 	handleProjects(mux, native.ChooseFolders)
 	handleClone(mux)
 	handleFiles(mux, native.ChooseFile)
+	handleGuide(mux, native)
 	handleConfig(mux, data)
 	handleTaskViews(mux, data, native.CopyText)
 	handleApprovals(mux, data)

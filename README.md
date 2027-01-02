@@ -120,6 +120,8 @@ goworker deliver TASK                  # merges the finished work into your bran
 
 `PROJECT` is the name that `init` prints, and `TASK` the ID that `submit` prints. For a big goal, submit `{"goal": "..."}` to `big-goal`. `goworker doctor` checks that your agent tools are ready.
 
+**With your agent.** In the window, **Settings**, **Copy the guide for your agent** copies a [page](client/guide/AGENT_GUIDE.md) to paste in the chat of Claude Code, Codex or another agent, and `goworker guide` prints it. With it your agent sets up the team, asks for work and reads the results. What needs your approval still waits for you.
+
 Everything that the window sets up has a command too, such as `goworker team add`, `goworker workflows add` and `goworker connections add`. See [Changing it from the terminal](docs/CONFIGURATION.md#changing-it-from-the-terminal).
 
 [Operating GoWorkerAI](docs/OPERATING.md) covers the rest: following tasks, asking for changes, pauses and recovery.

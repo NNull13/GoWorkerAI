@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/client/guide"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agentmcp"
 	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 	"github.com/NNull13/GoWorkerAI/v2/internal/eval"
@@ -82,6 +83,16 @@ func run(ctx context.Context, args []string) error {
 	stateDir, err := filepath.Abs(*state)
 	if err != nil {
 		return err
+	}
+	if args[0] == "guide" {
+		if len(args) != 1 {
+			return usage(cli.Usage("guide"))
+		}
+		program, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("locate goworker: %w", err)
+		}
+		return printHelp(guide.Text(guide.Install{Program: program, StateDir: stateDir}))
 	}
 	if args[0] == "serve" {
 		if len(args) != 1 {

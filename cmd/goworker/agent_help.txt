@@ -116,5 +116,5 @@ EXIT CODES
   12 interrupted, 13 rejected; wait ends 14 on timeout. Full table: README.md, section Exit codes.
 
 MORE
-  goworker help --agent prints this text. Per command usage: goworker COMMAND -h
-  References: docs/API.md, docs/CONFIGURATION.md, docs/SECURITY.md.
+  goworker guide prints the longer guide, for an agent that starts from nothing.
+  goworker COMMAND -h has the usage of a command. References: docs/API.md, docs/CONFIGURATION.md, docs/SECURITY.md.

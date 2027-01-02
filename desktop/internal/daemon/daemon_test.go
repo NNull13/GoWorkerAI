@@ -176,6 +176,35 @@ func TestEnsureKeepsTheDaemonOfAnAppImage(t *testing.T) {
 	}
 }
 
+func TestInstall(t *testing.T) {
+	program := func(t *testing.T, dir string) string {
+		t.Helper()
+		path := filepath.Join(dir, "goworker")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	t.Setenv("PATH", t.TempDir())
+	state, app := t.TempDir(), t.TempDir()
+	launcher := Launcher{stateDir: state, exeDir: app}
+	check := func(name, want string) {
+		t.Helper()
+		if got := launcher.Install(); got.Program != want || got.StateDir != state {
+			t.Errorf("%s: %+v, want the program %q", name, got, want)
+		}
+	}
+	check("no program", "")
+	beside := program(t, app)
+	check("next to the app", beside)
+	t.Setenv("APPDIR", app)
+	check("inside an image, with no copy yet", "")
+	check("inside an image, with its copy", program(t, filepath.Join(state, "bin")))
+}
+
 func TestPassing(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

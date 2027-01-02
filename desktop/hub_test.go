@@ -85,7 +85,7 @@ const ordered = (markup, ...parts) => {
 };
 ordered(drawer, 'id="settings-close"', 'id="settings-daemon"', 'id="settings-daemon-error"', 'id="resume-button"',
   'data-i18n="settings.connection_details"', 'id="snapshot-time"', 'id="settings-copy-revision"',
-  'data-lang="en"', 'data-lang="es"', 'id="projects-add"', 'id="commands-form"',
+  'id="guide-copy"', 'id="guide-status" class="cockpit-note" role="status"', 'data-lang="en"', 'data-lang="es"', 'id="projects-add"', 'id="commands-form"',
   'id="notify-approval"', 'id="notify-failure"', 'id="notify-pause"', 'id="notify-mission"',
   'id="autonomy-reason"', 'id="autonomy-toggle-button"', 'id="webhooks-state"', 'id="webhooks-form"',
   'id="setup-export"', 'id="setup-file"');
@@ -106,4 +106,33 @@ assert.match(css, /\.settings-drawer :is\(button, summary,[^\n]+\{ min-height: v
 assert.match(css, /@media \(max-width: 519px\) \{\s*\.settings-drawer \{ --settings-target: 44px; width: 100vw/);
 assert.match(css, /\.settings-body \.toggle-row:has\(:focus-visible\) \{ outline: 2px solid var\(--accent\)/);
 `, "index.html", "style.css")
+}
+
+// The system copies the guide, and the page does it where there is no system clipboard.
+func TestCopyGuide(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context, $} = makeWindow();
+vm.runInContext("let connectionError = null, currentSnapshot = {};", context);
+const post = () => "POST";
+let system = true, browser = true, copied = [];
+Object.assign(context, {
+  post,
+  request: async (url, options) => {
+    if (url === "./guide" && !options) return {text: "the guide"};
+    assert.deepEqual([url, options], ["./guide/copy", "POST"]);
+    if (!system) throw new Error("no clipboard");
+  },
+  navigator: {clipboard: {writeText: async (text) => { if (!browser) throw new Error("denied"); copied.push(text); }}},
+});
+load(context, process.argv[1]);
+const copy = async () => { await vm.runInContext("copyGuide()", context); return [$("guide-status").textContent, copied.splice(0)]; };
+(async () => {
+  assert.deepEqual(await copy(), ["guide.copied", []]);
+  system = false;
+  assert.deepEqual(await copy(), ["guide.copied", ["the guide"]]);
+  browser = false;
+  assert.deepEqual(await copy(), ["guide.copy_failed", []]);
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "app/views/hub.js")
 }

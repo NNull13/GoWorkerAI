@@ -542,6 +542,7 @@ func TestCLIUsageOutput(t *testing.T) {
 		{"mcp", []string{"mcp", "extra"}},
 		{"agent", []string{"agent"}},
 		{"help", []string{"help", "--agents"}},
+		{"guide", []string{"guide", "extra"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			want := cli.Usage(tt.name)

@@ -51,6 +51,7 @@ func main() {
 			return desktopApp.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).PromptForSingleSelection()
 		},
 	}
+	native.Install = starter.Install
 	desktopApp = application.New(application.Options{
 		Name:     "GoWorkerAI",
 		Services: system.services(),

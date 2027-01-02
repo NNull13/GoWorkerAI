@@ -7,7 +7,38 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/client/guide"
 )
+
+func TestGuide(t *testing.T) {
+	t.Parallel()
+	copied := ""
+	native := Native{
+		CopyText: func(text string) bool { copied = text; return true },
+		Install:  func() guide.Install { return guide.Install{Program: "/opt/goworker"} },
+	}
+	for _, tt := range []struct {
+		name, method, path string
+		native             Native
+		wantStatus         int
+		want               string
+	}{
+		{"read", http.MethodGet, "/guide", native, http.StatusOK, "`/opt/goworker`"},
+		{"nothing known of the computer", http.MethodGet, "/guide", Native{}, http.StatusOK, "## What it is"},
+		{"copy", http.MethodPost, "/guide/copy", native, http.StatusOK, `"copied":true`},
+		{"no clipboard", http.MethodPost, "/guide/copy", Native{}, http.StatusInternalServerError, "CLIPBOARD_UNAVAILABLE"},
+	} {
+		w := httptest.NewRecorder()
+		NewAssetHandler(http.NotFoundHandler(), nil, tt.native).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, http.NoBody))
+		if w.Code != tt.wantStatus || !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("%s: %d %s, want %d with %q", tt.name, w.Code, w.Body, tt.wantStatus, tt.want)
+		}
+	}
+	if want := guide.Text(native.Install()); copied != want {
+		t.Errorf("copied %q, want the guide", copied)
+	}
+}
 
 func TestSaveFile(t *testing.T) {
 	t.Parallel()

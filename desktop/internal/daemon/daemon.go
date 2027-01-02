@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/client/guide"
 )
 
 const (
@@ -130,6 +131,20 @@ func (l Launcher) find() (string, error) {
 		return "", errNoBinary
 	}
 	return path, nil
+}
+
+// Install says where the goworker command and the state directory are, for an
+// agent that uses them from a terminal. It names no program when there is none,
+// or when the only one goes away with the window.
+func (l Launcher) Install() guide.Install {
+	program, err := l.find()
+	if err == nil && passing(program, os.Getenv("APPDIR")) {
+		program, err = exec.LookPath(filepath.Join(l.stateDir, "bin", "goworker"))
+	}
+	if err != nil {
+		program = ""
+	}
+	return guide.Install{Program: program, StateDir: l.stateDir}
 }
 
 // passing reports whether the file at path goes away when the app closes or the

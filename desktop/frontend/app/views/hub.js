@@ -147,7 +147,21 @@ function openSettings() {
   if (dialog.open) return;
   openCommandSettings();
   openWebhookSettings();
+  $("guide-status").textContent = "";
+  $("guide-copy").onclick = copyGuide;
   dialog.showModal();
+}
+
+// copyGuide copies the page that teaches another agent to use GoWorkerAI. A build for the browser
+// has no clipboard of the system, so there the page does it.
+async function copyGuide() {
+  let done = "guide.copied";
+  try {
+    await request("./guide/copy", post()).catch(async () => navigator.clipboard.writeText((await request("./guide")).text));
+  } catch {
+    done = "guide.copy_failed";
+  }
+  $("guide-status").textContent = t(done);
 }
 
 // The usage panel shows member and workflow totals for the last seven days.

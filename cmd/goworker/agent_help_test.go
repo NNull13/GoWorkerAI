@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/client/guide"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agentmcp"
 	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 	"github.com/NNull13/GoWorkerAI/v2/internal/eval"
@@ -40,6 +41,17 @@ func TestUsageLinesAgree(t *testing.T) {
 		if got := cli.Usage(command); got != want {
 			t.Errorf("usage of %s = %q in the CLI and %q in its package", command, got, want)
 		}
+	}
+}
+
+func TestGuideKnowsTheComputer(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := cliSuccess(t, "--state-dir", dir, "guide")
+	if stderr != "" || !strings.HasPrefix(stdout, "# GoWorkerAI") || !strings.Contains(stdout, "--state-dir "+dir+" status") || !strings.Contains(stdout, "GoWorkerAI is installed") {
+		t.Fatalf("guide: stdout = %q, stderr = %q", stdout, stderr)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("guide wrote in the state directory: %v, %v", entries, err)
 	}
 }
 
@@ -78,6 +90,7 @@ func TestOperatingTextsStayShort(t *testing.T) {
 	}{
 		{"docs/OPERATING.md", readDoc(t, operatingDoc), 150},
 		{"help --agent", agentHelp, 120},
+		{"the guide", guide.Text(guide.Install{}), 270},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -144,6 +157,7 @@ func TestOperatingTextsNameRealCommands(t *testing.T) {
 	}{
 		{"docs/OPERATING.md", readDoc(t, operatingDoc), true, 10},
 		{"help --agent", agentHelp, false, 10},
+		{"the guide", guide.Text(guide.Install{}), true, 50},
 		{"README.md", readDoc(t, readmeDoc), true, 15},
 		{"desktop/README.md", readDoc(t, "../../desktop/README.md"), true, 1},
 		{"examples/README.md", readDoc(t, "../../examples/README.md"), true, 4},
