@@ -194,7 +194,7 @@ func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event))
 		return res, errors.New("antigravity: log path is required")
 	}
 	if runtime.GOOS == "linux" {
-		command, err := linuxArgv(ctx, s, ws, home, exe)
+		command, err := linuxArgv(ctx, bubblewrap, s, ws, home, exe)
 		if err != nil {
 			return res, err
 		}

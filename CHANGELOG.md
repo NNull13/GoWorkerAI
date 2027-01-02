@@ -37,6 +37,7 @@
 - **A failed check says what went wrong.** The window shows the first line of the output that explains it, such as `./greet.go:7:6: Bye redeclared in this block`. A task that only has actions no longer shows an empty **What changed**.
 - **Only the words of the agent are passed on.** Mails, webhooks, other workflows and later steps no longer get internal lines such as `[codex] turn.completed`. A task that ends well has no reason, in place of "no changes to deliver".
 - **The log of a task keeps its events when many agents work at once.** They were lost when the database was busy for five seconds. Each write is now faster as the history grows, and if something is left out the log says how much.
+- **Antigravity runs commands again on Linux.** `agy` 1.6.7 reads `/proc/self/exe` before each command, and its sandbox had no `/proc`, so every command failed. Now the sandbox has a new `/proc` that shows only its own processes or, where the system refuses that, as in most containers, only a link to `agy`.
 
 ## 2.0.0 - 2026-12-27
 

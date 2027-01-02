@@ -21,28 +21,51 @@ const (
 	linuxState = "/data/state"
 )
 
-func linuxArgv(ctx context.Context, s agents.Step, workspace, home, exe string) ([]string, error) {
+// errProcMount means that the host does not let Bubblewrap mount a new /proc.
+var errProcMount = errors.New("cannot mount a new /proc")
+
+// linuxArgv returns the agy command inside a sandbox that passed its probe.
+// Only a host that refuses to mount a new /proc gets the fixed link instead.
+func linuxArgv(ctx context.Context, bwrap string, s agents.Step, workspace, home, exe string) ([]string, error) {
 	cli, err := cliArgs(s, exe)
 	if err != nil {
 		return nil, err
 	}
-	sandbox, err := linuxSandbox(s, workspace, home, exe)
-	if err != nil {
-		return nil, err
+	sandbox, err := probedLinuxSandbox(ctx, bwrap, s, workspace, home, exe, true)
+	if errors.Is(err, errProcMount) {
+		sandbox, err = probedLinuxSandbox(ctx, bwrap, s, workspace, home, exe, false)
 	}
-	if err := probeLinuxSandbox(ctx, sandbox, workspace, s.Access, s.DenyRead); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return append(sandbox, cli...), nil
 }
 
+func probedLinuxSandbox(ctx context.Context, bwrap string, s agents.Step, workspace, home, exe string, newProc bool) ([]string, error) {
+	mounts, err := linuxSandbox(s, workspace, home, exe, newProc)
+	if err != nil {
+		return nil, err
+	}
+	sandbox := append([]string{bwrap}, mounts...)
+	if err := probeLinuxSandbox(ctx, sandbox, s, workspace, exe, newProc); err != nil {
+		return nil, err
+	}
+	return sandbox, nil
+}
+
 func overlaps(path, root string) bool { return inside(path, root) || inside(root, path) }
 
-func linuxSandbox(s agents.Step, workspace, home, exe string) ([]string, error) {
-	// A host procfs bind can expose magic links to processes outside the PID
-	// namespace. A fresh procfs mount is also unavailable on some daemon hosts.
-	args := []string{bubblewrap, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--die-with-parent",
+// linuxSandbox returns the Bubblewrap arguments up to the command to run.
+func linuxSandbox(s agents.Step, workspace, home, exe string, newProc bool) ([]string, error) {
+	args := []string{"--unshare-user", "--unshare-pid", "--unshare-ipc", "--die-with-parent",
 		"--new-session", "--tmpfs", "/tmp", "--dir", home, "--setenv", "HOME", home}
+	// agy reads /proc/self/exe before each command. Never bind the host /proc:
+	// its magic links reach processes outside the PID namespace.
+	if newProc {
+		args = append(args, "--proc", "/proc")
+	} else {
+		args = append(args, "--symlink", exe, "/proc/self/exe")
+	}
 	if s.Access == workflows.AccessEditAndRun {
 		args = append(args, "--dev", "/dev")
 	} else {
@@ -166,19 +189,46 @@ func checkLinuxMount(path string, denied []string) error {
 	return nil
 }
 
-func probeLinuxSandbox(ctx context.Context, sandbox []string, workspace, access string, denied []string) error {
+// probeLinuxSandbox checks the mounts from inside the sandbox. Its script uses
+// only what sh has built in, because with the fixed link some systems refuse to
+// run their basic commands. It returns errProcMount when Bubblewrap cannot
+// mount a new /proc.
+func probeLinuxSandbox(ctx context.Context, sandbox []string, s agents.Step, workspace, exe string, newProc bool) error {
 	writable := "no"
-	if access == workflows.AccessEdit || access == workflows.AccessEditAndRun {
+	if s.Access == workflows.AccessEdit || s.Access == workflows.AccessEditAndRun {
 		writable = "yes"
+	}
+	procMode := "link"
+	if newProc {
+		procMode = "new"
 	}
 	const probe = `
 [ -d /etc ] && [ ! -w /etc ] || { echo '/etc is missing or writable' >&2; exit 1; }
-[ ! -e /proc/self ] || { echo '/proc is visible' >&2; exit 1; }
+if [ "$3" = new ]; then
+    # Only the init process of Bubblewrap and this shell run in here.
+    [ /proc/self -ef "/proc/$$" ] || { echo 'outside /proc is visible' >&2; exit 1; }
+    for entry in /proc/[0-9]*; do
+        case "$entry" in
+            /proc/1|"/proc/$$") ;;
+            *) echo "outside process is visible: $entry" >&2; exit 1 ;;
+        esac
+    done
+else
+    [ -L /proc/self/exe ] && [ /proc/self/exe -ef "$4" ] ||
+        { echo '/proc/self/exe does not link to the agent' >&2; exit 1; }
+    for entry in /proc/* /proc/.[!.]* /proc/..?* /proc/self/* /proc/self/.[!.]* /proc/self/..?*; do
+        case "$entry" in /proc/self|/proc/self/exe) continue ;; esac
+        if [ -e "$entry" ] || [ -L "$entry" ]; then
+            echo "/proc shows more than the link: $entry" >&2
+            exit 1
+        fi
+    done
+fi
 [ -r "$1" ] || { echo 'workspace is unreadable' >&2; exit 1; }
 if [ -w "$1" ]; then actual=yes; else actual=no; fi
 [ "$actual" = "$2" ] || { echo 'workspace write permissions do not match the policy' >&2; exit 1; }
 workspace=$1
-shift 2
+shift 4
 for private do
     case "$workspace" in
         "${private%/}/"*)
@@ -207,8 +257,8 @@ for private do
     esac
 done
 `
-	command := append(slices.Clone(sandbox), "/bin/sh", "-c", probe, "antigravity-probe", workspace, writable)
-	for _, path := range denied {
+	command := append(slices.Clone(sandbox), "/bin/sh", "-c", probe, "antigravity-probe", workspace, writable, procMode, exe)
+	for _, path := range s.DenyRead {
 		if !inside(workspace, path) {
 			command = append(command, filepath.Clean(path))
 		}
@@ -226,6 +276,9 @@ done
 		return fmt.Errorf("antigravity: sandbox probe failed (ensure %s is installed and user namespaces work for the daemon user): %w %s", bubblewrap, err, strings.TrimSpace(stderr))
 	}
 	if outcome.ExitCode() != 0 {
+		if newProc && strings.HasPrefix(stderr, "bwrap: Can't mount proc on ") {
+			return fmt.Errorf("antigravity: %w: %s", errProcMount, strings.TrimSpace(stderr))
+		}
 		return fmt.Errorf("antigravity: sandbox probe failed (verify bubblewrap and user namespaces from the daemon environment): %s: %s", outcome.Status(), strings.TrimSpace(stderr))
 	}
 	return nil
