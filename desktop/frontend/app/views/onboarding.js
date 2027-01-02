@@ -117,6 +117,14 @@ function renderOnboardingWorkflows(team) {
   if (focused?.startsWith("onboarding-workflow-")) document.getElementById(focused)?.focus();
 }
 
+function onboardingCopy({ id, command }) {
+  const button = element("button", "text-button", t("onboarding.provider.copy"));
+  button.type = "button";
+  button.setAttribute("aria-label", t("onboarding.provider.copy_label", { tool: onboardingProviderName(id) }));
+  button.addEventListener("click", () => void copyText(command, button));
+  return button;
+}
+
 function renderOnboardingTeam() {
   const empty = onboardingStart === "empty";
   $("onboarding-sample-details").hidden = empty;
@@ -135,10 +143,12 @@ function renderOnboardingTeam() {
     list.replaceChildren(...(ready ? [element("li", "tone-green", t("onboarding.providers_ready", { tools: joinNames(choices.map(({ id }) => onboardingProviderName(id))) }))] : choices.map((choice) => {
       const item = element("li", tones[choice.state] ?? "");
       item.append(element("strong", "", onboardingProviderName(choice.id)), element("span", "", t(`onboarding.provider.${choice.state}`)));
-      if (choice.loginCommand) item.append(element("code", "", choice.loginCommand));
+      if (choice.command) item.append(element("code", "", choice.command), onboardingCopy(choice));
       return item;
     })));
   }
+
+  $("onboarding-providers-next").hidden = onboardingProvidersLoading || Boolean(onboardingProvidersError) || GoWorkerLogic.usableProviders(choices).length > 0;
 
   const team = onboardingTeam();
   renderOnboardingMembers(team, choices);

@@ -786,7 +786,9 @@ for (const [name, rows, states, team] of [
   assert.equal(proposed.designer, proposed.implementer, name);
 }
 assert.deepEqual(logic.providerChoices(null).map((choice) => choice.state), ["missing", "missing", "missing"]);
-assert.equal(logic.providerChoices(report({codex: "signed_out"}))[0].loginCommand, "codex login");
+assert.equal(logic.providerChoices(report({codex: "signed_out"}))[0].command, "codex login");
+assert.equal(logic.providerChoices(report({codex: "signed_in"}))[0].command, "");
+for (const { command } of logic.providerChoices(null)) assert.match(command, /^curl -fsSL https:\/\/\S+\/install\.sh \| (ba)?sh$/, "how to install it");
 const two = logic.providerChoices(report({codex: "signed_in", claude: "signed_in"}));
 const chosen = (...members) => logic.proposeTeam(two, members.map(([role, provider]) => ({role, provider}))).map(({provider}) => provider);
 assert.deepEqual(chosen(["implementer", "claude"], ["reviewer"], ["coordinator"]), ["claude", "codex", "codex"]);

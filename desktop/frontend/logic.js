@@ -2438,8 +2438,16 @@
   const AGENT_PROVIDERS = ["codex", "claude", "antigravity"];
   const SIMULATED_PROVIDER = "fake";
 
+  // The command of each maker that installs its CLI on macOS and Linux.
+  const INSTALL_COMMANDS = {
+    claude: "curl -fsSL https://claude.ai/install.sh | bash",
+    codex: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    antigravity: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+  };
+
   // providerChoices reads GET /providers into one row per agent CLI, in a fixed
-  // order. "unchecked" is an installed CLI whose sign-in could not be checked.
+  // order. "unchecked" is an installed CLI whose sign-in could not be checked. command
+  // is what the person runs to get a CLI that is not ready.
   function providerChoices(report) {
     return AGENT_PROVIDERS.map((id) => {
       const row = (report?.providers ?? []).find((provider) => provider.id === id);
@@ -2447,7 +2455,8 @@
       if (row?.installed) {
         state = { signed_in: "ready", signed_out: "signed_out" }[row.auth] ?? "unchecked";
       }
-      return { id, state, loginCommand: state === "signed_out" ? row.login_command ?? "" : "" };
+      const command = { missing: INSTALL_COMMANDS[id], signed_out: row?.login_command }[state] ?? "";
+      return { id, state, command };
     });
   }
 

@@ -83,6 +83,9 @@ func cloneTarget(raw, parent string) (remote, target string, err error) {
 // cloneProject clones remote into target with the access to Git that this computer already has.
 // Nothing is left behind when it fails.
 func cloneProject(ctx context.Context, remote, target string) error {
+	if err := requireGit(ctx); err != nil {
+		return err
+	}
 	// The folder gets its name only when it is complete.
 	work, err := os.MkdirTemp(filepath.Dir(target), ".goworker-clone-")
 	if err != nil {

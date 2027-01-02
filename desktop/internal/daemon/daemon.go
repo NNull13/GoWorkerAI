@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -81,6 +83,11 @@ func (l Launcher) Ensure(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if passing(bin, os.Getenv("APPDIR")) {
+		if bin, err = l.keep(bin); err != nil {
+			return err
+		}
+	}
 	if err := l.start(bin); err != nil {
 		return err
 	}
@@ -125,6 +132,86 @@ func (l Launcher) find() (string, error) {
 	return path, nil
 }
 
+// passing reports whether the file at path goes away when the app closes or the
+// computer restarts: it is inside a mounted AppImage, whose root is appDir, on a
+// macOS disk image, or where macOS runs an app that nobody moved from Downloads.
+func passing(path, appDir string) bool {
+	return inside(path, appDir) || strings.HasPrefix(path, "/Volumes/") || strings.Contains(path, "/AppTranslocation/")
+}
+
+// inside reports whether path is dir or under it. Nothing is inside "".
+func inside(path, dir string) bool {
+	return dir != "" && (path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/"))
+}
+
+// keep copies the daemon at bin into the state directory, where it stays after
+// the app closes, and returns the copy.
+func (l Launcher) keep(bin string) (string, error) {
+	dir := filepath.Join(l.stateDir, "bin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create the directory of the daemon: %w", err)
+	}
+	from, err := os.Open(bin)
+	if err != nil {
+		return "", fmt.Errorf("read the daemon of the app: %w", err)
+	}
+	defer from.Close()
+	// A rename replaces the copy of an earlier version even while it runs.
+	to, err := os.CreateTemp(dir, ".goworker-*")
+	if err != nil {
+		return "", fmt.Errorf("copy the daemon: %w", err)
+	}
+	defer os.Remove(to.Name())
+	_, err = io.Copy(to, from)
+	if err = errors.Join(err, to.Chmod(0o700), to.Close()); err != nil {
+		return "", fmt.Errorf("copy the daemon: %w", err)
+	}
+	kept := filepath.Join(dir, "goworker")
+	if err := os.Rename(to.Name(), kept); err != nil {
+		return "", fmt.Errorf("copy the daemon: %w", err)
+	}
+	return kept, nil
+}
+
+// withoutImage returns env without what an AppImage mounted at appDir put there
+// for its window: paths inside the image, and the variables of its runtime.
+func withoutImage(env []string, appDir string) []string {
+	if appDir == "" {
+		return env
+	}
+	var kept []string
+	for _, variable := range env {
+		name, value, _ := strings.Cut(variable, "=")
+		if slices.Contains([]string{"APPDIR", "APPIMAGE", "ARGV0", "OWD"}, name) {
+			continue
+		}
+		paths := filepath.SplitList(value)
+		outside := slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return inside(path, appDir) })
+		if len(outside) == len(paths) {
+			kept = append(kept, variable)
+		} else if len(outside) > 0 {
+			kept = append(kept, name+"="+strings.Join(outside, string(os.PathListSeparator)))
+		}
+	}
+	return kept
+}
+
+// daemonPath returns the PATH for the daemon: the one of a terminal, then the
+// one of the app, and last the directory where the installers of the agent CLIs
+// put them, which a login adds to PATH only once it exists.
+func daemonPath() string {
+	paths := filepath.SplitList(loginPath(os.Getenv("SHELL"), shellTimeout))
+	paths = append(paths, filepath.SplitList(os.Getenv("PATH"))...)
+	if home, err := os.UserHomeDir(); err == nil {
+		if local := filepath.Join(home, ".local", "bin"); !slices.Contains(paths, local) {
+			paths = append(paths, local)
+		}
+	}
+	// An empty entry would mean the current directory.
+	paths = slices.DeleteFunc(paths, func(path string) bool { return path == "" })
+	return strings.Join(paths, string(os.PathListSeparator))
+}
+
 func (l Launcher) logPath() string { return filepath.Join(l.stateDir, "logs", "daemon.log") }
 
 // start runs the daemon in its own process group so it outlives the app.
@@ -138,12 +225,10 @@ func (l Launcher) start(bin string) error {
 	}
 	defer log.Close()
 	cmd := exec.Command(bin, "--state-dir", l.stateDir, "serve")
-	if path := loginPath(os.Getenv("SHELL"), shellTimeout); path != "" {
-		// An empty PATH entry would mean the current directory.
-		if own := os.Getenv("PATH"); own != "" {
-			path += string(os.PathListSeparator) + own
-		}
-		cmd.Env = append(os.Environ(), "PATH="+path)
+	appDir := os.Getenv("APPDIR")
+	cmd.Env = append(withoutImage(os.Environ(), appDir), "PATH="+daemonPath())
+	if appDir != "" {
+		cmd.Dir = l.stateDir // an AppImage runs inside its image, which goes away with it
 	}
 	cmd.Stdin = nil // /dev/null
 	cmd.Stdout = log
