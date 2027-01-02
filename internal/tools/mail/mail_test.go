@@ -177,3 +177,11 @@ func TestSaysWhenTheMailMayHaveLeft(t *testing.T) {
 		})
 	}
 }
+
+func TestDestination(t *testing.T) {
+	t.Parallel()
+	_, runner, def := setup()
+	if _, got := runner.Destination(t.Context(), def, json.RawMessage(`{"to":["ana@example.com","leo@example.com"],"subject":"Out"}`)); got != "ana@example.com, leo@example.com" {
+		t.Errorf("destination = %q", got)
+	}
+}

@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/functions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/actions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/approval/risk"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -21,6 +23,9 @@ import (
 
 // maxActionDetail bounds why an action asks, in words.
 const maxActionDetail = 1000
+
+// maxActionDestination bounds where an action goes, so its data still fits the event.
+const maxActionDestination = 200
 
 // actionRun is one try of an action step.
 type actionRun struct {
@@ -93,12 +98,14 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 		}
 	}
 	actor := tasks.ActorWorkflow
+	corrected := false
 	switch {
 	case a.permit != nil:
 		if !bytes.Equal(a.permit.SourceData, a.proposal.Data) || !a.proposal.Target.Same(a.permit.Action.Target) {
 			return a.ask(ctx, tasks.AskChanged, "")
 		}
 		a.proposal.Data = a.permit.Data()
+		corrected = !bytes.Equal(a.permit.SourceData, a.proposal.Data)
 		actor = tasks.ActorOperator
 	case interrupted:
 		if started := a.evidence.StartedWith; started != nil {
@@ -110,10 +117,8 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 			return a.ask(ctx, why, detail)
 		}
 	}
-	if err := a.record(ctx, tasks.ToolStarted, a.index, struct {
-		Step string `json:"step"`
-		Tool string `json:"tool"`
-	}{step.ID, a.tool.Name}); err != nil {
+	callCtx, destination := a.destination(ctx)
+	if err := a.recordStart(ctx, a.index, evidence.ActionStart{Step: step.ID, Tool: a.tool.Name, Destination: destination, Corrected: corrected}, a.proposal.Data); err != nil {
 		return 0, "", err
 	}
 	a.evidence.Started, a.evidence.StartedWith, a.evidence.Permit = step.ID, a.permit, nil
@@ -125,7 +130,7 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 		}
 		output, err = a.Runner.Actions.Do(ctx, job, a.proposal.Data, confirmed, actor)
 	} else {
-		output, err = a.useTool(ctx)
+		output, err = a.useTool(callCtx)
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -138,6 +143,41 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 		return a.failed(ctx, err)
 	}
 	return a.finish(ctx, output, nil, false)
+}
+
+// destination says where the action goes: the branch or the pull request of a
+// built-in one, or what its tool says. The tool sends there with the returned
+// context.
+func (a *actionRun) destination(ctx context.Context) (context.Context, string) {
+	if a.tool.Kind != workflows.KindBuiltin {
+		return a.Runner.Sessions.Destination(ctx, a.task, a.tool.Name, a.proposal.Data)
+	}
+	var data struct {
+		Into string `json:"into"`
+	}
+	if json.Unmarshal(a.proposal.Data, &data) == nil && data.Into != "" {
+		return ctx, data.Into
+	}
+	if a.proposal.Target == nil {
+		return ctx, ""
+	}
+	return ctx, a.proposal.Target.URL
+}
+
+// recordStart records that a step is about to act, with its destination and a
+// preview of its data that fit the event.
+func (r *TaskRun) recordStart(ctx context.Context, index int, start evidence.ActionStart, data json.RawMessage) error {
+	start.Destination = risk.Clip(evidence.SafeActionText(start.Destination), maxActionDestination)
+	start.Data, start.DataTruncated = evidence.ActionPreview(data, client.MaxReportExcerptBytes)
+	payload, err := json.Marshal(start)
+	if err != nil {
+		return err
+	}
+	// The preview is JSON text inside a JSON string, so escaping can fill the event.
+	if len(payload) > storage.MaxAgentEventBytes {
+		start.Data, start.DataTruncated = evidence.ActionPreview(data, client.MaxReportExcerptBytes/2)
+	}
+	return r.record(ctx, tasks.ToolStarted, index, start)
 }
 
 func (a *actionRun) useTool(ctx context.Context) (json.RawMessage, error) {
@@ -206,6 +246,9 @@ func (a *actionRun) whyAsk(ctx context.Context) (why, detail string) {
 // ask leaves the action to a person, with all that the decision needs.
 func (a *actionRun) ask(ctx context.Context, why, detail string) (int, tasks.Status, error) {
 	a.output.FlushUsage(ctx)
+	if why == tasks.AskFailed || why == tasks.AskUncertain {
+		detail = evidence.SafeActionText(detail)
+	}
 	a.proposal.Why, a.proposal.Detail = why, risk.Clip(detail, maxActionDetail)
 	subject := tasks.Subject[workflows.StepEvidence]{Policy: a.policy, Snapshot: a.snapshot, Action: &a.proposal}
 	proof, err := a.proof()
@@ -341,6 +384,19 @@ func (a *actionRun) finish(ctx context.Context, output json.RawMessage, cause er
 	if err := a.capture(ctx, &data); err != nil {
 		return 0, "", err
 	}
-	next, err := a.complete(ctx, step, a.index, data, "")
+	end := evidence.ActionEnd{Name: a.tool.Name, Result: "done"}
+	switch {
+	case skipped:
+		end.Result = "skipped"
+	case cause != nil:
+		end.Result = "failed"
+	case a.permit != nil && a.permit.Answer.Answer == tasks.AnswerDone:
+		end.Result = "done_by_person"
+	}
+	// A step that goes on has the cause in its handoff, which can fill the event.
+	if cause != nil && !step.GoOn {
+		end.Reason = risk.Clip(evidence.SafeActionText(cause.Error()), client.MaxReportExcerptBytes)
+	}
+	next, err := a.complete(ctx, step, a.index, data, "", &end)
 	return next, "", err
 }

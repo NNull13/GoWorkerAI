@@ -82,6 +82,13 @@ type Describer interface {
 	Describe(context.Context, string, workflows.Tool) ([]Info, error)
 }
 
+// Addresser is a Runner that knows where a tool sends an input. The text is shown
+// to people, so it never holds a credential. Run with the returned context sends
+// there, even if the configuration changes in between.
+type Addresser interface {
+	Destination(context.Context, workflows.Tool, json.RawMessage) (context.Context, string)
+}
+
 // Broker enforces policy before invoking registered runners.
 type Broker struct {
 	catalog []workflows.Tool
@@ -192,6 +199,20 @@ func (b *Broker) Describe(ctx context.Context, taskID string, def workflows.Tool
 		return nil, nil
 	}
 	return describer.Describe(ctx, taskID, def)
+}
+
+// Destination says where the tool would send input, or nothing when its runner
+// does not know. Call with the returned context sends there.
+func (b *Broker) Destination(ctx context.Context, tool string, input json.RawMessage) (context.Context, string) {
+	for _, def := range b.catalog {
+		if def.Name != tool {
+			continue
+		}
+		if addresser, ok := b.runners[def.Kind].(Addresser); ok {
+			return addresser.Destination(ctx, def, input)
+		}
+	}
+	return ctx, ""
 }
 
 // Close releases resources for an ended task.

@@ -1070,6 +1070,7 @@ type TaskReport struct {
 	Checks         []ReportCheck    `json:"checks"`
 	Repairs        []ReportRepair   `json:"repairs"`
 	Handoffs       []ReportHandoff  `json:"handoffs"`
+	Actions        []ReportAction   `json:"actions,omitempty"`
 	Approvals      []ReportApproval `json:"approvals"`
 	// Decisions are the paths that the task took, in order.
 	Decisions  []TaskDecision `json:"decisions,omitempty"`
@@ -1181,6 +1182,31 @@ type ReportHandoff struct {
 	Kind      string `json:"kind"`
 	Excerpt   string `json:"excerpt"`
 	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// ReportAction is an action or external tool step's latest outcome and recorded calls.
+type ReportAction struct {
+	Step            int                   `json:"step"`
+	StepID          string                `json:"step_id"`
+	Name            string                `json:"name"`
+	Result          string                `json:"result"`
+	Reason          string                `json:"reason,omitempty"`
+	Output          string                `json:"output,omitempty"`
+	OutputTruncated bool                  `json:"output_truncated,omitempty"`
+	DecidedBy       *Actor                `json:"decided_by,omitempty"`
+	Attempts        []ReportActionAttempt `json:"attempts"`
+}
+
+// ReportActionAttempt is one recorded start, with its outcome and bounded data preview.
+type ReportActionAttempt struct {
+	Result    string `json:"result"`
+	Reason    string `json:"reason,omitempty"`
+	DecidedBy *Actor `json:"decided_by,omitempty"`
+	// Destination is where the call went, without credentials.
+	Destination   string `json:"destination,omitempty"`
+	Data          string `json:"data,omitempty"`
+	DataTruncated bool   `json:"data_truncated,omitempty"`
+	Corrected     bool   `json:"corrected,omitempty"`
 }
 
 // ReportApproval is one approval gate with its decision.

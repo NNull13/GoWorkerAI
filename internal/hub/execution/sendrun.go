@@ -75,7 +75,7 @@ func (r *TaskRun) sendWork(ctx context.Context, step workflows.Step, index int) 
 			return 0, "", err
 		}
 	}
-	next, err := r.complete(ctx, step, index, data, "")
+	next, err := r.complete(ctx, step, index, data, "", nil)
 	if err == nil && step.Kind == workflows.StepParallel {
 		r.dropSnapshots(ctx)
 	}

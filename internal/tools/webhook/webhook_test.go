@@ -138,6 +138,48 @@ func TestFailuresKeepTheAddress(t *testing.T) {
 	}
 }
 
+// The secret changes at every read, and each attempt still sends where it says.
+func TestRunSendsToItsDestination(t *testing.T) {
+	t.Parallel()
+	var hosts []string
+	got := make(chan string, 4)
+	for range 4 {
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got <- r.Host }))
+		t.Cleanup(server.Close)
+		hosts = append(hosts, strings.TrimPrefix(server.URL, "http://"))
+	}
+	reads := 0
+	runner := &Runner{Secrets: func(string) (string, error) {
+		reads++
+		return "http://" + hosts[reads-1], nil
+	}}
+	for attempt := range 2 {
+		input := bodyInput(t, "Out")
+		ctx, destination := runner.Destination(t.Context(), definition, input)
+		if _, _, err := runner.Run(ctx, "t1", definition, "", input); err != nil {
+			t.Fatal(err)
+		}
+		if destination != hosts[attempt] || len(got) != 1 || <-got != destination {
+			t.Errorf("attempt %d says %s, and its request did not go there once", attempt, destination)
+		}
+	}
+}
+
+// An address that did not resolve is not read again, so nothing is sent unrecorded.
+func TestRunKeepsTheFailureOfItsDestination(t *testing.T) {
+	t.Parallel()
+	reads := 0
+	runner := &Runner{Secrets: func(string) (string, error) {
+		reads++
+		return "", errors.New("no such secret")
+	}}
+	input := bodyInput(t, "Out")
+	ctx, destination := runner.Destination(t.Context(), definition, input)
+	if _, _, err := runner.Run(ctx, "t1", definition, "", input); err == nil || destination != "" || reads != 1 {
+		t.Errorf("destination %q, error %v, %d reads", destination, err, reads)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	t.Parallel()
 	status := http.StatusOK

@@ -2,10 +2,12 @@ package report
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -66,11 +68,11 @@ func stepsOf(rows []storage.StepUsage, events []storage.AuditEvent) []client.Rep
 }
 
 // readEvents fills checks, repairs, handoffs and out-of-scope notes.
-func readEvents(report *client.TaskReport, events []storage.AuditEvent) {
+func readEvents(report *client.TaskReport, events []storage.AuditEvent, actionCompletions map[int]bool) {
 	lastFailed := -1          // index into report.Checks of the failure the next repair answers
 	open := map[int]int{}     // step index -> index into report.Repairs of the repair in flight
 	repairOf := map[int]int{} // index into report.Repairs -> index into report.Checks
-	for _, event := range events {
+	for i, event := range events {
 		switch event.Kind {
 		case tasks.StepDecided:
 			var decision client.TaskDecision
@@ -136,6 +138,12 @@ func readEvents(report *client.TaskReport, events []storage.AuditEvent) {
 		case tasks.StepCompleted:
 			var data workflows.StepEvidence
 			if json.Unmarshal(event.Data, &data) != nil || data.Output == "" {
+				continue
+			}
+			if actionCompletions[i] {
+				// The actions show the output itself, so only its notes are missing.
+				data.Output, _ = evidence.ActionPreview(json.RawMessage(data.Output), math.MaxInt)
+				excerptOf(report, event.Step, data)
 				continue
 			}
 			kind, excerpt, truncated := excerptOf(report, event.Step, data)

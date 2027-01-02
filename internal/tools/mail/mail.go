@@ -97,6 +97,17 @@ func refusal(err error) ([]byte, bool, error) {
 // Close implements tools.Runner.
 func (*Runner) Close(string) {}
 
+// Destination implements tools.Addresser with the recipients.
+func (*Runner) Destination(ctx context.Context, _ workflows.Tool, input json.RawMessage) (context.Context, string) {
+	var in struct {
+		To []string `json:"to"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return ctx, ""
+	}
+	return ctx, strings.Join(in.To, ", ")
+}
+
 // Check signs in to the server and sends nothing.
 func (r *Runner) Check(ctx context.Context, def workflows.Tool) error {
 	client, err := r.open(ctx, def)
