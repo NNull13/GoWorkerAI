@@ -24,6 +24,7 @@
 - **Help with what is missing.** On the first start, each agent tool that is not installed shows the command of its maker, with a button to copy it. Without Git, the window says so instead of refusing the folder.
 - **The README says why to choose GoWorkerAI.** It starts with what it is good at, when another tool fits better, and what to know before you start.
 - **Pick the model from a list.** The team editor shows the models that your own Codex, Claude Code and Antigravity offer, so new ones appear by themselves. You can still write another ID. `goworker models` prints the same list.
+- **Why tasks wait in the queue.** When a project has no place left, `goworker status` and the **Tasks** board name the tasks that take the places, and link first to the ones that wait for your approval.
 
 ### Fixed
 

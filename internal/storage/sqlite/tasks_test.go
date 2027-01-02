@@ -825,3 +825,39 @@ func TestHeldProjectOutlivesARestart(t *testing.T) {
 		t.Fatalf("claim in a held project after a restart = %+v, %v", task, err)
 	}
 }
+
+func TestHubStatusNamesWhoFillsAProject(t *testing.T) {
+	t.Parallel()
+	s, submitted := heldStore(t, ":memory:", "a", "a", "b", "a", "a", "b")
+	assertFull := func(want ...storage.FullProject) {
+		t.Helper()
+		status, err := s.HubStatus(t.Context())
+		if err != nil || status.Full == nil || !slices.EqualFunc(status.Full, want, func(got, want storage.FullProject) bool {
+			return got.Project == want.Project && got.MaxParallel == want.MaxParallel && got.Waiting == want.Waiting &&
+				slices.Equal(got.Tasks, want.Tasks) && slices.Equal(got.AwaitingApproval, want.AwaitingApproval)
+		}) {
+			t.Fatalf("full = %+v, %v, want %+v", status.Full, err, want)
+		}
+	}
+	first := claimID(t, s, submitted[0].ID)
+	assertFull()
+
+	if err := s.PauseApproval(t.Context(), first.ID, first.AttemptID, storage.Gate{Hash: testHash("h"), Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	second := claimID(t, s, submitted[1].ID)
+	claimID(t, s, submitted[2].ID)
+	// Project b has a place left, so its queued task waits for nothing in it.
+	assertFull(storage.FullProject{Project: "a", MaxParallel: 2, Waiting: 2, Tasks: []string{first.ID, second.ID}, AwaitingApproval: []string{first.ID}})
+
+	// A task that waits for an answer gives its place up. Once answered it waits for one.
+	if err := s.PauseQuestion(t.Context(), second.ID, second.AttemptID, "", json.RawMessage(`{"number":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	assertFull()
+	third := claimID(t, s, submitted[3].ID)
+	if err := s.AnswerQuestion(t.Context(), second.ID, 1, json.RawMessage(`{"number":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	assertFull(storage.FullProject{Project: "a", MaxParallel: 2, Waiting: 2, Tasks: []string{first.ID, third.ID}, AwaitingApproval: []string{first.ID}})
+}

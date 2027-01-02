@@ -77,17 +77,6 @@ assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3,
   tone: "amber", parts: [{key: "summary.ready"}, {key: "summary.needs_review", count: 2},
     {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
 });
-// A queue that stands still because of the approvals says so, unless something else explains it.
-const queuedTask = {project: "app", status: "queued"}, decision = {project: "app", status: "awaiting_approval"};
-assert.deepEqual(logic.stuckQueue({hub: {}, tasks: [queuedTask, queuedTask, decision]}), {project: "app", queued: 2});
-for (const [name, snapshot] of Object.entries({
-  nothing: undefined,
-  "no approval": {hub: {}, tasks: [queuedTask]},
-  "another project": {hub: {}, tasks: [queuedTask, {...decision, project: "web"}]},
-  "work in progress": {hub: {}, tasks: [queuedTask, decision, {project: "web", status: "running"}]},
-  paused: {hub: {paused: true}, tasks: [queuedTask, decision]},
-  held: {hub: {held: [{project: "app"}]}, tasks: [queuedTask, decision]},
-})) assert.equal(logic.stuckQueue(snapshot), null, name);
 assert.deepEqual(logic.taskProjects([{project: "web"}, {project: "app"}, {project: "web"}, {}]), ["app", "web"]);
 assert.deepEqual(logic.taskProjects(undefined), []);
 assert.deepEqual(logic.filterTasks([{id: "a", project: "app"}, {id: "b", project: "web"}], "web").map((task) => task.id), ["b"]);

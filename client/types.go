@@ -497,6 +497,9 @@ type HubStatus struct {
 	// Held lists the projects whose queued tasks wait for their interrupted
 	// tasks to be reconciled. Other projects go on unless Paused is set.
 	Held []HeldProject `json:"held"`
+	// Full lists the projects whose queued tasks wait for a place under the
+	// max_parallel of the project.
+	Full []FullProject `json:"full"`
 	// Disk is set while the disk of the state directory is running out of room.
 	Disk *DiskWarning `json:"disk,omitempty"`
 }
@@ -517,6 +520,18 @@ type HeldProject struct {
 	Project     string   `json:"project"`
 	Tasks       []string `json:"tasks"`
 	NextActions []string `json:"next_actions"`
+}
+
+// FullProject is a project whose unfinished tasks take every place of its
+// max_parallel. Waiting counts the tasks that need one to start, Tasks lists
+// those that take a place, and AwaitingApproval the ones of them that wait for
+// an approval.
+type FullProject struct {
+	Project          string   `json:"project"`
+	MaxParallel      int      `json:"max_parallel"`
+	Waiting          int      `json:"waiting"`
+	Tasks            []string `json:"tasks"`
+	AwaitingApproval []string `json:"awaiting_approval"`
 }
 
 // Autonomy says who paused autonomy and why.

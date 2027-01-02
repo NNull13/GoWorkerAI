@@ -38,6 +38,10 @@ func TestViews(t *testing.T) {
 		{"hub paused", client.HubStatus{Paused: true, PausedBy: "operator", PausedWhy: "lunch", Revision: new(string), MaxSlots: 3,
 			AutonomyPaused: &client.Autonomy{By: "operator", Why: "night"},
 			Held:           []client.HeldProject{{Project: "shop", Tasks: []string{"t_0001"}, NextActions: []string{"goworker recover show t_0001"}}}}},
+		{"hub with full projects", client.HubStatus{Revision: new(string), ActiveTasks: []string{"t_0009"}, MaxSlots: 3, Queued: 3, Full: []client.FullProject{
+			{Project: "shop", MaxParallel: 3, Waiting: 2, Tasks: []string{"t_0001", "t_0002", "t_0003"}, AwaitingApproval: []string{"t_0001", "t_0003"}},
+			{Project: "web", MaxParallel: 1, Waiting: 1, Tasks: []string{"t_0009"}, AwaitingApproval: []string{}},
+		}}},
 		{"submitted", with(func(t *client.Task) { t.Status = client.TaskQueued })},
 		{"submitted twice", with(func(t *client.Task) { t.Status, t.Deduplicated = client.TaskAwaitingApproval, true })},
 		{"task succeeded", taskStatus{Task: with(func(t *client.Task) {

@@ -235,6 +235,14 @@ func (h *Approvals) PendingApprovals(ctx context.Context) ([]tasks.Approval, err
 	return h.Store.Approvals(ctx)
 }
 
+// HubStatus reads the dispatch state, with the tasks that wait for an approval.
+// It waits for the automatic decisions being taken, as PendingApprovals does.
+func (h *Approvals) HubStatus(ctx context.Context) (storage.HubStatus, error) {
+	h.Gates.Lock()
+	defer h.Gates.Unlock()
+	return h.Store.HubStatus(ctx)
+}
+
 func (h *Approvals) pendingApprovalOf(ctx context.Context, taskID string) (tasks.Approval, error) {
 	approvals, err := h.Store.Approvals(ctx)
 	if err != nil {

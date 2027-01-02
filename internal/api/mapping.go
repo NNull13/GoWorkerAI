@@ -23,6 +23,10 @@ func wireHub(value storage.HubStatus) client.HubStatus {
 	}
 	status.StartApproval = value.StartApproval
 	status.Held = wireHeld(value.Held)
+	status.Full = make([]client.FullProject, len(value.Full))
+	for i, project := range value.Full {
+		status.Full[i] = client.FullProject(project)
+	}
 	return status
 }
 

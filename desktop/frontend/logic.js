@@ -586,19 +586,6 @@
     return tasks.reduce((latest, task) => ((task.seq ?? 0) > (latest?.seq ?? -1) ? task : latest), undefined);
   }
 
-  // stuckQueue finds a project whose queue stands still because the tasks that wait for a decision
-  // take every place it has: work is queued, nothing runs, and neither a pause nor an interrupted
-  // task explains it.
-  function stuckQueue(snapshot) {
-    const tasks = snapshot?.tasks ?? [];
-    if (snapshot?.hub?.paused || tasks.some((task) => ["running", "cancelling", "ready"].includes(task.status))) return null;
-    const held = new Set((snapshot?.hub?.held ?? []).map((item) => item.project));
-    const count = (project, status) => tasks.filter((task) => task.project === project && task.status === status).length;
-    const project = [...new Set(tasks.map((task) => task.project))].sort()
-      .find((id) => !held.has(id) && count(id, "queued") && count(id, "awaiting_approval"));
-    return project === undefined ? null : { project, queued: count(project, "queued") };
-  }
-
   // taskOrigin reads a task's source: who admitted it, and the trigger ID for a
   // trigger admission or the token name for an external agent. Unknown or missing sources count as the operator's.
   function taskOrigin(source) {
@@ -5112,7 +5099,6 @@
     activeSlots,
     newestTask,
     usedReferences,
-    stuckQueue,
     boardColumns,
     boardMoves,
     boardRowPresentation,

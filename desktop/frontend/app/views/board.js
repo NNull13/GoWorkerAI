@@ -25,8 +25,8 @@ function restorePlace() {
 function openTask(id, clearFeedback = true) {
   if (!currentSnapshot) return;
   if (!currentSnapshot.tasks.some((task) => task.id === id)) {
-    if (!currentSnapshot.next || !daemonLive()) return;
-    // A notification or a resolution link can point past the newest page.
+    if (!daemonLive()) return;
+    // A link can point past the newest page, or to a task that is newer than the list.
     const origin = activeTab;
     const selected = selectedTaskId;
     void request(`./tasks/${encodeURIComponent(id)}`).then((task) => {
@@ -234,15 +234,33 @@ function olderButton(hidden) {
   return button;
 }
 
+// fullProjectLine says why the tasks of a project are still pending: others take every place it has.
+// It links to them, first those that wait for the person's approval.
+function fullProjectLine(full) {
+  const line = element("p", "queue-full");
+  line.dataset.key = full.project;
+  line.classList.toggle("is-yours", full.awaiting_approval.length > 0);
+  line.append(element("span", "", tn("queue.full", { count: full.waiting, project: full.project })));
+  const others = full.tasks.filter((id) => !full.awaiting_approval.includes(id));
+  for (const [key, ids] of [["queue.full_approval", full.awaiting_approval], ["queue.full_other", others]]) {
+    if (!ids.length) continue;
+    line.append(element("span", "", tn(key, { count: ids.length })));
+    // The hub answers after the list of tasks, so it can name one that the list lacks. openTask reads that one.
+    line.append(...ids.map((id) => {
+      const task = currentSnapshot.tasks.find((entry) => entry.id === id);
+      return task ? taskLinkButton(task) : taskLinkButton({ id }, id);
+    }));
+  }
+  return line;
+}
+
 // renderBoard draws four columns of cards. The daemon owns each task's status; a card opens its task.
 function renderBoard() {
   // Opening the tab and going back to the board draw it again.
   if (activeTab !== "work" || selectedTaskId !== null || !currentSnapshot) return;
   const tasks = currentSnapshot.tasks;
   renderProjectFilter(tasks);
-  const stuck = GoWorkerLogic.stuckQueue(currentSnapshot);
-  $("queue-stuck").hidden = !stuck;
-  $("queue-stuck").textContent = stuck ? tn("queue.stuck", { count: stuck.queued, project: stuck.project }) : "";
+  patchChildren($("queue-full"), (currentSnapshot.hub?.full ?? []).map(fullProjectLine));
   $("board-empty").hidden = tasks.length > 0;
   renderStartApproval(GoWorkerLogic.filterTasks(tasks, filterProject));
   const board = $("work-board");

@@ -705,7 +705,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .recovery-item-info code { color: var(--red); }
 .recovery-reason { color: var(--muted); font-size: var(--t-xs); overflow-wrap: anywhere; }
 
-.queue-stuck { margin: 0 0 12px; color: var(--amber); font-size: var(--t-s); }
+.queue-full { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; color: var(--muted); font-size: var(--t-s); }
+.queue-full.is-yours { color: var(--amber); }
 .summary-card dl { display: grid; gap: 4px; margin: 0 0 8px; }
 .summary-card dl > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 14px; }
 .summary-card dt { color: var(--muted); }

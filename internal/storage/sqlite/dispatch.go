@@ -140,10 +140,10 @@ func eachOrphan(ctx context.Context, tx *sql.Tx, end func(task tasks.Task, attem
 
 // HubStatus reads queue and dispatch state in one SQLite snapshot.
 // ActiveTasks lists slot holders in ascending slot order and is never nil.
-// Held is sorted by project and never nil.
+// Held and Full are sorted by project and never nil.
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
-	var holders, pause, held string
+	var holders, pause, held, full string
 	var autonomy bool
 	var by, reason string
 	err := s.readDB.QueryRowContext(ctx, `SELECT paused,
@@ -154,9 +154,17 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		autonomy_paused, autonomy_by, autonomy_why, start_approval,
 		(SELECT COALESCE(json_group_array(json_object('project', project, 'id', id)), '[]') FROM (
 			SELECT project, id FROM tasks INDEXED BY tasks_unreconciled
-			WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY project, id))
-		FROM hub_state`).Scan(&status.Paused, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
-		&autonomy, &by, &reason, &status.StartApproval, &held)
+			WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY project, id)),
+		(SELECT COALESCE(json_group_array(json_object('project', project, 'limit', places, 'waiting', waiting, 'id', id, 'status', status)), '[]') FROM (
+			SELECT queue.project, queue.places, queue.waiting, holder.id, holder.status FROM (
+				SELECT t.project, COUNT(*) AS waiting,
+					COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1) AS places
+				FROM tasks t WHERE t.status = 'queued' OR (t.status = 'ready' AND t.reason IN (?, ?)) GROUP BY t.project
+			) queue JOIN tasks holder ON holder.project = queue.project AND `+holdsProject+`
+			WHERE (SELECT COUNT(*) FROM tasks unfinished WHERE unfinished.project = queue.project AND `+holdsProject+`) >= queue.places
+			ORDER BY queue.project, holder.id))
+		FROM hub_state`, tasks.ReadyPathChosen, tasks.ReadyAnswered).Scan(&status.Paused, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
+		&autonomy, &by, &reason, &status.StartApproval, &held, &full)
 	if err != nil {
 		return status, err
 	}
@@ -191,5 +199,33 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		last := &status.Held[len(status.Held)-1]
 		last.Tasks = append(last.Tasks, formatID(taskPrefix, task.ID))
 	}
-	return status, nil
+	status.Full, err = fullProjects(full)
+	return status, err
+}
+
+// fullProjects groups by project the tasks that take a place, which come sorted
+// by project.
+func fullProjects(holders string) ([]storage.FullProject, error) {
+	var rows []struct {
+		Project        string
+		Limit, Waiting int
+		ID             int64
+		Status         tasks.Status
+	}
+	if err := json.Unmarshal([]byte(holders), &rows); err != nil {
+		return nil, fmt.Errorf("decode full projects: %w", err)
+	}
+	full := []storage.FullProject{}
+	for _, row := range rows {
+		if n := len(full); n == 0 || full[n-1].Project != row.Project {
+			full = append(full, storage.FullProject{Project: row.Project, MaxParallel: row.Limit, Waiting: row.Waiting, AwaitingApproval: []string{}})
+		}
+		last := &full[len(full)-1]
+		id := formatID(taskPrefix, row.ID)
+		last.Tasks = append(last.Tasks, id)
+		if row.Status == tasks.AwaitingApproval {
+			last.AwaitingApproval = append(last.AwaitingApproval, id)
+		}
+	}
+	return full, nil
 }

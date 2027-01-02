@@ -188,8 +188,31 @@ func TestHubStatusJSONShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	if string(raw["active_tasks"]) != "[]" || string(raw["max_slots"]) != "1" {
+	if string(raw["active_tasks"]) != "[]" || string(raw["max_slots"]) != "1" || string(raw["full"]) != "[]" {
 		t.Fatalf("idle hub JSON = %s", rec.Body.String())
+	}
+}
+
+func TestHubStatusWaitsForAnAutomaticDecision(t *testing.T) {
+	db := openFeedStore(t)
+	h := hub.New(hub.Deps{Store: db})
+	handler := NewHandler(h, db, testOperatorToken)
+	h.Gates.RLock()
+	answered := make(chan int, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, operatorRequest(http.MethodGet, "/hub", nil))
+		answered <- rec.Code
+	}()
+	select {
+	case code := <-answered:
+		t.Errorf("GET /hub answered %d during an automatic decision", code)
+		answered <- code
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.Gates.RUnlock()
+	if code := <-answered; code != http.StatusOK {
+		t.Fatalf("GET /hub = %d after the decision", code)
 	}
 }
 
@@ -225,6 +248,10 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 		}
 	}
 	assertHub(false, active.ID)
+	full := getFeedJSON[client.HubStatus](t, handler, "/hub").Full
+	if len(full) != 1 || full[0].Project != "repo" || full[0].MaxParallel != 1 || full[0].Waiting != 1 || !slices.Equal(full[0].Tasks, []string{active.ID}) || full[0].AwaitingApproval == nil {
+		t.Fatalf("full projects = %+v", full)
+	}
 	if got := getFeedJSON[client.HubStatus](t, handler, "/hub").ActiveTasks; !slices.Equal(got, []string{active.ID}) {
 		t.Fatalf("active tasks = %v, want [%s]", got, active.ID)
 	}

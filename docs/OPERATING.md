@@ -89,7 +89,7 @@ One daemon per state directory owns the queue, the workspaces and a SQLite log. 
 - **Operator token.** At each start the daemon writes a new token to `operator.token` in the state directory, and the commands read it from there. Never put it in a prompt, a log or an agent's environment. See [Operator token](SECURITY.md#operator-token).
 - **External agents.** `goworker token create NAME` prints the path of a file with a token that cannot decide for you. Start the agent with `GOWORKER_OPERATOR_TOKEN_FILE` set to that path. See [Scoped tokens](SECURITY.md#scoped-tokens).
 
-By default the daemon runs one task at a time, and a project has one unfinished task at a time. `max_slots` and the project's `max_parallel` raise both.
+By default the daemon runs one task at a time, and a project has one unfinished task at a time. `max_slots` and the project's `max_parallel` raise both. A task that waits for your approval keeps its place in the project. When tasks wait because a project has no place left, `goworker status` and the **Tasks** board name the tasks that take the places and say which ones wait for your approval.
 
 ## Brakes
 
