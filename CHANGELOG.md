@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.1 - 2027-01-02
 
 ### Added
 
@@ -28,6 +28,7 @@
 - **The report tells what went out.** The report of a task, in the window and in `goworker report`, lists each action with what it did, when, and who approved it.
 - **Your branch names.** `open_pull_request` takes `branch`, so that the work goes to `fix/login` instead of `goworker/t_0001`. It never writes over a branch that the task did not make.
 - **Choose how hard an agent thinks.** Each profile takes an `effort`, from `low` to `max`, and the window offers the ones that its model has. The report says which one each step used.
+- **Measured results.** [Benchmarks](docs/BENCHMARKS.md) has how often the tasks came out right, how long they took and how GoWorkerAI recovers, with the setup and the limits of each number.
 
 ### Fixed
 
