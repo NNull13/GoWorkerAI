@@ -1,9 +1,11 @@
-# Only go.mod, go.sum, client, cmd, internal and the license files reach the build.
+# Only go.mod, go.sum, client, cmd, the example manifests, internal and the license files reach the build.
 *
 !go.mod
 !go.sum
 !client/
 !cmd/
+!examples/*.go
+!examples/*.yaml
 !internal/
 !LICENCE
 !THIRD_PARTY_NOTICES.md

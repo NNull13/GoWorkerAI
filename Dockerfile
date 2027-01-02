@@ -11,6 +11,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY client ./client
 COPY cmd ./cmd
+COPY examples ./examples
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /out/goworker ./cmd/goworker
 
