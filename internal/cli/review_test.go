@@ -49,6 +49,7 @@ func TestPrintReviews(t *testing.T) {
 		want    string
 	}{
 		{"none", nil, ""},
+		{"empty findings", []stepReview{{Step: "review", Verdict: "approve", Findings: json.RawMessage(`""`)}}, "review review: approve\n"},
 		{"string findings", []stepReview{{Step: "review", Verdict: "changes", Findings: json.RawMessage(`"fix\nit"`)}}, "review review: changes\n  fix\n  it\n"},
 		{"structured findings", []stepReview{{Step: "review", Verdict: "pass", Findings: json.RawMessage(`["a"]`)}}, "review review: pass\n  [\"a\"]\n"},
 	} {

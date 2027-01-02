@@ -111,7 +111,9 @@ func printReviews(w io.Writer, reviews []stepReview) {
 		if json.Unmarshal(review.Findings, &text) != nil {
 			text = string(review.Findings)
 		}
-		block(&b, "  ", text)
+		if strings.TrimSpace(text) != "" {
+			block(&b, "  ", text)
+		}
 		_, _ = io.WriteString(w, b.String())
 	}
 }
