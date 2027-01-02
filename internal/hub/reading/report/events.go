@@ -48,7 +48,7 @@ func stepsOf(rows []storage.StepUsage, events []storage.AuditEvent) []client.Rep
 	for _, row := range rows {
 		key := slot{row.Attempt, row.Step}
 		step := client.ReportStep{
-			Step: row.Step, StepID: row.StepID, Member: row.Member, Profile: row.Profile, Provider: row.Provider, Model: row.Model,
+			Step: row.Step, StepID: row.StepID, Member: row.Member, Profile: row.Profile, Provider: row.Provider, Model: row.Model, Effort: row.Effort,
 			DurationMS: row.Duration.Milliseconds(),
 			TokensIn:   row.TokensIn, TokensCached: row.Cached, TokensOut: row.TokensOut,
 		}

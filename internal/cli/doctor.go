@@ -51,7 +51,7 @@ func doctor(ctx context.Context, deps Deps, c *client.Client, args []string) err
 			line, err := DoctorProfileRow(ctx, deps, cfg, name, profile, probes)
 			if err != nil {
 				failed = cmp.Or(failed, fmt.Errorf("profile %s: %w", name, err))
-				continue
+				line["error"] = err.Error()
 			}
 			if err := printJSON(line); err != nil {
 				return err
@@ -73,20 +73,20 @@ func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes m
 	var failed error
 	warnings := make(map[string]bool)
 	w := newTable(&b)
-	_, _ = fmt.Fprintln(w, "PROFILE\tTOOL\tVERSION\tSIGN-IN\tFILES\tNETWORK")
+	_, _ = fmt.Fprintln(w, "PROFILE\tTOOL\tVERSION\tSIGN-IN\tEFFORT\tFILES\tNETWORK")
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
 		for _, profile := range perAdapter(cfg.Profiles[name]) {
 			row, err := DoctorProfileRow(ctx, deps, cfg, name, profile, probes)
 			if err != nil {
 				failed = cmp.Or(failed, fmt.Errorf("profile %s: %w", name, err))
-				_, _ = fmt.Fprintf(w, "%s\t%s\tnot ready: %s\t\t\t\n", cell(name), cell(profile.Adapter), clip(err.Error(), 2*maxCell))
+				_, _ = fmt.Fprintf(w, "%s\t%s\tnot ready: %s\t\t%s\t\t\n", cell(name), cell(profile.Adapter), clip(err.Error(), 2*maxCell), cell(row["effort"]))
 				continue
 			}
 			if row["warning"] != "" {
 				warnings[row["adapter"]+": "+row["warning"]] = true
 			}
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", cell(name), cell(row["adapter"]), cell(row["version"]),
-				dashEmpty(cell(row["auth"])), words(row["access"]), yesNo(profile.Network))
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cell(name), cell(row["adapter"]), cell(row["version"]),
+				dashEmpty(cell(row["auth"])), cell(row["effort"]), words(row["access"]), yesNo(profile.Network))
 		}
 	}
 	_ = w.Flush()
@@ -154,21 +154,24 @@ func loadDoctorCatalog(ctx context.Context, adapters manifest.Adapters, c *clien
 	return cfg, active.Projects, parseErr
 }
 
-// DoctorProfileRow renders one profile diagnostic row for goworker doctor.
+// DoctorProfileRow renders one profile diagnostic row for goworker doctor. With an
+// error, the row still has what the configuration says about the profile.
 func DoctorProfileRow(ctx context.Context, deps Deps, cfg workflows.Catalog, name string, profile workflows.Profile, probes map[string]AdapterProbe) (map[string]string, error) {
+	line := map[string]string{
+		"profile": name, "adapter": profile.Adapter,
+		"access": profile.Access, "network": strconv.FormatBool(profile.Network),
+		"effort": cmp.Or(profile.Effort, "agent default"),
+	}
 	probe, ok := probes[profile.Adapter]
 	if !ok {
 		var err error
 		probe, err = probeAdapter(ctx, deps, profile.Adapter, cfg.Executables[profile.Adapter])
 		if err != nil {
-			return nil, err
+			return line, err
 		}
 		probes[profile.Adapter] = probe
 	}
-	line := map[string]string{
-		"profile": name, "adapter": profile.Adapter, "version": probe.Version,
-		"access": profile.Access, "network": strconv.FormatBool(profile.Network),
-	}
+	line["version"] = probe.Version
 	if probe.Auth != "" {
 		line["auth"] = probe.Auth
 	}
@@ -177,7 +180,7 @@ func DoctorProfileRow(ctx context.Context, deps Deps, cfg workflows.Catalog, nam
 		var err error
 		flags, err = fn(profile.Access, profile.Network)
 		if err != nil {
-			return nil, err
+			return line, err
 		}
 	}
 	if warning := deps.Warnings[profile.Adapter]; warning != "" {

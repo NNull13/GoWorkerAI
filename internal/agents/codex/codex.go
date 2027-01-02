@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -148,6 +149,8 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		return nil, errors.New("codex: needs a prompt")
 	case s.Model != "" && !ValidModel(s.Model):
 		return nil, fmt.Errorf("codex: invalid model %q", s.Model)
+	case s.Effort != "" && !slices.Contains(workflows.Efforts, s.Effort):
+		return nil, fmt.Errorf("codex: invalid effort %q", s.Effort)
 	}
 	sandbox, config, err := policyFlags(s.Access, s.Network)
 	if err != nil {
@@ -156,6 +159,9 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	if s.BuildCache != "" && sandbox == "workspace-write" {
 		roots, _ := json.Marshal([]string{s.BuildCache})
 		config = append(config, "-c", "sandbox_workspace_write.writable_roots="+string(roots))
+	}
+	if s.Effort != "" {
+		config = append(config, "-c", "model_reasoning_effort="+strconv.Quote(s.Effort))
 	}
 	path, err := lookPath(a.executable)
 	if err != nil {

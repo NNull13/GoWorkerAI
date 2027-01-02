@@ -19,11 +19,11 @@ t_0002  implement  internal/cli/, internal/hub/
     Build the table
 
 STEPS
-STEP       MEMBER    PROFILE   PROVIDER  MODEL  WAITED  DURATION  IN   CACHED  OUT
-implement  alice     coder     fake      -      250ms   2s        100  40      20
-review     reviewer  reviewer  fake      -      0s      1s        -    -       -
-implement  alice     coder     fake      -      0s      3s        50   -       5
-review     reviewer  reviewer  fake      -      0s      1s        -    -       -
+STEP       MEMBER    PROFILE   PROVIDER  MODEL  EFFORT  WAITED  DURATION  IN   CACHED  OUT
+implement  alice     coder     fake      -      high    250ms   2s        100  40      20
+review     reviewer  reviewer  fake      -      -       0s      1s        -    -       -
+implement  alice     coder     fake      -      -       0s      3s        50   -       5
+review     reviewer  reviewer  fake      -      -       0s      1s        -    -       -
 
 CHECKS
 STEP   RESULT  EXIT  SCOPE     REPAIRED  FAILED
@@ -70,8 +70,8 @@ BRIEF
   Build the table
 
 STEPS
-STEP       MEMBER  PROFILE  PROVIDER  MODEL  WAITED  DURATION  IN  CACHED  OUT
-implement  bob     coder    fake      -      10ms    1s        7   2       3
+STEP       MEMBER  PROFILE  PROVIDER  MODEL  EFFORT  WAITED  DURATION  IN  CACHED  OUT
+implement  bob     coder    fake      -      -       10ms    1s        7   2       3
 
 TOTALS
 SCOPE  TASKS  STEPS  WAITED  DURATION  IN   CACHED  OUT  FAILED-CHECKS  REPAIRS  REVISIONS

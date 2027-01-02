@@ -1131,6 +1131,7 @@ type ReportStep struct {
 	Profile      string `json:"profile"`
 	Provider     string `json:"provider"`
 	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	WaitedMS     int64  `json:"waited_ms"`
 	DurationMS   int64  `json:"duration_ms"`
 	TokensIn     *int64 `json:"tokens_in"`

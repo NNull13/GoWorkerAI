@@ -93,7 +93,7 @@ func (l *Ledger) DiscardProfileSessions(profile string) {
 
 // EndStep captures one finished agent step as a StepUsage row. The adapter's
 // result wins over streamed usage when it knows the numbers.
-func (l *Ledger) EndStep(result agents.Result, step int, stepID, member, profile, provider, model string, started time.Time, duration time.Duration) storage.StepUsage {
+func (l *Ledger) EndStep(result agents.Result, step int, stepID, member, profile, provider, model, effort string, started time.Time, duration time.Duration) storage.StepUsage {
 	usage := result.Usage
 	if !usage.Known && l.Step != nil {
 		usage = *l.Step
@@ -103,7 +103,7 @@ func (l *Ledger) EndStep(result agents.Result, step int, stepID, member, profile
 		l.session = SessionRef{cmp.Or(l.Profile, profile), result.SessionID}
 	}
 	row := storage.StepUsage{
-		Step: step, StepID: stepID, Member: cmp.Or(member, profile), Profile: profile, Provider: provider, Model: model,
+		Step: step, StepID: stepID, Member: cmp.Or(member, profile), Profile: profile, Provider: provider, Model: model, Effort: effort,
 		StartedAt: started, Duration: duration,
 	}
 	if usage.Known {

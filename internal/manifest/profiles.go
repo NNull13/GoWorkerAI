@@ -48,6 +48,10 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	}
 	p.validateModels(errs, path, adapter)
 	p.validateAlternates(errs, path, adapters)
+	if p.Effort != "" && !slices.Contains(workflows.Efforts, p.Effort) {
+		errs.add(CodeInvalidValue, joinPath(path, "effort"), "unknown effort %q, want one of %s; leave it out to use the agent's own",
+			p.Effort, strings.Join(workflows.Efforts, ", "))
+	}
 
 	if p.Instructions != "" && p.InstructionsFile != "" {
 		errs.add(CodeConflict, path, "instructions and instructions_file are mutually exclusive")

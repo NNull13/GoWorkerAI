@@ -39,7 +39,7 @@ projects:
   repo: {root: /work/repo}
 profiles:
   dev: {adapter: ready}
-  other: {adapter: missing}
+  other: {adapter: missing, effort: high}
   third: {adapter: ready}
 workflows:
   plain:
@@ -89,10 +89,10 @@ func TestDoctorBeforeAnythingIsPublished(t *testing.T) {
 	for _, c := range []*client.Client{unpublished, olderUnpublished, down} {
 		var err error
 		got := captureStdout(t, func() { err = Run(t.Context(), deps, c, []string{"doctor"}, "") })
-		const want = `PROFILE  TOOL     VERSION                              SIGN-IN    FILES      NETWORK
-dev      ready    1.0                                  logged in  read only  no
-other    missing  not ready: missing is not installed                        
-third    ready    1.0                                  logged in  read only  no
+		const want = `PROFILE  TOOL     VERSION                              SIGN-IN    EFFORT         FILES      NETWORK
+dev      ready    1.0                                  logged in  agent default  read only  no
+other    missing  not ready: missing is not installed             high                      
+third    ready    1.0                                  logged in  agent default  read only  no
 
 PROJECT  FOLDER      STATUS
 repo     /work/repo  folder does not exist; restore it or update the project folder in the configuration; checked as the doctor user; daemon access may differ
@@ -100,6 +100,35 @@ warning: ready: reads the keychain
 `
 		if got != want || err == nil || err.Error() != "profile other: missing is not installed" {
 			t.Errorf("doctor = %v\n%s\nwant\n%s", err, got, want)
+		}
+	}
+}
+
+// A tool that does not answer still shows the effort that its profile asks for.
+func TestDoctorEffortOfAToolThatIsNotReady(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(doctorManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	version := func(context.Context, string) (string, error) { return "", errors.New("not installed") }
+	deps := Deps{
+		Adapters: manifest.Adapters{{Name: "ready"}, {Name: "missing"}},
+		Registry: agents.NewRegistry(
+			agents.Entry{Spec: agents.Spec{Name: "ready"}, Version: version},
+			agents.Entry{Spec: agents.Spec{Name: "missing"}, Version: version},
+		),
+	}
+	var runErr error
+	got := captureStdout(t, func() { runErr = Run(t.Context(), deps, nil, []string{"doctor", path, "--json"}, "") })
+	if runErr == nil || runErr.Error() != "profile dev: not installed" {
+		t.Errorf("doctor error = %v", runErr)
+	}
+	for _, want := range []string{
+		`{"access":"read_only","adapter":"ready","effort":"agent default","error":"not installed","network":"false","profile":"dev"}`,
+		`{"access":"read_only","adapter":"missing","effort":"high","error":"not installed","network":"false","profile":"other"}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("doctor = %s\nwant the row %s", got, want)
 		}
 	}
 }

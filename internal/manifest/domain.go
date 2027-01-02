@@ -172,6 +172,7 @@ func (c configDTO) profile(id string) (workflows.Profile, error) {
 		Model:           model,
 		Models:          models,
 		ModelStrategy:   strategy,
+		Effort:          p.Effort,
 		Alternates:      alternates,
 		AdapterStrategy: adapterStrategy,
 		Instructions:    p.Instructions,

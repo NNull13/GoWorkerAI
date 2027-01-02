@@ -602,6 +602,7 @@ type ReportRepair.StepID string json:"step_id"
 type ReportRepair.Truncated bool json:"truncated,omitempty"
 type ReportStep struct
 type ReportStep.DurationMS int64 json:"duration_ms"
+type ReportStep.Effort string json:"effort,omitempty"
 type ReportStep.Member string json:"member,omitempty"
 type ReportStep.Model string json:"model,omitempty"
 type ReportStep.Profile string json:"profile"

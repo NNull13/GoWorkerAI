@@ -218,6 +218,8 @@ CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND r
 CREATE INDEX tasks_trigger_source ON tasks (source, created_at);
 CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
 CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id);`,
+	// 16: a step keeps the reasoning effort that its profile asked for.
+	"ALTER TABLE step_usage ADD COLUMN effort TEXT NOT NULL DEFAULT ''",
 }
 
 const schema = `
@@ -353,6 +355,7 @@ CREATE TABLE step_usage (
 	cached         INTEGER CHECK (cached >= 0),
 	reasoning      INTEGER CHECK (reasoning >= 0),
 	cost_micro_usd INTEGER CHECK (cost_micro_usd >= 0),
+	effort         TEXT    NOT NULL DEFAULT '',
 	PRIMARY KEY (attempt_id, seq)
 ) STRICT;
 CREATE INDEX attempts_first ON attempts (opened_at) WHERE attempt_no = 1;

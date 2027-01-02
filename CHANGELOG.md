@@ -27,6 +27,7 @@
 - **Why tasks wait in the queue.** When a project has no place left, `goworker status` and the **Tasks** board name the tasks that take the places, and link first to the ones that wait for your approval.
 - **The report tells what went out.** The report of a task, in the window and in `goworker report`, lists each action with what it did, when, and who approved it.
 - **Your branch names.** `open_pull_request` takes `branch`, so that the work goes to `fix/login` instead of `goworker/t_0001`. It never writes over a branch that the task did not make.
+- **Choose how hard an agent thinks.** Each profile takes an `effort`, from `low` to `max`, and the window offers the ones that its model has. The report says which one each step used.
 
 ### Fixed
 

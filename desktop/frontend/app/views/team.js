@@ -11,6 +11,7 @@ const drawerFieldMap = {
   network: { errorId: "error-member-network", controlId: "member-network", advanced: false },
   instructions: { errorId: "error-member-instructions", controlId: "member-instructions", advanced: false },
   model: { errorId: "error-member-model", controlId: "member-model", advanced: true },
+  effort: { errorId: "error-member-effort", controlId: "member-effort", advanced: true },
   timeout: { errorId: "error-member-timeout", controlId: "member-timeout", advanced: true },
   isolation: { errorId: "error-member-isolation", controlId: "member-isolation", advanced: true },
   max_turns: { errorId: "error-member-max-turns", controlId: "member-max-turns", advanced: true },
@@ -266,6 +267,7 @@ function syncRadioCardClasses() {
 function syncUsefulFields() {
   const { tools, mcp } = availableConfigItems();
   for (const [id, useful] of [
+    ["member-effort", chosenProviders().some(({ adapter }) => adapter !== "fake")],
     ["member-tools", tools.length > 0], ["member-mcp", mcp.length > 0],
     ["member-max-turns", chosenProviders().every(({ adapter }) => adapter === "claude")], ["member-isolation", $("member-isolation").value !== "none"],
   ]) {
@@ -323,6 +325,7 @@ function renderProviders() {
   model.closest(".form-field").hidden = several;
   model.replaceChildren(...(!several && providers.length ? [memberModelFields(providers[0], true)] : []));
   $("member-provider-order").replaceChildren(...(several ? providers.map(providerOrderRow) : []));
+  renderEfforts();
   syncRadioCardClasses();
 }
 
@@ -349,6 +352,34 @@ function providerOrderRow(provider, index) {
 const modelCatalogStates = new Set([
   "loading", "not_installed", "signed_out", "timed_out", "too_large", "empty", "invalid_output", "unavailable", "unsupported",
 ]);
+
+// modelCatalogs keeps the last list of models that each provider gave.
+const modelCatalogs = new Map();
+
+// latestModelReads keeps the last read of each provider. A picker that is gone can still get its
+// answer, which must not replace the list of the picker that took its place.
+const latestModelReads = new Map();
+
+// renderEfforts offers the efforts that the chosen models accept. A saved one that they do not
+// accept stays chosen, but its option says so and cannot be chosen again.
+function renderEfforts() {
+  const { effort } = teamDrawerState;
+  const { offered, byDefault } = GoWorkerLogic.memberEfforts(chosenProviders(), modelCatalogs);
+  const named = (value) => t(`team.effort.${value}`);
+  const options = [modelOption("", byDefault ? t("team.effort.default_named", { effort: named(byDefault) }) : t("team.effort.default")),
+    ...offered.map((value) => modelOption(value, named(value)))];
+  if (effort && !offered.includes(effort)) {
+    const missing = modelOption(effort, t("team.effort.missing", { effort: named(effort) }));
+    missing.disabled = true;
+    options.push(missing);
+  }
+  const select = $("member-effort");
+  select.replaceChildren(...options);
+  select.value = effort;
+  select.onchange = () => {
+    teamDrawerState.effort = select.value;
+  };
+}
 
 function modelOption(value, label) {
   const option = element("option", "", label);
@@ -451,11 +482,13 @@ function memberModelFields(provider, allowMultiple) {
         if (provider.models?.length) provider.models[index] = id;
         if (!index) provider.model = id;
         updateAdd();
+        renderEfforts();
       },
       list?.length > 1 ? () => {
         list.splice(index, 1);
         provider.model = list[0];
         drawChoices();
+        renderEfforts();
         pickers[Math.min(index, pickers.length - 1)].focus();
       } : null,
     ));
@@ -474,6 +507,8 @@ function memberModelFields(provider, allowMultiple) {
     if (force && state === "loading") return;
     state = "loading";
     showState();
+    const thisRead = Symbol(provider.adapter);
+    latestModelReads.set(provider.adapter, thisRead);
     try {
       const report = await request("./models/" + encodeURIComponent(provider.adapter) + (force ? "?refresh=1" : ""));
       const catalog = report.providers?.find(({ id }) => id === provider.adapter);
@@ -485,6 +520,10 @@ function memberModelFields(provider, allowMultiple) {
     }
     showState();
     for (const picker of pickers) picker.update(models);
+    if (latestModelReads.get(provider.adapter) !== thisRead) return;
+    modelCatalogs.set(provider.adapter, models);
+    // The form can be closed by the time the list arrives.
+    if (teamDrawerState) renderEfforts();
   }
 
   drawChoices();
@@ -659,6 +698,10 @@ function populateDrawerFromConfig() {
 
   teamDrawerState.providers = GoWorkerLogic.memberProviders(!profileCfg.adapter ? { ...profileCfg, adapter: "codex" } : profileCfg);
   if (Array.isArray(profileCfg.models)) chosenProviders()[0].models = [...profileCfg.models];
+  teamDrawerState.effort = profileCfg.effort ?? "";
+  // A copy has nothing saved yet.
+  const savedModels = teamDrawerState.isNew ? [] : GoWorkerLogic.memberModels(chosenProviders());
+  teamDrawerState.savedEffort = { effort: teamDrawerState.effort, models: savedModels };
   ensureAdapterOption(profileCfg.adapter);
   setRadioValue("adapter-strategy", profileCfg.adapter_strategy, "fallback");
 
@@ -807,6 +850,11 @@ async function submitTeamDrawer(event) {
     focusMemberRole();
     return;
   }
+  const { effort, savedEffort } = teamDrawerState;
+  if (GoWorkerLogic.addsEffortConflict(chosenProviders(), effort, savedEffort, modelCatalogs)) {
+    showDrawerFieldError("effort", t("team.effort.unsupported"));
+    return;
+  }
 
   const toolsList = parseCommaList($("member-tools").value);
   const mcpList = parseCommaList($("member-mcp").value);
@@ -829,7 +877,8 @@ async function submitTeamDrawer(event) {
       network: $("member-network").checked,
       instructions: $("member-instructions").value,
       model: first.model,
-      models: alternates.length ? undefined : first.models?.filter(Boolean),
+      models: GoWorkerLogic.memberModelList(chosenProviders()),
+      effort,
       timeout: $("member-timeout").value.trim(),
       isolation: $("member-isolation").value,
       max_turns: $("member-max-turns").value.trim(),

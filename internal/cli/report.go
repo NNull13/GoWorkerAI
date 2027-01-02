@@ -150,9 +150,9 @@ func writeSteps(b *strings.Builder, steps []client.ReportStep) {
 	}
 	b.WriteString("\nSTEPS\n")
 	w := newTable(b)
-	_, _ = fmt.Fprintln(w, "STEP\tMEMBER\tPROFILE\tPROVIDER\tMODEL\tWAITED\tDURATION\tIN\tCACHED\tOUT")
+	_, _ = fmt.Fprintln(w, "STEP\tMEMBER\tPROFILE\tPROVIDER\tMODEL\tEFFORT\tWAITED\tDURATION\tIN\tCACHED\tOUT")
 	for _, s := range steps {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cell(s.StepID), dashEmpty(cell(s.Member)), dashEmpty(cell(s.Profile)), dashEmpty(cell(s.Provider)), dashEmpty(cell(s.Model)),
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cell(s.StepID), dashEmpty(cell(s.Member)), dashEmpty(cell(s.Profile)), dashEmpty(cell(s.Provider)), dashEmpty(cell(s.Model)), dashEmpty(cell(s.Effort)),
 			formatMS(s.WaitedMS), formatMS(s.DurationMS), formatCount(s.TokensIn), formatCount(s.TokensCached), formatCount(s.TokensOut))
 	}
 	_ = w.Flush()

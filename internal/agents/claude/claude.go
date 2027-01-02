@@ -243,6 +243,8 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		return nil, errors.New("claude: needs a prompt")
 	case s.Model != "" && !ValidModel(s.Model):
 		return nil, fmt.Errorf("claude: invalid model %q", s.Model)
+	case s.Effort != "" && !slices.Contains(workflows.Efforts, s.Effort):
+		return nil, fmt.Errorf("claude: invalid effort %q", s.Effort)
 	}
 	flags, err := policyFlags(s.Access, s.Network, filesystem{DenyRead: s.DenyRead, AllowRead: s.AllowRead, AllowWrite: writable(s.BuildCache)})
 	if err != nil {
@@ -273,6 +275,9 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	}
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
+	}
+	if s.Effort != "" {
+		argv = append(argv, "--effort", s.Effort)
 	}
 	if s.MaxTurns > 0 {
 		argv = append(argv, "--max-turns", strconv.Itoa(s.MaxTurns))

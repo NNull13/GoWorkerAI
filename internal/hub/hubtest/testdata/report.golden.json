@@ -25,6 +25,7 @@
       "member": "alice",
       "profile": "coder",
       "provider": "fake",
+      "effort": "high",
       "waited_ms": 250,
       "duration_ms": 2000,
       "tokens_in": 100,

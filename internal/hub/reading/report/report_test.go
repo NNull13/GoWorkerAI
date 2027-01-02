@@ -182,8 +182,8 @@ func TestStepsCarryTheModelAndMatchWaitsToInvocations(t *testing.T) {
 	}
 	rows := []storage.StepUsage{
 		{Attempt: 1, Step: 0, StepID: "a", Member: "ada", Profile: "ada", Model: "m1", StartedAt: base.Add(time.Second)},
-		{Attempt: 1, Step: 0, StepID: "a", Member: "ada", Profile: "ada", Model: "m1", StartedAt: base.Add(2 * time.Second)},  // repair on the held lease
-		{Attempt: 1, Step: 0, StepID: "a", Member: "bob", Profile: "bob", Model: "m2", StartedAt: base.Add(10 * time.Second)}, // lease released, then a new placement
+		{Attempt: 1, Step: 0, StepID: "a", Member: "ada", Profile: "ada", Model: "m1", StartedAt: base.Add(2 * time.Second)},                  // repair on the held lease
+		{Attempt: 1, Step: 0, StepID: "a", Member: "bob", Profile: "bob", Model: "m2", Effort: "high", StartedAt: base.Add(10 * time.Second)}, // lease released, then a new placement
 		{Attempt: 2, Step: 0, StepID: "a", Member: "ada", Profile: "ada", Model: "m1", StartedAt: base.Add(20 * time.Second)},
 	}
 	events := []storage.AuditEvent{
@@ -196,7 +196,7 @@ func TestStepsCarryTheModelAndMatchWaitsToInvocations(t *testing.T) {
 	if waits[0] != 5 || waits[1] != 0 || waits[2] != 700 || waits[3] != 90 {
 		t.Fatalf("waits = %v", waits)
 	}
-	if steps[2].Member != "bob" || steps[2].Model != "m2" || steps[0].Model != "m1" {
+	if steps[2].Member != "bob" || steps[2].Model != "m2" || steps[2].Effort != "high" || steps[0].Effort != "" || steps[0].Model != "m1" {
 		t.Fatalf("steps = %+v", steps)
 	}
 }

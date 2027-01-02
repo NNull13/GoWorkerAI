@@ -137,11 +137,17 @@ func cliArgs(s agents.Step, exe string) ([]string, error) {
 	if !ValidModel(s.Model) {
 		return nil, errors.New("antigravity: invalid model")
 	}
+	if s.Effort != "" && !slices.Contains(workflows.Efforts, s.Effort) {
+		return nil, fmt.Errorf("antigravity: invalid effort %q", s.Effort)
+	}
 	flags, err := Flags(s.Access, s.Network)
 	if err != nil {
 		return nil, err
 	}
 	args := []string{exe, "--output-format", "stream-json", "--input-format", "stream-json", "--no-server", "--disable-slash-commands", "--model", s.Model}
+	if s.Effort != "" {
+		args = append(args, "--effort", s.Effort)
+	}
 	return append(args, flags...), nil
 }
 

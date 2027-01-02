@@ -1049,6 +1049,34 @@ func TestAlternatesValidation(t *testing.T) {
 	}
 }
 
+func TestProfileEffort(t *testing.T) {
+	before, err := Parse(mustCanonical(t, validConfig()), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, effort := range append([]string{"", "ultra", "High"}, workflows.Efforts...) {
+		t.Run(effort, func(t *testing.T) {
+			cfg := validConfig()
+			editProfile(&cfg, "dev", func(p *Profile) { p.Effort = effort })
+			data, err := cfg.Canonical(testAdapters)
+			if effort != "" && !slices.Contains(workflows.Efforts, effort) {
+				requireCode(t, err, CodeInvalidValue)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := Parse(data, testAdapters)
+			if err != nil || after.Profiles["dev"].Effort != effort {
+				t.Fatalf("effort = %q, %v, want %q", after.Profiles["dev"].Effort, err, effort)
+			}
+			if changes := authority.Changes(before, after); len(changes) != 0 {
+				t.Fatalf("effort changed the authority: %v", changes)
+			}
+		})
+	}
+}
+
 func TestModelListKeepsWorkflowAuthority(t *testing.T) {
 	cfg := validConfig()
 	editProfile(&cfg, "dev", func(p *Profile) { p.Model = new("a") })

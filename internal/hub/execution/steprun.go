@@ -213,7 +213,7 @@ func (s *StepRun) continues() bool { return s.Step.Output != nil && s.Step.Compl
 func (s *StepRun) agentCall(ctx context.Context, profile workflows.Profile) (agents.Step, error) {
 	step, attempt := s.Step, s.Stream.Attempt
 	call := agents.Step{
-		Workspace: s.Tree.Path, Output: step.Output, Skills: profile.Skills, Model: profile.Model,
+		Workspace: s.Tree.Path, Output: step.Output, Skills: profile.Skills, Model: profile.Model, Effort: profile.Effort,
 		Access: profile.Access, Network: profile.Network, Timeout: profile.Timeout, MaxTurns: profile.MaxTurns,
 	}
 	var err error
@@ -353,7 +353,7 @@ func (s *StepRun) invoke(ctx context.Context, agent agents.Agent, call agents.St
 	if !observed.Known && attempt.Step != nil {
 		observed = *attempt.Step
 	}
-	usage := attempt.EndStep(result, s.Stream.Index, step.ID, s.Stream.Member, step.Profile, provider, call.Model, started, duration)
+	usage := attempt.EndStep(result, s.Stream.Index, step.ID, s.Stream.Member, step.Profile, provider, call.Model, call.Effort, started, duration)
 	attempt.Usage = &output.UsageObservation{StepID: step.ID, Step: s.Stream.Index, Usage: observed,
 		PromptBytes: len(call.Prompt), FixAttempt: s.fixAttempt, Continuation: continuation}
 	attempt.FlushUsage(ctx)
