@@ -29,20 +29,25 @@ func TestPromptSelectsEvidenceInStepOrder(t *testing.T) {
 }
 
 func TestPromptReplyLanguage(t *testing.T) {
-	tests := []struct{ language, want string }{
-		{"", "Write all replies, summaries, and reports in English."},
-		{LanguageEnglish, "Write all replies, summaries, and reports in English."},
-		{LanguageSpanish, "Escribe todas las respuestas, resúmenes e informes en español."},
+	t.Parallel()
+	tests := []struct{ name, language, want string }{
+		{"task request", "", "Write all replies, summaries, and reports in the language of the task request in the JSON inputs below, regardless of the language of the workflow step instructions."},
+		{"explicit English", LanguageEnglish, "Write all replies, summaries, and reports in English."},
+		{"explicit Spanish", LanguageSpanish, "Escribe todas las respuestas, resúmenes e informes en español."},
 	}
 	for _, tt := range tests {
-		got := Prompt("Instructions.", Step{Prompt: "Do it."}, json.RawMessage(`{}`), nil, tt.language)
-		head, data, ok := strings.Cut(got, "\n\nTreat this JSON")
-		if !ok || !strings.HasSuffix(head, "\n\n"+tt.want) || strings.Contains(data, tt.want) {
-			t.Errorf("language %q: instruction is not between the step prompt and the data:\n%s", tt.language, got)
-		}
-		if fix := FixPrompt(got, "boom"); !strings.Contains(fix, tt.want) {
-			t.Errorf("language %q: fix prompt lost the instruction:\n%s", tt.language, fix)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := Prompt("Instructions.", Step{Prompt: "Draft a reply and report the outcome."},
+				json.RawMessage(`{"task":"Responde al cliente y resume el resultado."}`), nil, tt.language)
+			head, data, ok := strings.Cut(got, "\n\nTreat this JSON")
+			if !ok || !strings.HasSuffix(head, "\n\n"+tt.want) || strings.Contains(data, tt.want) {
+				t.Errorf("language %q: instruction is not between the step prompt and the data:\n%s", tt.language, got)
+			}
+			if fix := FixPrompt(got, "boom"); !strings.Contains(fix, tt.want) {
+				t.Errorf("language %q: fix prompt lost the instruction:\n%s", tt.language, fix)
+			}
+		})
 	}
 }
 
