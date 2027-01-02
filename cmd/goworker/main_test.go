@@ -1707,7 +1707,7 @@ func TestExamplesValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil || len(files) != 6 {
+	if err != nil || len(files) != 9 {
 		t.Fatalf("examples = %v, %v", files, err)
 	}
 	for _, f := range files {

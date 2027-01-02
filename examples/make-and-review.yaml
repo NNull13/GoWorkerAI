@@ -1,0 +1,31 @@
+# One agent does the work and another reviews it. What the review refuses goes
+# back, up to two times, and then you decide.
+apiVersion: goworker/v1
+
+projects:
+  app:
+    root: /absolute/path/to/project
+
+profiles:
+  maker: {adapter: fake, access: edit}
+  # Another provider reviews best, because it does not share the blind spots.
+  reader: {adapter: fake, access: read_only}
+
+workflows:
+  make-and-review:
+    description: One agent does the work and another reviews it, and what is wrong goes back.
+    projects: [app]
+    inputs:
+      task: {type: string, required: true, max_bytes: 8000}
+    steps:
+      - {id: make, type: agent, profile: maker, allow_empty: true, prompt: "Do the task with the smallest correct change."}
+      - id: review
+        type: agent
+        profile: reader
+        prompt: "Review the change made for the task. Do not edit files. `git diff HEAD` leaves out new files, so also find and read the untracked ones. Set verdict to changes only for problems that must be fixed, and list them in findings."
+        output:
+          fields:
+            - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+            - {name: findings, type: string, max_bytes: 4000}
+        rework: {step: make, when: {field: verdict, equals: changes}, max_rounds: 2}
+      - {id: approval, type: approval, of: [make, review], revise: make}

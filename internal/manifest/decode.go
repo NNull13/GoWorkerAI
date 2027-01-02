@@ -331,6 +331,10 @@ func checkShape(v any, t reflect.Type, path string, errs *Errors) {
 	}
 }
 
+// DocumentType is the type of a configuration document. A program that changes
+// one field reads there what the field takes.
+func DocumentType() reflect.Type { return reflect.TypeFor[configDTO]() }
+
 // jsonFields maps the JSON names of t's fields to their types.
 func jsonFields(t reflect.Type) map[string]reflect.Type {
 	fields := make(map[string]reflect.Type, t.NumField())

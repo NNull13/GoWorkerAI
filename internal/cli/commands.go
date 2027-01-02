@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"runtime/debug"
 
@@ -19,6 +20,8 @@ type Deps struct {
 	Auth     map[string]func(ctx context.Context, executable string) string
 	Flags    map[string]func(access string, network bool) ([]string, error)
 	Warnings map[string]string
+	// Templates holds the example configurations whose workflows are ready to add.
+	Templates fs.FS
 	// StateDir is the private daemon state directory, where artifacts live.
 	StateDir string
 }
@@ -65,7 +68,7 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 	case "answer":
 		return answerTask(ctx, c, args[1:])
 	case "workflows":
-		return workflowsCommand(ctx, c, args[1:])
+		return workflowsCommand(ctx, deps, c, args[1:])
 	case "result":
 		if len(args) != 2 {
 			return usage(Usage("result"))
@@ -94,11 +97,20 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 	case "logs":
 		return logsCommand(ctx, c, args[1:])
 	case "team":
+		if len(args) > 2 || len(args) == 2 && args[1] == "work" {
+			return teamCommand(ctx, deps, c, args[1:])
+		}
 		return TeamCommand(ctx, c, args[1:], os.Stdout)
 	case "triggers":
-		return triggersCommand(ctx, c, args[1:])
+		return triggersCommand(ctx, deps, c, args[1:])
 	case "tools":
 		return functionsCommand(ctx, c, args[1:])
+	case "projects":
+		return projectsCommand(ctx, deps, c, args[1:])
+	case "connections":
+		return connectionsCommand(ctx, deps, c, args[1:])
+	case "skills":
+		return skillsCommand(ctx, deps, c, args[1:])
 	case "secrets":
 		return secretsCommand(ctx, c, args[1:])
 	case "storage":

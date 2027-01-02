@@ -21,8 +21,11 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// ConfigCommand runs goworker config validate|try|diff|apply|show.
+// ConfigCommand runs goworker config validate|try|diff|apply|show|set.
 func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Client, args []string) error {
+	if len(args) > 0 && args[0] == "set" {
+		return setConfig(ctx, adapters, c, args[1:])
+	}
 	if len(args) == 1 && args[0] == "show" {
 		rev, err := c.GetConfig(ctx)
 		if err != nil {
@@ -84,28 +87,47 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog 
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage(Usage("config"))
 	}
-	warnings, err := publicationWarnings(ctx, c, payload, catalog)
+	return publish(ctx, c, publication{payload: payload, catalog: catalog, expect: *expect, repin: *repin, confirm: *yes})
+}
+
+// publication is a configuration to publish.
+type publication struct {
+	payload []byte
+	catalog workflows.Catalog
+	// expect is the revision that it replaces: an ID, none or current.
+	expect         string
+	repin, confirm bool
+	// done says what it changes, for a person, and known are the warnings that the
+	// published configuration already has.
+	done  string
+	known []string
+}
+
+// publish shows what a configuration changes and publishes it. At the terminal
+// it asks before it lets run what could not before.
+func publish(ctx context.Context, c *client.Client, p publication) error {
+	warnings, err := newWarnings(ctx, c, p)
 	if err != nil {
 		return err
 	}
 	printWarnings(warnings)
-	shown, err := showPreview(ctx, c, payload, *repin)
+	shown, err := showPreview(ctx, c, p.payload, p.repin)
 	if err != nil {
 		return err
 	}
-	if *expect == "current" {
+	if p.expect == "current" {
 		// What was shown is what is published, or the daemon refuses.
-		if *expect = shown.Active; *expect == "" {
-			if *expect, err = CurrentRevision(ctx, c); err != nil {
+		if p.expect = shown.Active; p.expect == "" {
+			if p.expect, err = CurrentRevision(ctx, c); err != nil {
 				return err
 			}
 		}
 		AfterCurrentRevision()
 	}
-	req := client.PublishConfigRequest{Config: payload, Expected: *expect, Confirm: *yes, Repin: *repin}
+	req := client.PublishConfigRequest{Config: p.payload, Expected: p.expect, Confirm: p.confirm, Repin: p.repin}
 	rev, err := c.PublishConfig(ctx, req)
 	if failure, ok := errors.AsType[*client.APIError](err); ok && failure.Code == "AUTHORITY_CONFIRMATION" && promptIsTTY() {
-		if !confirmAuthority(failure, shown, *repin) {
+		if !confirmAuthority(failure, shown, p.repin) {
 			return ExitError{Code: 1, Message: "configuration not published"}
 		}
 		req.Confirm = true
@@ -118,7 +140,7 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, catalog 
 	if len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
-	message := "Published the configuration " + rev.ID + ".\n"
+	message := p.done + "Published the configuration " + rev.ID + ".\n"
 	if len(rev.Repinned) > 0 {
 		result["repinned"] = rev.Repinned
 		message += "Repinned tasks: " + strings.Join(rev.Repinned, ", ") + "\n"
@@ -145,14 +167,19 @@ func diffConfig(ctx context.Context, c *client.Client, payload []byte, catalog w
 	if len(args) != 0 {
 		return usage(Usage("config"))
 	}
-	changes, err := c.PreviewConfig(ctx, client.PreviewConfigRequest{Config: payload})
+	return showChanges(ctx, c, publication{payload: payload, catalog: catalog})
+}
+
+// showChanges shows what a publication would change, and publishes nothing.
+func showChanges(ctx context.Context, c *client.Client, p publication) error {
+	changes, err := c.PreviewConfig(ctx, client.PreviewConfigRequest{Config: p.payload})
 	if errors.Is(err, client.ErrNotOffered) {
 		return errors.New("the daemon that is running cannot compare configurations: restart it with this version of goworker")
 	}
 	if err != nil {
 		return err
 	}
-	warnings, err := publicationWarnings(ctx, c, payload, catalog)
+	warnings, err := newWarnings(ctx, c, p)
 	if err != nil {
 		return err
 	}
@@ -160,10 +187,11 @@ func diffConfig(ctx context.Context, c *client.Client, payload []byte, catalog w
 	return say(ctx, configDiff{changes, append([]string{}, warnings...)}, preview.Text(changes, false))
 }
 
-// publicationWarnings are the warnings about a configuration to publish.
-func publicationWarnings(ctx context.Context, c *client.Client, payload []byte, catalog workflows.Catalog) ([]string, error) {
-	repeated, err := compare.Repeated(payload)
-	return slices.Concat(manifest.Warnings(catalog), repeated, stranded(ctx, c, catalog)), err
+// newWarnings are the warnings about a publication, without the known ones.
+func newWarnings(ctx context.Context, c *client.Client, p publication) ([]string, error) {
+	repeated, err := compare.Repeated(p.payload)
+	warnings := slices.Concat(manifest.Warnings(p.catalog), repeated, stranded(ctx, c, p.catalog))
+	return slices.DeleteFunc(warnings, func(warning string) bool { return slices.Contains(p.known, warning) }), err
 }
 
 // stranded warns about the unfinished tasks whose workflow the configuration

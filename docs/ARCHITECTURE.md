@@ -10,6 +10,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | --- | --- |
 | `cmd/goworker` | Composition root: wires concrete adapters and the hub (`wiring.go`), owns the state-directory lock, Unix socket, and daemon lifecycle (`serve.go`), and dispatches CLI subcommands (`main.go`). |
 | `internal/cli` | Operator CLI commands, manifest config checks, `init`, `service`, `doctor`, and exit-code mapping. Receives concrete adapter wiring via `cli.Deps`. |
+| `internal/cli/edit` | The changes that the CLI makes to one part of the published configuration: members, workflows, triggers, projects, connections and skills. It works on the JSON of the document; `internal/manifest` checks the result. |
 | `internal/eval` | Evaluation of workflows: runs cases on a daemon, scores the work with hidden tests, and renders reports offline. |
 | `internal/agentmcp` | The `goworker agent` client and its stdio MCP server for in-task tool calls, and the stdio MCP server of `goworker mcp` for operators. |
 | `client` | Typed Go client for the Unix control socket and the source of its JSON request and response types. |

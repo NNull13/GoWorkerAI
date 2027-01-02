@@ -9,10 +9,18 @@ import (
 	"slices"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/cli/edit"
 )
 
-func triggersCommand(ctx context.Context, c *client.Client, args []string) error {
+// triggersCommand runs goworker triggers.
+func triggersCommand(ctx context.Context, deps Deps, c *client.Client, args []string) error {
 	switch {
+	case len(args) == 2 && args[0] == "show":
+		return showEntry(ctx, c, func(config edit.Document) (edit.Document, error) {
+			return edit.Entry(config, "triggers", "trigger", args[1])
+		})
+	case len(args) > 1 && slices.Contains(editVerbs, args[0]):
+		return editTrigger(ctx, deps, c, args[0], args[1:])
 	case len(args) == 0 || len(args) == 1 && args[0] == "list":
 		return answer(ctx)(c.ListTriggers(ctx))
 	case len(args) <= 2 && len(args) > 0 && args[0] == "log":

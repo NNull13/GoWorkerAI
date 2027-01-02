@@ -15,7 +15,44 @@ This document defines the operator manifest, the task request, and the publish a
 | Add a project | Another entry in `projects`, and its name in the `projects` list of each workflow it uses |
 | Work on more tasks at once | Raise `max_slots` and the `max_parallel` of the project and of the team member |
 
-The rest of this page is the reference.
+You can also [change one thing at a time from the terminal](#changing-it-from-the-terminal), without a file. The rest of this page is the reference.
+
+## Changing it from the terminal
+
+These commands change the published configuration, as the window does. Each one reads it, makes the change, checks the whole result and publishes it. When something is not valid, nothing changes and the error says where it is. A team can start this way, without a `goworker.yaml`:
+
+```sh
+goworker projects add ~/code/shop                                       # a Git repository; its language gives the tests
+goworker team add ana role=Implementer provider=claude access=edit
+goworker team add leo role=Reviewer provider=codex
+goworker workflows add --template make-and-review                       # with whoever fits each step
+goworker triggers add nightly source=schedule cron="0 3 * * *" workflow=make-and-review inputs.task="Update the dependencies."
+```
+
+| Command | Changes |
+| --- | --- |
+| `goworker team add\|set\|remove NAME` | A member with its profile. `add` needs `role=` and `provider=`, and `--like MEMBER` copies one. `team show NAME` prints all its fields. |
+| `goworker workflows add\|set\|remove NAME`, `rename NAME NEW` | A workflow. `workflows templates` lists the ones that are ready, and `--template` adds one; `--by MEMBER` gives all its steps to one member. A new workflow runs on every project unless `projects=` says which. |
+| `goworker triggers add\|set\|remove ID` | A [trigger](#triggers). `workflow=` and `inputs.NAME=` say what it starts. |
+| `goworker projects add FOLDER [NAME]`, `set\|remove NAME` | A project. Every workflow can run on a new one. `check=COMMAND` and `setup=COMMAND` change its commands. |
+| `goworker connections add KIND [NAME]`, `set\|remove\|try NAME` | Mail, webhooks and [MCP servers](#tools). `connections kinds` lists the usual ones and what each needs. |
+| `goworker skills add FOLDER`, `remove NAME` | A skill, from a folder with a `SKILL.md`. |
+| `goworker config set FIELD=VALUE...` | Any other field, such as `max_slots=2` or `rails.approval.policy=always`. |
+
+A change is `FIELD=VALUE`, with the field names of this page:
+
+- A dot goes inside: `steps.review.prompt="..."`. In a list, use the `id` or the `name` of the item, or its position from 0. A name that is not there adds an item.
+- In a list, `FIELD=a,b` sets it, `FIELD+=c` adds and `FIELD-=a` takes out. On a list of steps, `steps=implement,review` puts them in that order.
+- `FIELD=` removes the field.
+- `FIELD=-` reads the value from standard input, for long texts.
+- A value in brackets is YAML, as in `steps+='{id: merge, type: action, action: merge}'`.
+- A step with a `role` or a `profile` and no `type` is an agent step. An input `inputs.NAME=string` takes up to 8000 bytes until you change its `max_bytes`.
+
+Every command takes `--dry-run`, which shows what would change and publishes nothing, `--yes`, which accepts [what the change lets run](#publishing), and `--repin`. On a terminal they ask in place of needing `--yes`. `--file FILE` reads the whole definition in YAML or JSON, which is what `show` prints, so you can copy, edit and put back.
+
+**Keys.** `connections add` asks for the key without showing it, or reads it from standard input: `goworker connections add github --to ana < key.txt`. The daemon tries the connection first and keeps the key apart from the configuration. `--key` gives a new one, or one to a kind that can go without it. Members get only the tools that say that they change nothing, until you choose with `expose=`. Adding a webhook does not try it, because a trial is a message that people read: use `connections try NAME`.
+
+If you keep a `goworker.yaml`, know that `config apply` publishes the file as it is, without what you changed this way. `goworker config show` prints what is published.
 
 ## Sharing a setup
 

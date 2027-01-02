@@ -13,7 +13,7 @@ profiles:
     instructions: "Simulated run for trying GoWorkerAI."
     isolation: none
     timeout: 5m
-    access: edit
+    access: read_only
     network: false
 
   # Real agent. To use it, uncomment this profile and change "profile: fake"

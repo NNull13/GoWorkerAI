@@ -80,6 +80,38 @@ func readSkill(root *os.Root, dir, name string) (skills.Skill, error) {
 	return reader.skill, skills.Validate(reader.skill)
 }
 
+// LoadSkill reads the skill in a folder as a snapshot holds it, and the name that
+// its SKILL.md gives it.
+func LoadSkill(dir string) (name string, skill Skill, err error) {
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", Skill{}, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", Skill{}, err
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile("SKILL.md")
+	if err != nil {
+		return "", Skill{}, fmt.Errorf("a skill is a folder with a SKILL.md: %w", err)
+	}
+	if name, _, err = skills.Parse(data); err != nil {
+		return "", Skill{}, fmt.Errorf("SKILL.md: %w", err)
+	}
+	read, err := readSkill(root, ".", name)
+	return name, snapshotSkill(read), err
+}
+
+// snapshotSkill holds the files of a skill in a configuration.
+func snapshotSkill(skill skills.Skill) Skill {
+	held := Skill{Description: skill.Description}
+	for _, file := range skill.Files {
+		held.Files = append(held.Files, SkillFile{Path: file.Path, Data: base64.StdEncoding.EncodeToString(file.Data)})
+	}
+	return held
+}
+
 // localDir returns the path of a directory below root that no symlink leads to.
 func localDir(root *os.Root, dir string) (string, error) {
 	current := "."

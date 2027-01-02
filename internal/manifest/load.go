@@ -2,7 +2,6 @@ package manifest
 
 import (
 	"bytes"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"maps"
@@ -125,11 +124,7 @@ func (c configDTO) materialize(dir string) (configDTO, error) {
 		if err != nil {
 			return configDTO{}, newErrors(CodeInvalidValue, joinPath("skills", id), "%v", err)
 		}
-		item = Skill{Description: skill.Description}
-		for _, file := range skill.Files {
-			item.Files = append(item.Files, SkillFile{Path: file.Path, Data: base64.StdEncoding.EncodeToString(file.Data)})
-		}
-		items[id] = item
+		items[id] = snapshotSkill(skill)
 	}
 	c.Skills = items
 	profiles := maps.Clone(c.Profiles)

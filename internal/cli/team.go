@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/cli/edit"
 )
 
 // TeamCommand runs goworker team.
@@ -31,6 +32,24 @@ func TeamCommand(ctx context.Context, c *client.Client, args []string, out io.Wr
 	}
 	_, err = io.WriteString(out, FormatTeamTable(resp))
 	return err
+}
+
+// teamCommand shows one member or what each one did, or changes the team.
+func teamCommand(ctx context.Context, deps Deps, c *client.Client, args []string) error {
+	switch {
+	case args[0] == "show" && len(args) == 2:
+		return showEntry(ctx, c, func(config edit.Document) (edit.Document, error) { return edit.Member(config, args[1]) })
+	case args[0] == "work":
+		flags := flag.NewFlagSet("team work", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		days := flags.Int("days", 0, "how many days back")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+			return usage(Usage("team"))
+		}
+		return answer(ctx)(c.TeamWork(ctx, *days))
+	default:
+		return editMember(ctx, deps, c, args[0], args[1:])
+	}
 }
 
 // FormatTeamTable renders team members as a human-readable table.
@@ -117,9 +136,16 @@ func formatTeamTokens(u client.TeamUsage) string {
 
 // workflowsCommand lists what the team can do, or shows one workflow with what
 // it asks for and what it gives back.
-func workflowsCommand(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) > 1 {
-		return usage(Usage("workflows"))
+func workflowsCommand(ctx context.Context, deps Deps, c *client.Client, args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == "templates":
+		return listTemplates(ctx, deps)
+	case len(args) == 2 && args[0] == "show":
+		return showEntry(ctx, c, func(config edit.Document) (edit.Document, error) {
+			return edit.Entry(config, "workflows", "workflow", args[1])
+		})
+	case len(args) > 1:
+		return editWorkflow(ctx, deps, c, args[0], args[1:])
 	}
 	list, err := c.Workflows(ctx)
 	if err != nil || len(args) == 0 {
@@ -130,6 +156,23 @@ func workflowsCommand(ctx context.Context, c *client.Client, args []string) erro
 		return &client.APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND", Message: "workflow not found"}
 	}
 	return answer(ctx)(list.Workflows[i], nil)
+}
+
+// listTemplates lists the workflows that are ready to add.
+func listTemplates(ctx context.Context, deps Deps) error {
+	list, err := edit.Templates(deps.Templates)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	w := newTable(&b)
+	_, _ = fmt.Fprintln(w, "TEMPLATE\tFOR")
+	for _, t := range list {
+		_, _ = fmt.Fprintf(w, "%s\t%s\n", t.Name, t.Description)
+	}
+	_ = w.Flush()
+	outputOf(ctx).next(&b, "workflows add NAME --template TEMPLATE")
+	return say(ctx, map[string]any{"templates": list}, b.String())
 }
 
 func (o output) viewWorkflows(b *strings.Builder, list []client.WorkflowInfo) {
@@ -197,4 +240,19 @@ func writeFields(b *strings.Builder, title string, fields []client.WorkflowField
 		}
 		b.WriteString(line + "\n")
 	}
+}
+
+// viewTeamWork lists what each member did in the tasks that ended.
+func viewTeamWork(b *strings.Builder, work client.TeamWork) {
+	if len(work.Work) == 0 {
+		fmt.Fprintf(b, "No task ended in the last %d days.\n", work.Days)
+		return
+	}
+	w := newTable(b)
+	_, _ = fmt.Fprintln(w, "MEMBER\tTASK\tWORKFLOW\tSTEP\tOUTCOME\tROUNDS\tSENT-BACK")
+	for _, one := range work.Work {
+		back := one.SentBack.Review + one.SentBack.Person + one.SentBack.Rules
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", dashEmpty(cell(one.Member)), cell(one.TaskID), cell(one.Workflow), cell(one.StepID), one.Outcome, one.Rounds, back)
+	}
+	_ = w.Flush()
 }

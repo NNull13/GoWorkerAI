@@ -96,8 +96,6 @@ var paritySurfaces = map[string]string{
 var parityGaps = map[string]map[string]string{
 	"cli": {
 		"GET /providers":      "goworker doctor probes the provider CLIs itself, without a daemon.",
-		"GET /team/work":      "The window compares members and models with it; goworker usage shows what they consumed.",
-		"POST /tools/try":     "Not offered yet: goworker config validate checks a definition, and the window connects it.",
 		"POST /decisions/try": "goworker config try reads a decision from a file, without a daemon.",
 	},
 	"mcp": {

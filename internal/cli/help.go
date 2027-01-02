@@ -21,7 +21,7 @@ var commandUsage = map[string]string{
 	"service":         usagePrefix + "[--state-dir DIR] service install|uninstall|status",
 	"stop":            usagePrefix + "[--state-dir DIR] stop [--force]",
 	"doctor":          usagePrefix + "doctor [FILE]",
-	"config":          usagePrefix + "config validate FILE [--json] | try FILE WORKFLOW DECISION [--values JSON|-] | diff FILE | apply FILE [--expect REV|none|current] [--yes] [--repin] | show",
+	"config":          usagePrefix + "config validate FILE [--json] | try FILE WORKFLOW DECISION [--values JSON|-] | diff FILE | apply FILE [--expect REV|none|current] [--yes] [--repin] | show | set FIELD=VALUE... [--yes] [--repin] [--dry-run]",
 	"submit":          usagePrefix + "submit WORKFLOW --project ID [--input FILE|-] [--key KEY] [--base TASK] [--acceptance TEXT]",
 	"resubmit":        usagePrefix + "resubmit TASK [--cancel]",
 	"list":            usagePrefix + "list [--all] [--before TASK] | --commit COMMIT",
@@ -37,7 +37,7 @@ var commandUsage = map[string]string{
 	"repin":           usagePrefix + "repin TASK",
 	"choose":          usagePrefix + "choose TASK PATH",
 	"answer":          usagePrefix + "answer TASK TEXT|-",
-	"workflows":       usagePrefix + "workflows [NAME]",
+	"workflows":       usagePrefix + "workflows [NAME] | show NAME | templates | add NAME [--template T [--by MEMBER]] [--file FILE|-] [FIELD=VALUE...] | set NAME FIELD=VALUE... | rename NAME NEW | remove NAME [--yes] [--dry-run]",
 	"result":          usagePrefix + "result TASK",
 	"pause":           usagePrefix + "pause [--reason REASON]",
 	"resume":          usagePrefix + "resume [--force]",
@@ -51,10 +51,13 @@ var commandUsage = map[string]string{
 	"recover":         usagePrefix + "recover show|discard|keep|retry TASK",
 	"limits":          usagePrefix + "limits [--refresh] [--json]",
 	"usage":           usagePrefix + "usage [--days N]",
-	"team":            usagePrefix + "team [--json]",
+	"team":            usagePrefix + "team [--json] | work [--days N] | show NAME | add NAME role=ROLE provider=PROVIDER [--like MEMBER] [--file FILE|-] [FIELD=VALUE...] | set NAME FIELD=VALUE... | remove NAME [--yes] [--dry-run]",
 	"tools":           usagePrefix + "tools list | show NAME | save NAME FILE|- | check NAME | try NAME FILE|- | on NAME [--yes] | discard NAME | install go",
+	"projects":        usagePrefix + "projects list | show NAME | add FOLDER [NAME] [FIELD=VALUE...] | set NAME FIELD=VALUE... | remove NAME [--yes] [--dry-run]",
+	"connections":     usagePrefix + "connections list | kinds | show NAME | try NAME | add KIND [NAME] [FIELD=VALUE...] [--key] [--to MEMBER,...] | set NAME [FIELD=VALUE...] [--key] [--to MEMBER,...] | remove NAME [--yes] [--dry-run]",
+	"skills":          usagePrefix + "skills list | add FOLDER | remove NAME [--yes] [--dry-run]",
 	"secrets":         usagePrefix + "secrets list | set NAME",
-	"triggers":        usagePrefix + "triggers list | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | key ID | webhooks | run|fire ID --request-id ID [--input FILE|-]",
+	"triggers":        usagePrefix + "triggers list | show ID | add ID source=SOURCE workflow=WORKFLOW [--file FILE|-] [FIELD=VALUE...] | set ID FIELD=VALUE... | remove ID [--yes] [--dry-run] | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | key ID | webhooks | run|fire ID --request-id ID [--input FILE|-]",
 	"report":          usagePrefix + "report TASK [--json]",
 	"logs":            usagePrefix + "logs TASK [--step ID [--round N] [--repair N] [--tail BYTES]]",
 	"storage":         usagePrefix + "storage stats | prune [--older-than DURATION] [--max-bytes N] [--dry-run]",
@@ -83,13 +86,20 @@ func Welcome() string {
 	return steps + "\n\nRun goworker --help to list every command."
 }
 
-// Usage returns the usage line of command. An unknown command, and the empty
-// one, get the usage line of goworker itself.
+// maxUsage is the longest usage that stays on one line.
+const maxUsage = 120
+
+// Usage returns the usage of command. An unknown command, and the empty one, get
+// that of goworker itself. A long one has a line for each thing that it does.
 func Usage(command string) string {
-	if line, ok := commandUsage[command]; ok {
-		return line
+	line, ok := commandUsage[command]
+	if !ok {
+		return generalUsage
 	}
-	return generalUsage
+	if len(line) > maxUsage {
+		return strings.ReplaceAll(line, " | ", "\n       goworker "+command+" ")
+	}
+	return line
 }
 
 // WantsHelp reports whether args, the arguments after the command name, ask

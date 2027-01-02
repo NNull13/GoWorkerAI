@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/NNull13/GoWorkerAI/v2/examples"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/antigravity"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/claude"
@@ -174,8 +175,9 @@ func manifestAdapters() manifest.Adapters {
 // cliDeps wires concrete agent metadata and doctor probes into internal/cli.
 func cliDeps() cli.Deps {
 	return cli.Deps{
-		Registry: newRegistry(),
-		Adapters: manifestAdapters(),
+		Registry:  newRegistry(),
+		Adapters:  manifestAdapters(),
+		Templates: examples.Manifests,
 		Auth: map[string]func(ctx context.Context, executable string) string{
 			agents.Codex: codexAuth,
 			claude.Name:  claudeAuth,

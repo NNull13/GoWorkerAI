@@ -31,7 +31,9 @@ const (
 )
 
 // Usage is the usage line of the eval command.
-const Usage = "usage: goworker eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]"
+const Usage = "usage: goworker eval list [--cases DIR]" +
+	"\n       goworker eval run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE]" +
+	"\n       goworker eval report RESULTS... [--out FILE]"
 
 type exitError struct {
 	code    int

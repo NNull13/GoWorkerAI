@@ -152,7 +152,7 @@ func TestTriggersCommandUsage(t *testing.T) {
 		{"fire", "manual", "--request-id", "r1", "--input", filepath.Join(t.TempDir(), "missing.json")},
 	} {
 		out := captureStdout(t, func() {
-			if err := triggersCommand(t.Context(), nil, args); ExitStatus(err) != 2 {
+			if err := triggersCommand(t.Context(), Deps{}, nil, args); ExitStatus(err) != 2 {
 				t.Errorf("triggers %q = %v, want usage error", args, err)
 			}
 		})
@@ -274,7 +274,7 @@ func TestTriggersCommandDaemonError(t *testing.T) {
 }
 
 func TestTriggersCommandUsageLine(t *testing.T) {
-	const wantLine = "usage: goworker triggers list | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | key ID | webhooks | run|fire ID --request-id ID [--input FILE|-]"
+	wantLine := Usage("triggers")
 	for _, args := range [][]string{
 		{"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
 		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "key"}, {"triggers", "webhooks", "extra"}, {"triggers", "bogus"},
@@ -317,14 +317,14 @@ func TestTriggerPasswordComesFromStdin(t *testing.T) {
 	promptIsTTY = func() bool { return false }
 	t.Cleanup(func() { promptIsTTY = tty })
 	promptIn = strings.NewReader("abcd efgh\nrest\n")
-	if err := triggersCommand(t.Context(), client.New(socket), []string{"password", "inbox"}); err != nil {
+	if err := triggersCommand(t.Context(), Deps{}, client.New(socket), []string{"password", "inbox"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-received; got != "/triggers/inbox/password abcd efgh" {
 		t.Fatalf("request = %q", got)
 	}
 	promptIn = strings.NewReader("\n")
-	if err := triggersCommand(t.Context(), client.New(socket), []string{"password", "inbox"}); err == nil {
+	if err := triggersCommand(t.Context(), Deps{}, client.New(socket), []string{"password", "inbox"}); err == nil {
 		t.Fatal("an empty password was sent")
 	}
 }

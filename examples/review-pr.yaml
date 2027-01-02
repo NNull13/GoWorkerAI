@@ -1,0 +1,29 @@
+# Reads the changes of a pull request or of a branch. A trigger with the source
+# pull_request can start it for each new one.
+apiVersion: goworker/v1
+
+projects:
+  app:
+    root: /absolute/path/to/project
+
+profiles:
+  reader: {adapter: fake, access: read_only}
+
+workflows:
+  review-pr:
+    description: Reads the changes of a pull request or a branch and says what it finds, without changing it.
+    projects: [app]
+    inputs:
+      pull_request: {type: string, required: true, max_bytes: 300}
+      summary: {type: string, max_bytes: 200}
+    starts_from: pull_request
+    steps:
+      - id: review
+        type: agent
+        profile: reader
+        prompt: "Review the changes that the task started with. Do not edit files. Look for errors, risks and missing tests, and read the code around each change to be sure. Set verdict to changes only for problems that must be fixed. List each finding with its file and line, the most serious first, and leave out matters of taste."
+        output:
+          fields:
+            - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+            - {name: findings, type: string, max_bytes: 8000}
+      - {id: approval, type: approval, of: [review]}

@@ -1,4 +1,5 @@
-// Package examples embeds the example manifests for the tests that validate them.
+// Package examples embeds the example manifests, whose workflows the command line offers
+// as templates.
 package examples
 
 import "embed"
