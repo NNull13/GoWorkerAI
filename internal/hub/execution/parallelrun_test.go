@@ -367,7 +367,7 @@ func TestParallelStepSurvivesACutAtEachPoint(t *testing.T) {
 			r := startParallelRig(t, db, ws, "",
 				scripted("prepare", "echo seed > seed.txt"), approvalOf("begin", "prepare"),
 				fmt.Sprintf(`{"id":"review","type":"parallel","branches":[%s,%s,%s]}`,
-					branch("left", scripted("left-edit", "cat seed.txt; echo left > left.txt; sed -i '1i left' shared.txt")),
+					branch("left", scripted("left-edit", "cat seed.txt; echo left > left.txt; { echo left; cat shared.txt; } > all.txt; mv all.txt shared.txt")),
 					branch("right", scripted("right-edit", "cat seed.txt; echo right > right.txt; echo right >> shared.txt")),
 					branch("look", strings.Replace(scripted("look", "cat seed.txt"), "writer", "reader", 1))),
 				approvalOf("gate", "review"))

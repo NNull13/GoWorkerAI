@@ -984,7 +984,13 @@ func TestSplitTemplateIsTheOneOfInit(t *testing.T) {
 	run("git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
 	run(binary, "init", "--dir", dir, "--template", "starter")
 
-	state := []string{"--state-dir", filepath.Join(t.TempDir(), "state")}
+	// The path of a Unix socket is limited to 104 bytes on macOS, and t.TempDir has the name of the test.
+	stateDir, err := os.MkdirTemp("", "gw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	state := []string{"--state-dir", stateDir}
 	serve := exec.CommandContext(t.Context(), binary, append(state, "serve")...)
 	if err := serve.Start(); err != nil {
 		t.Fatal(err)
