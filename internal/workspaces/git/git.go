@@ -35,7 +35,10 @@ const (
 // evidence. The files of a workspace belong to its task, and so does its .git:
 // an agent can rewrite both, so no method here opens that .git once the
 // workspace exists. See view.
-type Workspace struct{}
+type Workspace struct {
+	// PushTimeout bounds Push. Zero means two minutes.
+	PushTimeout time.Duration
+}
 
 // New returns a Git-backed workspace adapter.
 func New() *Workspace { return &Workspace{} }

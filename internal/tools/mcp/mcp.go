@@ -22,6 +22,10 @@ import (
 // callTimeout bounds a call that brings no deadline.
 const callTimeout = 30 * time.Second
 
+// errNoAnswer reports a request that may have reached the server, whose answer
+// did not come or cannot be read.
+var errNoAnswer = errors.New("the answer of the MCP server was lost")
+
 // Runner maintains a server per task and catalog entry.
 type Runner struct {
 	// Secrets returns the value of a secret that the hub keeps.
@@ -56,7 +60,11 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool 
 	}
 	var result json.RawMessage
 	err := r.use(ctx, task, def, func(ctx context.Context, s *server) error {
-		return s.call(ctx, "tools/call", map[string]any{"name": tool, "arguments": input}, &result)
+		err := s.call(ctx, "tools/call", map[string]any{"name": tool, "arguments": input}, &result)
+		if errors.Is(err, errNoAnswer) {
+			err = fmt.Errorf("%w: %w", tools.ErrUncertain, err)
+		}
+		return err
 	})
 	return result, false, err
 }

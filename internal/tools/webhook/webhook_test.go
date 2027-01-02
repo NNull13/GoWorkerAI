@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -156,5 +157,46 @@ func TestShorten(t *testing.T) {
 	got := shorten("a" + strings.Repeat("ñ", maxAnswer))
 	if want := "a" + strings.Repeat("ñ", maxAnswer/2-1) + "…"; got != want {
 		t.Errorf("%d bytes, want %d", len(got), len(want))
+	}
+}
+
+// Only a message that never left can be sent again without asking.
+func TestRunSaysWhenTheMessageMayHaveArrived(t *testing.T) {
+	t.Parallel()
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	cut := func(answer string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = io.WriteString(conn, answer)
+			_ = conn.Close()
+		}))
+		t.Cleanup(server.Close)
+		return server.URL
+	}
+	for _, tt := range []struct {
+		name, address string
+		want          bool
+	}{
+		{"nobody listens", closed.URL, false},
+		{"cut before the answer", cut(""), true},
+		{"cut inside the answer", cut("HTTP/1.1 200 OK\r\nContent-"), true},
+		{"cut inside a redirect", cut("HTTP/1.1 303 See Other\r\nLocation: /done\r\nContent-Length: 90\r\n\r\nsee"), true},
+		{"cut inside the text of an answer", cut("HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\nok"), true},
+		{"cut inside the reason of a gateway", cut("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 90\r\n\r\nupstream"), true},
+		{"cut past what is read of a gateway", cut("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 131072\r\n\r\n" + strings.Repeat("x", 80<<10)), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, _, err := runnerFor(tt.address+"/s3cr3t-token").Run(t.Context(), "t1", definition, "", bodyInput(t, "Out"))
+			if err == nil || errors.Is(err, tools.ErrUncertain) != tt.want || strings.Contains(err.Error(), "s3cr3t") {
+				t.Errorf("error = %v, want uncertain %t and no address", err, tt.want)
+			}
+		})
 	}
 }

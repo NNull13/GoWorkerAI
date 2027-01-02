@@ -232,3 +232,19 @@ func blockedInRun(stack string) bool {
 
 // testSignature is a well-formed request signature for tests that call the store directly.
 const testSignature = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// A local server that ends after it got the call may have done its work.
+func TestLocalCallInDoubt(t *testing.T) {
+	t.Parallel()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		_, _ = bufio.NewReader(inR).ReadString('\n')
+		_ = outW.Close()
+	}()
+	s := &server{connection: &stdio{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}}
+	r := &Runner{servers: map[string]*server{"t_1\x00server": s}}
+	if _, _, err := r.Run(t.Context(), "t_1", workflows.Tool{Name: "server", Kind: "mcp", Expose: []string{"echo"}}, "echo", json.RawMessage(`{}`)); !errors.Is(err, tools.ErrUncertain) {
+		t.Errorf("error = %v, want uncertain", err)
+	}
+}

@@ -119,7 +119,7 @@ An approval of an [action step](CONFIGURATION.md#actions) has `action`, everywhe
 - `step`, `name` and `kind`: the step, the built-in action or the tool, and `builtin`, `mail`, `webhook` or `code`. `about` is the description of the tool.
 - `data`: the object that the action receives. `required` names its fields that need a value. `fixed` is true when it cannot be corrected, because it names what changes.
 - `target`: the existing thing that changes, with any of `url`, `title`, `branch`, `commit`, `before`, `after`, and `checks` (`passed`, `failed` or `pending`). `protected` is a branch whose name `confirm_protected` has to repeat; without it the answer is `RAIL_BLOCKED`. `untested` says that nothing tests the result.
-- `why`: `policy` (the step always asks), `rule`, `rails`, `autonomy` (it is paused), `protected`, `changed` (the target or the data is not what was approved), `failed` (it did nothing), or `uncertain` (nobody knows whether it happened). `detail` adds the rule or the failure in words.
+- `why`: `policy` (the step always asks), `rule`, `rails`, `autonomy` (it is paused), `protected`, `changed` (the target or the data is not what was approved), `failed` (it did nothing), or `uncertain` (nobody knows whether it happened, for example because the connection broke before the answer). `detail` adds the rule or the failure in words.
 - `done`: the actions that already happened, as `{step, name, result?}`.
 - `next`: the ones that follow, as `{step, name, data?, from?, asks}`. `from` names where the data that is not known yet comes from.
 

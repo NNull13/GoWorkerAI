@@ -3,6 +3,7 @@
 package git
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -158,13 +159,16 @@ func remoteEnv() []string {
 
 // Push sends a commit to a branch of the remote, without force: a branch that
 // has other commits stays as it is.
-func (*Workspace) Push(ctx context.Context, project, branch, commit string) error {
-	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+func (w *Workspace) Push(ctx context.Context, project, branch, commit string) error {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(w.PushTimeout, remoteTimeout))
 	defer cancel()
 	if _, err := run(ctx, project, nil, "check-ref-format", branchRef(branch)); err != nil {
 		return fmt.Errorf("%q is not a branch name", branch)
 	}
 	if _, err := run(ctx, project, remoteEnv(), "push", "--quiet", "--no-follow-tags", "--recurse-submodules=no", remoteName, commit+":"+branchRef(branch)); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("push %s: the remote %s did not answer in time", branch, remoteName)
+		}
 		return fmt.Errorf("push %s to the remote %s: %w", branch, remoteName, err)
 	}
 	return nil

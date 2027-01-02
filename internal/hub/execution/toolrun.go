@@ -63,6 +63,12 @@ func (s *StepRun) runTool(ctx context.Context) (workflows.StepEvidence, error) {
 	}
 	if failure == nil && result.Truncated {
 		failure = fmt.Errorf("it returned more than %d KiB", workflows.MaxToolAnswer>>10)
+		if tool.Acts() {
+			failure = fmt.Errorf("%w: %w", tools.ErrUncertain, failure)
+		}
+	}
+	if tool.Acts() && errors.Is(failure, tools.ErrUncertain) {
+		return workflows.StepEvidence{}, fmt.Errorf("step %s: %s: %w; see %s: %w", step.ID, tool.Name, failure, data.Log, agents.ErrUncertain)
 	}
 	if failure != nil && !step.GoOn {
 		return workflows.StepEvidence{}, fmt.Errorf("tool_failed: step %s: %w; see %s", step.ID, failure, data.Log)

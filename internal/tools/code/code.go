@@ -111,7 +111,7 @@ func (w *Workshop) Check(ctx context.Context, f functions.Function) (tools.CodeR
 			if err != nil {
 				return report, err
 			}
-			outcome, err := w.run(ctx, argv, input, answer, env, exampleTimeout)
+			outcome, err := w.run(ctx, argv, input, answer, d.Rehearsable, env, exampleTimeout)
 			if err != nil {
 				return report, err
 			}
@@ -143,7 +143,7 @@ func (w *Workshop) Try(ctx context.Context, f functions.Function, input json.Raw
 	if err != nil {
 		return functions.Outcome{}, err
 	}
-	return w.run(ctx, argv, input, nil, env, limit)
+	return w.run(ctx, argv, input, nil, d.Rehearsable, env, limit)
 }
 
 func problemError(problems []functions.Problem) error {
@@ -309,12 +309,14 @@ func buildPython(ctx context.Context, path, dir, source string) ([]functions.Pro
 	return []functions.Problem{problem}, nil
 }
 
-// run calls a built function once. Its own errors are part of the outcome.
-func (w *Workshop) run(ctx context.Context, argv []string, input json.RawMessage, answer *functions.Answer, env map[string]string, limit time.Duration) (functions.Outcome, error) {
+// run calls a built function once. Its own errors are part of the outcome. watch
+// says that the harness may follow its requests, because it has no client of its own.
+func (w *Workshop) run(ctx context.Context, argv []string, input json.RawMessage, answer *functions.Answer, watch bool, env map[string]string, limit time.Duration) (functions.Outcome, error) {
 	call, err := json.Marshal(struct {
 		Input  json.RawMessage   `json:"input"`
 		Answer *functions.Answer `json:"answer,omitempty"`
-	}{input, answer})
+		Watch  bool              `json:"watch,omitempty"`
+	}{input, answer, watch})
 	if err != nil {
 		return functions.Outcome{}, err
 	}
@@ -337,20 +339,20 @@ func (w *Workshop) run(ctx context.Context, argv []string, input json.RawMessage
 	case ctx.Err() != nil:
 		return result, ctx.Err()
 	case errors.Is(ended, context.DeadlineExceeded):
-		result.Error, result.Late = fmt.Sprintf("it took more than %s", limit), true
+		result.Error, result.Late, result.Uncertain = fmt.Sprintf("it took more than %s", limit), true, true
 		return result, nil
 	case ended != nil:
-		return result, ended
+		return result, fmt.Errorf("%w: %w", tools.ErrUncertain, ended)
 	case out.Truncated():
-		result.Error = fmt.Sprintf("what came out is larger than %d KiB", tools.MaxOutput>>10)
+		result.Error, result.Uncertain = fmt.Sprintf("what came out is larger than %d KiB", tools.MaxOutput>>10), true
 		return result, nil
 	}
 	var said functions.Outcome
 	if err := json.Unmarshal([]byte(out.String()), &said); err != nil {
-		result.Error = fmt.Sprintf("it ended with exit status %d and no result", outcome.ExitCode())
+		result.Error, result.Uncertain = fmt.Sprintf("it ended with exit status %d and no result", outcome.ExitCode()), true
 		return result, nil
 	}
-	result.Output, result.Sent, result.Error = said.Output, said.Sent, hide(said.Error, env)
+	result.Output, result.Sent, result.Error, result.Uncertain = said.Output, said.Sent, hide(said.Error, env), said.Uncertain
 	return result, nil
 }
 

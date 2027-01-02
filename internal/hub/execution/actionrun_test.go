@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
@@ -33,6 +35,7 @@ import (
 type actionHub struct {
 	*hub.Hub
 	db           *sqlite.Store
+	git          *gitws.Workspace
 	root, remote string
 
 	mu    sync.Mutex
@@ -130,14 +133,14 @@ func (h *actionHub) Ready(_ context.Context, _, ref string) error {
 // with the ID write that changes a file.
 func newActionHub(t *testing.T, steps string) *actionHub {
 	t.Helper()
-	h := &actionHub{root: t.TempDir(), remote: t.TempDir(), written: "work", db: hubtest.OpenStore(t)}
+	h := &actionHub{root: t.TempDir(), remote: t.TempDir(), written: "work", db: hubtest.OpenStore(t), git: gitws.New()}
 	hubtest.FailureGit(t, h.remote, "init", "-q", "--bare")
 	hubtest.FailureGit(t, h.root, "init", "-q", "-b", "develop")
 	hubtest.FailureGit(t, h.root, "commit", "-q", "--allow-empty", "-m", "base")
 	hubtest.FailureGit(t, h.root, "branch", "main")
 	hubtest.FailureGit(t, h.root, "switch", "-q", "--detach")
 	hubtest.FailureGit(t, h.root, "remote", "add", "origin", h.remote)
-	h.Hub = hub.New(hub.Deps{Store: h.db, Workspace: gitws.New(), PullRequests: h, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
+	h.Hub = hub.New(hub.Deps{Store: h.db, Workspace: h.git, PullRequests: h, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
 		BrokerFactory: func(c workflows.Catalog, a tools.Auditor, _ tasks.Task) *tools.Broker {
 			return tools.New(c, map[string]tools.Runner{"code": h}, a)
 		},
@@ -584,5 +587,41 @@ func TestMergeActionTwice(t *testing.T) {
 	h.ended(t, h.submit(t, `{}`))
 	if got := hubtest.RecoveryGit(t, h.root, "rev-list", "--count", "develop"); got != "3" {
 		t.Errorf("develop has %s commits", got)
+	}
+}
+
+// A connection that broke is in doubt, so it asks even if the step goes on when it fails.
+func TestActionInDoubtAfterACut(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(tellStep, `,"approval":"never","on_failure":"continue"`))
+	h.sending(func(context.Context) error { return fmt.Errorf("%w: EOF", tools.ErrUncertain) })
+	id := h.submit(t, `{}`)
+	approval, action := h.asked(t, "")
+	if action.Why != tasks.AskUncertain || !strings.Contains(action.Detail, "EOF") {
+		t.Fatalf("action = %+v", action)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{Answer: tasks.AnswerDone})
+	h.ended(t, id)
+	if got := h.got(); len(got) != 0 {
+		t.Errorf("sent %q after a person said that it was done", got)
+	}
+}
+
+// A push that nobody answers ends by its own limit, and trying it again is safe.
+func TestOpenPullRequestWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	// The system accepts the connection, and nobody reads it.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	h := newActionHub(t, fmt.Sprintf(openStep, `,"approval":"never"`))
+	h.git.PushTimeout = time.Second
+	hubtest.FailureGit(t, h.root, "remote", "set-url", "origin", "git://"+listener.Addr().String()+"/project")
+	id := h.submit(t, `{}`)
+	_, action := h.asked(t, "")
+	if want := "push goworker/" + id + ": the remote origin did not answer in time"; action.Why != tasks.AskFailed || action.Detail != want {
+		t.Errorf("action = %+v, want %q", action, want)
 	}
 }

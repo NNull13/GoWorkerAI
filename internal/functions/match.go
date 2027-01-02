@@ -16,6 +16,8 @@ type Outcome struct {
 	Error string `json:"error,omitempty"`
 	// Late says that it took too long, so nobody knows all that it did.
 	Late bool `json:"late,omitempty"`
+	// Uncertain says that it may have acted before it failed.
+	Uncertain bool `json:"uncertain,omitempty"`
 	// Sent are the requests of a rehearsal, which nobody received.
 	Sent []Sent `json:"sent,omitempty"`
 	// Log is what it printed.

@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 )
 
 // ErrSignIn reports that a remote server refused the credential, or wants one.
@@ -78,9 +80,12 @@ func (r *remote) call(ctx context.Context, method string, params, result any) er
 		answer, err = readEvents(resp.Body, r.id)
 	} else {
 		err = json.NewDecoder(io.LimitReader(resp.Body, maxResponseLine)).Decode(&answer)
+		if err == nil && !answer.answers(r.id) {
+			err = errors.New("it answers another request")
+		}
 	}
 	if err != nil {
-		return fmt.Errorf("read the answer of the MCP server: %w", err)
+		return fmt.Errorf("%w: %w", errNoAnswer, err)
 	}
 	if err = answer.decode(result); err != nil || method != "initialize" {
 		return err
@@ -122,7 +127,10 @@ func (r *remote) post(ctx context.Context, message any) (*http.Response, error) 
 	if err != nil {
 		return nil, err
 	}
-	resp, err := r.http.Do(req)
+	resp, reached, err := tools.Send(r.http, req)
+	if err != nil && reached {
+		return nil, fmt.Errorf("%w: %w", errNoAnswer, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reach the MCP server: %w", err)
 	}
@@ -133,8 +141,11 @@ func (r *remote) post(ctx context.Context, message any) (*http.Response, error) 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, ErrSignIn
 	}
-	reason, _ := io.ReadAll(io.LimitReader(resp.Body, maxReason))
-	return nil, fmt.Errorf("the MCP server answered %s: %s", resp.Status, strings.Join(strings.Fields(string(reason)), " "))
+	reason, err := tools.ReadReply(resp)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errNoAnswer, err)
+	}
+	return nil, fmt.Errorf("the MCP server answered %s: %s", resp.Status, strings.Join(strings.Fields(string(reason[:min(len(reason), maxReason)])), " "))
 }
 
 // readEvents returns the message of the stream that answers id.

@@ -132,6 +132,8 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 		return 0, "", ctx.Err()
 	case errors.Is(err, tools.ErrTimeout):
 		return a.ask(ctx, tasks.AskUncertain, "it did not end in time")
+	case errors.Is(err, tools.ErrUncertain):
+		return a.ask(ctx, tasks.AskUncertain, err.Error())
 	case err != nil:
 		return a.failed(ctx, err)
 	}
@@ -144,7 +146,7 @@ func (a *actionRun) useTool(ctx context.Context) (json.RawMessage, error) {
 		err = refused(result.Output)
 	}
 	if err == nil && result.Truncated {
-		return nil, fmt.Errorf("it returned more than %d KiB: %w", workflows.MaxToolAnswer>>10, tools.ErrTimeout)
+		return nil, fmt.Errorf("%w: it returned more than %d KiB", tools.ErrUncertain, workflows.MaxToolAnswer>>10)
 	}
 	if err != nil || len(a.tool.Outputs) == 0 {
 		return json.RawMessage("{}"), err
