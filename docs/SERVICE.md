@@ -27,13 +27,9 @@ The state directory holds the database, the logs and diffs of each task, and a w
 
 Below 5 GiB of free space on that disk, `goworker inbox`, `status` and `doctor` warn. Below 2 GiB the daemon empties the build caches that nothing uses. If that is not enough, no new task starts. Running tasks finish, and the others start by themselves when there is room.
 
-With a full disk nothing already stored is lost.
+When the database runs out of space, a submission or approval that cannot be saved asks you to free space and try again. Previously saved state stays intact. The daemon retries writing a finished attempt's outcome while it is running. If it cannot save a failed task's partial work, it marks that task interrupted and keeps its workspace. Other tasks can start once the normal disk-space and dispatch limits allow them. Use `goworker recover show TASK` to inspect the retained work.
 
-- New submissions fail with `database or disk is full`.
-- A task that ends stays `running` until there is space.
-- A daemon that is starting says that the disk is full and exits. systemd starts it again every 5 seconds.
-
-Free some space and it goes on by itself. You can delete old backups, `state.sqlite.v*.bak`. Never delete `state.sqlite`, or the `-wal` and `-shm` files next to it.
+A daemon that runs out of space during startup exits. systemd starts it again every 5 seconds. To free space, you can delete old backups, `state.sqlite.v*.bak`. Keep `state.sqlite` and the `-wal` and `-shm` files next to it.
 
 Nothing rotates `logs/daemon.log`. It holds what the daemon prints: startup errors, warnings, and one line for events such as a paused task or an automatic prune. You can empty it while the daemon runs:
 

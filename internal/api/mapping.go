@@ -27,6 +27,7 @@ func wireHub(value storage.HubStatus) client.HubStatus {
 	for i, project := range value.Full {
 		status.Full[i] = client.FullProject(project)
 	}
+	status.Retained = value.Retained
 	return status
 }
 

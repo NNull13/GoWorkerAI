@@ -14,6 +14,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -386,6 +387,11 @@ func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 }
 
 func respond(w http.ResponseWriter, value any, err error) {
+	if errors.Is(err, storage.ErrDiskFull) {
+		writeJSON(w, http.StatusInsufficientStorage, client.ErrorResponse{Code: "DISK_FULL",
+			Message: "The disk is full. Nothing already saved was lost. Free up disk space and try again."})
+		return
+	}
 	if failure, ok := errors.AsType[*fault.Error](err); ok {
 		if status, code := useCaseProblem(failure.Kind); code != "" {
 			problem(w, status, code, err)
@@ -409,6 +415,8 @@ func respond(w http.ResponseWriter, value any, err error) {
 		problem(w, http.StatusConflict, "TRIGGER_PAUSED", err)
 	case errors.Is(err, storage.ErrAutonomyPaused):
 		problem(w, http.StatusConflict, "AUTONOMY_PAUSED", err)
+	case errors.Is(err, delivery.ErrWorkNotSaved):
+		problem(w, http.StatusConflict, "WORK_NOT_SAVED", err)
 	case errors.Is(err, storage.ErrNotFound):
 		problem(w, http.StatusNotFound, "NOT_FOUND", err)
 	case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrPaused):

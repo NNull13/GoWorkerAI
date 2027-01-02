@@ -307,6 +307,32 @@ func TestInterruptedTransitionRollsBackWithoutAudit(t *testing.T) {
 	}
 }
 
+func TestWriteRollsBackWhenDiskIsFull(t *testing.T) {
+	s := openTestStore(t, filepath.Join(t.TempDir(), "state.sqlite"))
+	ctx := t.Context()
+	if _, err := s.db.ExecContext(ctx, "CREATE TABLE disk_full_test (data BLOB); INSERT INTO disk_full_test VALUES ('saved')"); err != nil {
+		t.Fatal(err)
+	}
+	// Limit the writer to its current database size to get SQLITE_FULL without filling the disk.
+	if _, err := s.db.ExecContext(ctx, "PRAGMA max_page_count = 1"); err != nil {
+		t.Fatal(err)
+	}
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE disk_full_test SET data = 'unsaved'"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO disk_full_test VALUES (zeroblob(1048576))")
+		return err
+	})
+	if !errors.Is(err, storage.ErrDiskFull) {
+		t.Fatalf("write error = %v, want ErrDiskFull", err)
+	}
+	var data string
+	if err := s.readDB.QueryRowContext(ctx, "SELECT data FROM disk_full_test").Scan(&data); err != nil || data != "saved" {
+		t.Fatalf("existing row = %q, %v", data, err)
+	}
+}
+
 func openTestStore(t *testing.T, path string) *Store {
 	t.Helper()
 	s, err := Open(path)

@@ -42,6 +42,7 @@
 - **Antigravity runs commands again on Linux.** `agy` 1.6.7 reads `/proc/self/exe` before each command, and its sandbox had no `/proc`, so every command failed. Now the sandbox has a new `/proc` that shows only its own processes or, where the system refuses that, as in most containers, only a link to `agy`.
 - **New task says what a workflow does.** It names each action and says whether it asks you first, and it counts the agents on the path with the most. A workflow that only sends a message no longer shows "0 agents".
 - **A GitHub trigger misses nothing after you save it.** A label or a pull request that came later in the same minute was passed over without a word. Now it starts its task.
+- **A full disk stops only its task.** When the unfinished work of a task cannot be saved, the other tasks of the project go on. The task stays in the inbox until you recover that work. Submitting or approving without space now says so, and that nothing already saved was lost.
 
 ## 2.0.0 - 2026-12-27
 

@@ -22,6 +22,10 @@ func TestFrontendLogicHelpers(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[2]);
 
+assert.deepEqual(logic.failureReason(
+  "preserve failed workspace: unable to save partial work; partial work is still in the workspace, use goworker recover to save it\nagent failed"
+), {code: "partial_work_retained", params: {reason: "agent failed"}});
+
 const allOn = {approval: true, failure: true, pause: true, mission: true};
 for (const [name, stored, expected] of [
   ["nothing stored", null, allOn],
@@ -1655,7 +1659,8 @@ func TestHeldProjectIsShownAndBilingual(t *testing.T) {
 		}
 	}
 	c := catalogs(t)
-	for _, key := range []string{"recovery.held_title", "recovery.held_subtitle", "recovery.choices", "recovery.holds"} {
+	for _, key := range []string{"recovery.held_title", "recovery.held_subtitle", "recovery.task_title", "recovery.task_subtitle",
+		"recovery.choices", "recovery.holds", "failure.reason.partial_work_retained"} {
 		for _, lang := range []string{"en", "es"} {
 			if c[lang][key] == "" {
 				t.Errorf("%s catalog lacks %q", lang, key)

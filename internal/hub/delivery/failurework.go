@@ -14,11 +14,15 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
+// ErrWorkNotSaved reports that the partial work of a task exists only in its workspace.
+var ErrWorkNotSaved = errors.New("preserve failed workspace: unable to save partial work")
+
 // PreserveFailedWork keeps the workspace whenever its patch cannot be safely saved.
+// It then returns ErrWorkNotSaved.
 func (h *Deliverer) PreserveFailedWork(ctx context.Context, task tasks.Task, project, workspace string) error {
 	err := h.saveFailedWork(ctx, task, project, workspace)
 	if err != nil {
-		return errors.New("preserve failed workspace: unable to save partial work")
+		return ErrWorkNotSaved
 	}
 	return nil
 }

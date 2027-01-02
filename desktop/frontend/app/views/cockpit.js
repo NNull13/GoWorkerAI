@@ -44,6 +44,7 @@ async function loadInbox() {
     const inbox = await request("./inbox");
     if (sequence !== inboxRequest) return;
     currentInbox = inbox;
+    if (currentSnapshot) renderRecoveryBanner(currentSnapshot);
     cockpitSoon();
     renderBoard();
     refreshTeamActivity();

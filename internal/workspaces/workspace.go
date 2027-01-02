@@ -67,7 +67,8 @@ type Workspace interface {
 	Base(ctx context.Context, project, path, artifacts string) (string, error)
 	// Evidence returns the binary-safe patch from base to the current
 	// workspace content, including untracked files. It is deterministic for
-	// identical content and bounded in size.
+	// identical content and bounded in size. Its error wraps syscall.ENOSPC
+	// when the disk is full.
 	Evidence(ctx context.Context, project, path, artifacts, base string) ([]byte, error)
 	// Deliver commits workspace content measured against base to a new local
 	// branch and returns the branch and its commit. If the project already has

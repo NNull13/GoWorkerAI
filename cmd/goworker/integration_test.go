@@ -126,16 +126,20 @@ func TestDaemonCancelKillsStubbornStepAndRunsNext(t *testing.T) {
 	}
 }
 
-func TestDaemonCaptureFailureInterruptsAndHoldsProject(t *testing.T) {
+func TestDaemonCaptureFailureRetainsOnlyItsTask(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a file with mode 000, so capture cannot be broken this way")
 	}
 	d := startDaemonTest(t)
-	// A file that nobody may read breaks evidence capture.
-	d.check = []string{"/bin/sh", "-c", "echo secret > unreadable && chmod 000 unreadable"}
+	// A file that nobody may read breaks evidence capture in the first task only.
+	trigger := filepath.Join(t.TempDir(), "fail-first")
+	if err := os.WriteFile(trigger, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.check = []string{"/bin/sh", "-c", `if [ -f "$1" ]; then rm "$1" && echo secret > unreadable && chmod 000 unreadable; fi`, "check", trigger}
 	d.publish(t, "none", "demo", "Implement the request.")
 	first := d.submit(t, "broken", "breaks its own workspace")
-	second := d.submit(t, "blocked", "must not run")
+	second := d.submit(t, "next", "runs without recovering the first task")
 
 	first = d.awaitTask(t, first.ID, client.TaskInterrupted)
 	if !strings.Contains(first.Reason, "preserve failed workspace") {
@@ -143,24 +147,34 @@ func TestDaemonCaptureFailureInterruptsAndHoldsProject(t *testing.T) {
 	}
 	var status client.HubStatus
 	d.call(t, http.MethodGet, "/hub", nil, http.StatusOK, &status)
-	if status.Paused || len(status.Held) != 1 || status.Held[0].Project != first.Project ||
-		!slices.Equal(status.Held[0].Tasks, []string{first.ID}) {
+	if status.Paused || len(status.Held) != 0 {
 		t.Fatalf("hub status after a capture failure = %+v", status)
 	}
-	// Resuming releases no held project.
-	d.call(t, http.MethodPost, "/resume?force=true", nil, http.StatusOK, nil)
-	time.Sleep(1500 * time.Millisecond)
-	var task client.Task
-	d.call(t, http.MethodGet, "/tasks/"+second.ID, nil, http.StatusOK, &task)
-	if task.Status != client.TaskQueued {
-		t.Fatalf("task dispatched while its project is held: %+v", task)
+	d.awaitTask(t, second.ID, client.TaskAwaitingApproval)
+	d.restart(t)
+	d.call(t, http.MethodPost, "/resume", nil, http.StatusOK, nil)
+	var problem client.ErrorResponse
+	d.call(t, http.MethodPost, "/tasks/"+first.ID+"/recovery/retry", nil, http.StatusConflict, &problem)
+	if problem.Code != "WORK_NOT_SAVED" {
+		t.Fatalf("retry while the work cannot be saved = %+v", problem)
 	}
-	if _, err := os.Stat(filepath.Join(d.state, "workspaces", first.ID)); err != nil {
-		t.Fatalf("interrupted workspace was not kept for inspection: %v", err)
+	var inbox client.Inbox
+	d.call(t, http.MethodGet, "/inbox", nil, http.StatusOK, &inbox)
+	if !slices.ContainsFunc(inbox.Items, func(item client.InboxItem) bool { return item.TaskID == first.ID && item.Retained }) {
+		t.Fatalf("the refused retry hid the task: %+v", inbox)
 	}
-	// Only the hold kept the second task: recovering the first dispatches it, and it breaks the same way.
+	workspaceFile := filepath.Join(d.state, "workspaces", first.ID, "unreadable")
+	if err := os.Chmod(workspaceFile, 0o600); err != nil {
+		t.Fatalf("restore access to retained work: %v", err)
+	}
+	if got, err := os.ReadFile(workspaceFile); err != nil || string(got) != "secret\n" {
+		t.Fatalf("retained work = %q, %v", got, err)
+	}
 	d.call(t, http.MethodPost, "/tasks/"+first.ID+"/recovery/retry", nil, http.StatusOK, nil)
-	d.awaitTask(t, second.ID, client.TaskInterrupted)
+	patch, err := os.ReadFile(filepath.Join(d.state, "artifacts", first.ID, "partial-work.diff"))
+	if err != nil || !bytes.Contains(patch, []byte("+secret")) {
+		t.Fatalf("saved partial work = %q, %v", patch, err)
+	}
 }
 
 func TestPromptKeepsInputsInDataSection(t *testing.T) {

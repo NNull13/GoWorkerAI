@@ -15,6 +15,8 @@ import (
 var (
 	// ErrNotFound reports that a requested revision, task, or approval does not exist.
 	ErrNotFound = errors.New("not found")
+	// ErrDiskFull reports that durable state could not be written because storage is full.
+	ErrDiskFull = errors.New("disk is full")
 	// ErrConflict reports a stale revision, attempt, approval hash, key mismatch, or invalid transition.
 	ErrConflict = errors.New("state conflict")
 	// ErrFollowUpLimit reports that a parent has reached its follow-up limit.

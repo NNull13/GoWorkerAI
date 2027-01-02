@@ -15,7 +15,7 @@ import (
 // Claim opens an attempt for the next task if a slot in 1..max_slots is free:
 // the oldest eligible ready or queued task outside the local worker set. A
 // queued task waits while a coordinator of its project has a due wake or an
-// interrupted task of its project is unreconciled.
+// unreconciled interruption holds its project.
 func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, error) {
 	var task tasks.Task
 	var exclude string
@@ -55,9 +55,10 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 				-- While autonomy is paused no wake comes, so a due one holds nothing.
 				AND ((SELECT autonomy_paused FROM hub_state) OR NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting
 					WHERE due.status = 'waiting' AND (due.reason = ? OR due.reason LIKE ?) AND due.project = t.project))
-				-- An unreconciled interruption holds its project.
+				-- Task-only interruptions do not hold their project.
 				AND NOT EXISTS (SELECT 1 FROM tasks held INDEXED BY tasks_unreconciled
-					WHERE held.status = 'interrupted' AND held.reconciled_at IS NULL AND held.project = t.project))
+					WHERE held.status = 'interrupted' AND held.reconciled_at IS NULL AND held.project = t.project
+					AND NOT `+taskOnlyInterruption+`))
 			ORDER BY t.id LIMIT 1`, append(args, tasks.ReadyPathChosen, tasks.ReadyAnswered, storage.WakeDue, storage.SendWakeDue+"%")...))
 		if err != nil {
 			return err
@@ -241,7 +242,7 @@ func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Sta
 // Interrupt closes an attempt as interrupted and records hold on its
 // interrupted event. Any usage entries are written in the same transaction.
 func (s *Store) Interrupt(ctx context.Context, id, attempt, reason string, delivery tasks.Delivery, hold storage.Hold, usage ...storage.StepUsage) error {
-	if hold != storage.HoldAll && hold != storage.HoldProject {
+	if hold != storage.HoldAll && hold != storage.HoldProject && hold != storage.HoldTask {
 		return fmt.Errorf("%w: unknown hold %q", storage.ErrConflict, hold)
 	}
 	return s.closeOwned(ctx, id, attempt, tasks.Interrupted, reason, delivery, hold, usage)
@@ -275,8 +276,7 @@ func (s *Store) closeOwned(ctx context.Context, id, attempt string, status tasks
 }
 
 // finish ends task with status. hold applies only to an interrupted status:
-// the project of an unreconciled interrupted task is held in Claim, and
-// HoldAll also pauses dispatch.
+// Claim holds the project for HoldProject and HoldAll. HoldAll also pauses dispatch.
 func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attemptNum int64, status tasks.Status, reason string, delivery tasks.Delivery, hold storage.Hold) error {
 	now := s.nowMillis()
 	if attemptNum > 0 {

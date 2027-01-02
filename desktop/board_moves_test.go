@@ -13,7 +13,7 @@ func TestBoardMovesOfEachState(t *testing.T) {
 	runNode(t, `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
-const failure = {kind: "failure"}, held = {kind: "failure", holds: "app"};
+const failure = {kind: "failure"}, held = {kind: "failure", holds: "app"}, retained = {kind: "failure", retained: true};
 const resolution = {base_task: "t_0", acceptance: "The task was already done and approved, but its work conflicts with branch main."};
 const branch = {workflow: "dev · Tests"};
 // The four columns in order: "action" or "action?" when it asks first, "-reason" when it is refused, and
@@ -35,6 +35,7 @@ const cases = [
   ["failed, inbox not read yet", {status: "failed"}, undefined, "-no_return retry home handle? null"],
   ["failed resolution", {status: "failed", ...resolution}, failure, "-no_return resolve:t_0 home handle? null"],
   ["interrupted, holds its project", {status: "interrupted"}, held, "-no_return recover home keep? null"],
+  ["interrupted, retains its work", {status: "interrupted", handled: true}, retained, "-no_return recover home keep? null"],
   ["interrupted resolution, holds", {status: "interrupted", ...resolution}, held, "-no_return -decide_first home keep? null"],
   ["interrupted branch, holds", {status: "interrupted", ...branch}, held, "-no_return -part home keep? null"],
   ["interrupted, holds nothing", {status: "interrupted"}, failure, "-no_return retry home handle? null"],

@@ -17,6 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -46,6 +47,33 @@ func TestHandlerRejectsInvalidRequests(t *testing.T) {
 			want := fmt.Sprintf("{\"code\":\"INVALID_REQUEST\",\"message\":%q}\n", tt.message)
 			if response.Body.String() != want {
 				t.Errorf("body = %q, want %q", response.Body.String(), want)
+			}
+		})
+	}
+}
+
+func TestRespondUnsavedState(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, code, message string
+		err                 error
+		status              int
+	}{
+		{name: "full disk", err: fmt.Errorf("write decision: %w", storage.ErrDiskFull), status: http.StatusInsufficientStorage, code: "DISK_FULL",
+			message: "The disk is full. Nothing already saved was lost. Free up disk space and try again."},
+		{name: "retained work", err: storage.Describe(delivery.ErrWorkNotSaved, "the work still cannot be saved"), status: http.StatusConflict,
+			code: "WORK_NOT_SAVED", message: "the work still cannot be saved"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			response := httptest.NewRecorder()
+			respond(response, nil, tt.err)
+			var problem client.ErrorResponse
+			if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != tt.status || problem.Code != tt.code || problem.Message != tt.message {
+				t.Fatalf("response = %d, %+v", response.Code, problem)
 			}
 		})
 	}

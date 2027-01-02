@@ -3,9 +3,11 @@ package approval_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -94,6 +96,42 @@ func TestApprovalChangedEvidenceSupersedes(t *testing.T) {
 	if err != nil || stored.State != tasks.Superseded {
 		t.Fatalf("approval = %+v, %v", stored, err)
 	}
+}
+
+// fullDiskWorkspace cannot capture evidence while full is set.
+type fullDiskWorkspace struct {
+	*hubtest.AcceptanceWorkspace
+	full atomic.Bool
+}
+
+func (w *fullDiskWorkspace) Evidence(ctx context.Context, project, path, artifacts, base string) ([]byte, error) {
+	if w.full.Load() {
+		return nil, fmt.Errorf("git add: %w", syscall.ENOSPC)
+	}
+	return w.AcceptanceWorkspace.Evidence(ctx, project, path, artifacts, base)
+}
+
+func TestApprovalStaysPendingWhenTheDiskIsFull(t *testing.T) {
+	db := hubtest.OpenStore(t)
+	ws := &fullDiskWorkspace{AcceptanceWorkspace: &hubtest.AcceptanceWorkspace{Diff: []byte("original")}}
+	h := hub.New(hub.Deps{Store: db, Workspace: ws, StateDir: t.TempDir(), Specs: hubtest.Adapters(), NewAgent: hubtest.FakeFactory})
+	hubtest.StartHub(t, h)
+	acceptancePublish(t, h)
+	task := hubtest.AcceptanceSubmit(t, h)
+	hubtest.WaitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	item := hubtest.SoleApproval(t, db)
+	ws.full.Store(true)
+	if _, err := h.Decide(t.Context(), item.ID, item.Hash, tasks.Approve, ""); !errors.Is(err, storage.ErrDiskFull) {
+		t.Fatalf("decision error = %v, want ErrDiskFull", err)
+	}
+	if stored, err := db.Approval(t.Context(), item.ID); err != nil || stored.State != tasks.Pending {
+		t.Fatalf("approval = %+v, %v, want it pending", stored, err)
+	}
+	ws.full.Store(false)
+	if _, err := h.Decide(t.Context(), item.ID, item.Hash, tasks.Approve, ""); err != nil {
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, db, task.ID, tasks.Succeeded)
 }
 
 func TestApprovalConcurrentCancel(t *testing.T) {

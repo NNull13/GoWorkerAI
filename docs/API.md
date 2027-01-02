@@ -63,6 +63,8 @@ An error from an endpoint handler has `code` and `message` fields. A path or met
 | `TOOL_TIMEOUT` | 504 | 1 | On an agent route: the tool timed out. |
 | `SHUTDOWN_UNAVAILABLE` | 501 | 1 | The daemon has no way to stop from the socket. |
 | `INTERNAL` | 500 | 1 | Unexpected server error. |
+| `WORK_NOT_SAVED` | 409 | 4 | A recovery `retry` could not save the work of a retained task, so nothing changed. Free up space or restore access to its files and retry. |
+| `DISK_FULL` | 507 | 1 | Storage is full, so the state database could not save the write or the evidence of an approval could not be captured. Previously saved state stays intact, and the approval stays pending. Free up space and retry. |
 
 The CLI exit code follows the HTTP status: 400 gives 2, 404 gives 3, 409 and 429 give 4, 401 and 403 give 6, and any other status gives 1. A request that gets no answer from the daemon gives 5.
 
@@ -290,7 +292,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 
 1. A paused autonomy, as an item of kind `autonomy_paused`. It has no task, the pause reason as `reason`, and the action `goworker autonomy resume`.
 2. Pending approvals, kind `approval`.
-3. Open `failed` or `interrupted` tasks that are not handled, and interrupted tasks that hold their project even if handled, kind `failure`. A failed or interrupted task that a newer identical task replaced is not listed, unless it holds its project.
+3. Open `failed` or `interrupted` tasks that are not handled, and interrupted tasks that hold their project or retain unsaved work, kind `failure`. Those two stay listed until they are [recovered](#recovery), even if handled or replaced. Any other failed or interrupted task that a newer identical task replaced is not listed.
 4. Succeeded tasks whose last delivery failed, kind `delivery`. A conflict is left out while a task [resolves](#resolve-a-conflict) it.
 5. Triggers that stopped working, kind `trigger`: those that failed 10 times in a row, which takes about nine minutes, and are not paused. An item has no task. It names its trigger in `trigger_id` and has the last error as `reason`. Its actions are `goworker triggers log ID` and `goworker triggers pause ID`, after `goworker triggers password ID` for a mailbox. It leaves the list when the trigger works again.
 6. `paused` tasks, kind `paused`: those without `resume_at` first, then by `resume_at`. A task paused on a spent budget has kind `budget`, with `resume_at` and no `reason`.
@@ -301,6 +303,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_actions`, the exact `goworker` commands that resolve it. It also has `reason` and `summary` when they are not empty. `summary` is the input of that name or, without it, the first line of the task's main text. The other fields depend on the kind:
 
 - A `failure` item that holds its project names it in `holds`. Its actions are `goworker recover show`, `retry`, `keep`, and `discard`.
+- A `failure` item whose partial work could not be saved has `retained: true`. It holds no project, and its workspace has the only copy of the work. Its actions are the same `goworker recover` ones. `retry` is absent for a parallel branch or a task that resolves a conflict.
 - Any other `failure` item has the actions `goworker handle TASK --note "..."` and `goworker resubmit TASK`, and for an interrupted task `goworker recover show TASK`.
 - An `approval` item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions`, `max_revisions`, `verdict`, `findings`, and `risk`, as on an approval. `step_id` and `member` are set when usage was recorded for the step. Its actions are `goworker approve TASK`, `goworker request-changes TASK --feedback -` while revisions remain, and `goworker reject TASK --reason "..."`.
 - An `approval` item of an [action](#actions) adds `action`. Its approve command carries `--confirm-protected BRANCH` when the branch is protected, and `goworker approve TASK --skip` follows, with `--done` before it when nobody knows whether the action happened.
@@ -318,9 +321,9 @@ Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_acti
 
 - `has_changes` says whether the workspace files differ from the commit the task started from. It is `null` when there is no workspace or Git cannot inspect it.
 - `process_group` is always `unknown`, because the store does not record proof that a process group is gone. Inspect possible orphan processes before acting.
-- `actions` is `["discard","keep","retry"]`, or empty once the task is reconciled.
+- `actions` is `["discard","keep","retry"]`, without `retry` for a parallel branch or a task that resolves a conflict, or empty once the task is reconciled.
 
-`POST /tasks/{id}/recovery/discard` removes the workspace. `keep` creates `goworker/<task_id>-recovered`, or the next free name, at a new commit of its current contents using the project Git identity, then removes the workspace. `retry` queues a new task with the original workflow, project, inputs, revision, and base task, and records `source: recovery/<task_id>` on its queued event. `retry` first saves the workspace changes as the partial work of the interrupted task, then removes the workspace. When it cannot save them, the workspace stays.
+`POST /tasks/{id}/recovery/discard` removes the workspace. `keep` creates `goworker/<task_id>-recovered`, or the next free name, at a new commit of its current contents using the project Git identity, then removes the workspace. `retry` queues a new task with the original workflow, project, inputs, revision, and base task, and records `source: recovery/<task_id>` on its queued event. `retry` first saves the workspace changes as the partial work of the interrupted task, then removes the workspace. When it cannot save them, the workspace stays. A [retained](#inbox) task is then not retried: the request fails with `WORK_NOT_SAVED`, queues nothing, and the task keeps waiting for a decision.
 
 The response is `{"accepted":true}` with `task_id` for a retry and `branch` and `commit` for keep. An unknown action or a task that is not interrupted returns `CONFLICT`. Each action is available only once. It records `recovery_discarded`, `recovery_kept` (with `branch` and `commit`), or `recovery_retried` (with `task_id`), followed by `reconciled`. Unless the task was already handled, it then records `handled`.
 
@@ -602,6 +605,8 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 `held` lists, by project name, each project whose queued tasks wait for its unreconciled interrupted tasks, as `{"project":"repo","tasks":["t_0003"],"next_actions":["goworker recover show t_0003","goworker recover retry t_0003","goworker recover keep t_0003","goworker recover discard t_0003"]}`; the actions inspect and reconcile the oldest one. It is `[]` when no project is held. Other projects go on unless `paused` is true.
 
 `full` lists, by project name, each project whose tasks wait for a place because others take all of its `max_parallel`, as `{"project":"repo","max_parallel":3,"waiting":2,"tasks":["t_0003","t_0004","t_0005"],"awaiting_approval":["t_0003","t_0005"]}`. `waiting` counts the tasks that need a place to start: the queued ones, and those that go on after a person answered them. `tasks` lists the tasks that take a place, and `awaiting_approval` the ones of them that wait for an approval. It is `[]` when no task waits for a place in its project.
+
+`retained` lists the interrupted tasks that hold no project but whose unsaved work waits in their workspace for a [recovery](#recovery) decision, such as `["t_0004"]`. It is absent when there are none.
 
 `autonomy_paused` appears while [autonomy is paused](CONFIGURATION.md#autonomy-pause), as `{"by":"operator","why":"..."}`. The event feed records `autonomy_paused` with `by` and `why`, and `autonomy_resumed` with `by`, both with `task_id: null`. `start_approval` is `true` while the [start approval](CONFIGURATION.md#start-approval) is on, and the feed records `start_approval_on` and `start_approval_off`. `budget_exhausted` and `rail_blocked_admission` are described with [daily budgets](CONFIGURATION.md#daily-budgets) and [admission rails](CONFIGURATION.md#admission-rails).
 

@@ -112,6 +112,9 @@ type HubStatus struct {
 	// Full lists, by project name, the projects whose queued tasks wait for a
 	// place under max_parallel. It is never nil.
 	Full []FullProject
+	// Retained lists, in ID order, the unreconciled interrupted tasks that hold
+	// only themselves: their workspace is the only copy of their work.
+	Retained []string
 }
 
 // HeldProject is a project whose queued tasks are not claimed while Tasks,
@@ -132,7 +135,8 @@ type FullProject struct {
 }
 
 // Hold says how much dispatch an interrupted task stops until it is
-// reconciled. Every unreconciled interrupted task holds its own project.
+// reconciled. HoldAll and HoldProject hold the project of the task; HoldTask
+// holds no project.
 type Hold string
 
 // Holds of an interrupted task.
@@ -142,6 +146,8 @@ const (
 	HoldAll Hold = "all"
 	// HoldProject holds only the project of the task.
 	HoldProject Hold = "project"
+	// HoldTask keeps this task for recovery while dispatch continues.
+	HoldTask Hold = "task"
 )
 
 // Token is a scoped operator token given to an external agent. Hash is the hex

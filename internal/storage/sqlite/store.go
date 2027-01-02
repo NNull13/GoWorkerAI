@@ -14,7 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
+	driver "modernc.org/sqlite"
+	sqlitelib "modernc.org/sqlite/lib"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 )
@@ -188,7 +189,12 @@ func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
 // DISTINCT, and each write gets slower as the log grows.
 const committedTasks = "SELECT DISTINCT task_id FROM events NOT INDEXED WHERE seq > ?"
 
-func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error)) error {
+func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error)) (err error) {
+	defer func() {
+		if failure, ok := errors.AsType[*driver.Error](err); ok && failure.Code() == sqlitelib.SQLITE_FULL {
+			err = fmt.Errorf("%w: %w", storage.ErrDiskFull, err)
+		}
+	}()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
