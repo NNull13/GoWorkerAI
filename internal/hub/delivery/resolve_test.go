@@ -11,12 +11,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/api"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // conflicted returns a finished task whose delivery into develop failed.
@@ -134,6 +136,19 @@ func TestReturnConflictBlocksTheApprovalOfMarkers(t *testing.T) {
 	resolver, err := f.ReturnConflict(t.Context(), task.ID, "", "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The hub asks for changes by itself until no revision is left, and only then waits for a person.
+	for deadline := time.Now().Add(hubtest.Wait); ; time.Sleep(5 * time.Millisecond) {
+		requested, err := f.Intake.Store.Events(t.Context(), resolver.ID, tasks.ApprovalChangesRequested)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(requested) == workflows.DefaultMaxRevisions {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the hub asked for changes %d times, want %d", len(requested), workflows.DefaultMaxRevisions)
+		}
 	}
 	hubtest.WaitForStatus(t, f.Intake.Store, resolver.ID, tasks.AwaitingApproval)
 	item := hubtest.SoleApproval(t, f.Intake.Store)

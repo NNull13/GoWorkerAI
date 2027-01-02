@@ -1,8 +1,24 @@
 # GoWorkerAI
 
-GoWorkerAI runs coding agents on your Git repositories and lets you decide what lands. You use it from a window or from the terminal. It drives the agent tools you already have (Claude Code, Codex and Antigravity), with Antigravity available on macOS and Linux. It calls no model API itself.
+**Leave coding agents working on your Git repositories, and decide what lands.**
+
+GoWorkerAI gives a task to the agent tools you already have (Claude Code, Codex and Antigravity), runs your tests, has a second agent review the change, and asks you when it matters. It runs on your computer or your server, with a window and a terminal. It calls no model API itself and needs no account of its own.
 
 ![The Cockpit: what waits for your decision, who is working, how much quota each provider has left, and what happened](docs/images/cockpit.png)
+
+<!-- The one-minute video goes here. -->
+
+[Install](#install) · [First task](#first-task-in-the-window) · [Is it for you?](#is-it-for-you) · [Documentation](#documentation)
+
+## Why GoWorkerAI
+
+- **You can walk away.** When a provider's usage limit ends, the task goes on by itself. You can also let another account, provider or team member [take it over](docs/CONFIGURATION.md#when-a-member-runs-out-of-quota) in the middle of a step. After a crash or a power cut, work goes on from the step it was in.
+- **The steps are rules, not a prompt.** The program runs your tests and calls the reviewer. An agent cannot skip them by saying that it is done.
+- **One provider can check another.** With Claude Code and Codex, the ready-made teams have one review the work of the other.
+- **Nothing lands behind your back.** Agents work in a separate copy of your project. By default a branch of yours moves only when you deliver, and nothing is pushed.
+- **You can see what happened.** Each step, decision, diff and test result is recorded on your machine, with who decided it.
+
+This has been tried, with its limits written down. In one run with simulated agents, the program was killed 6 times across 110 tasks, and nothing was lost or repeated. The [validation of 2.0.0](docs/validation/v2.0.0.md) has that run, the ones with real agents, and what nobody has tried yet.
 
 ## How it works
 
@@ -19,7 +35,28 @@ A workflow can also start by itself: on a schedule, with new commits, a GitHub i
 
 For something bigger, write the goal instead: a coordinator splits it into tasks like this one and follows them until it is done.
 
-Work goes on in the background when you close the window, and after a restart, a crash or a power cut it continues from the step it was in.
+Work goes on in the background when you close the window.
+
+## Is it for you?
+
+It fits if you already pay for one or more coding agents, have a project with tests, and want to hand over work and come back to decide.
+
+Other tools may fit you better:
+
+| If you want | Look at |
+| --- | --- |
+| One quick change while you watch | Your agent, directly. Here each task also goes through tests and a review, which takes longer and uses more of your quota. |
+| Several sessions of one provider, with nothing else to install | [Claude Code](https://code.claude.com/docs/en/agents) and [Codex](https://learn.chatgpt.com/docs/environments/git-worktrees) run work in parallel in separate copies of a repository, and both have scheduled tasks. |
+| Work in the cloud, with your computer off | [Scheduled tasks in Claude Code](https://code.claude.com/docs/en/routines), which run on Anthropic's servers. GoWorkerAI needs a machine that stays on, yours or a server. |
+| To talk to many agents at once from one screen | [Conductor](https://www.conductor.build/docs), a Mac app, or [Claude Squad](https://github.com/smtg-ai/claude-squad), in the terminal. Both work with more agents than GoWorkerAI. |
+
+Those tools are mostly built around conversations with an agent. GoWorkerAI is built around a task that goes through fixed steps and waits for you to deliver it. Their pages were read in January 2027, and they change often.
+
+Know this before you start:
+
+- There is no version for Windows.
+- Agents run as your own user, so use it with projects you trust. See [Safety](#safety).
+- It has not been measured whether a team does better work than one agent alone. [`goworker eval`](docs/EVALS.md) lets you compare them on your own cases.
 
 ## Install
 

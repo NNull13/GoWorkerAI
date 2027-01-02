@@ -16,6 +16,7 @@
 - **Install it with a download.** A `.dmg` for Mac, and a `.deb` or an AppImage for Linux, on Intel, AMD and ARM: no terminal, Go or compiler. The Mac app is not notarized yet, so macOS asks you to allow it once. See [Install](README.md#install).
 - **One line for servers.** `install.sh` finds out the system, checks the download and installs or updates `goworker` without an administrator.
 - **Help with what is missing.** On the first start, each agent tool that is not installed shows the command of its maker, with a button to copy it. Without Git, the window says so instead of refusing the folder.
+- **The README says why to choose GoWorkerAI.** It starts with what it is good at, when another tool fits better, and what to know before you start.
 
 ### Fixed
 
