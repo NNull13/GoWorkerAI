@@ -11,6 +11,15 @@ Project shop is held until its interrupted work is recovered: t_0001
   goworker -g recover show t_0001
   goworker -g resume
   goworker -g next
+== hub with full projects
+Daemon: running
+Running: t_0009 (1 of 3 places)
+Queued: 3
+Waiting for a place in project shop: 2. Its places (max_parallel: 3) are taken by: t_0001, t_0002, t_0003
+  waiting for your approval: t_0001, t_0003
+  goworker -g approvals show t_0001
+Waiting for a place in project web: 1. Its places (max_parallel: 1) are taken by: t_0009
+  goworker -g next
 == submitted
 Task t_0001 is queued: implement on shop
   goworker -g watch t_0001

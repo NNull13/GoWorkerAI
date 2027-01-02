@@ -109,6 +109,9 @@ type HubStatus struct {
 	// Held lists, by project name, the projects whose queued tasks wait for
 	// a person to reconcile their interrupted tasks. It is never nil.
 	Held []HeldProject
+	// Full lists, by project name, the projects whose queued tasks wait for a
+	// place under max_parallel. It is never nil.
+	Full []FullProject
 }
 
 // HeldProject is a project whose queued tasks are not claimed while Tasks,
@@ -116,6 +119,16 @@ type HubStatus struct {
 type HeldProject struct {
 	Project string
 	Tasks   []string
+}
+
+// FullProject is a project whose unfinished tasks take every place of its
+// max_parallel while Waiting others need one to start.
+type FullProject struct {
+	Project          string
+	MaxParallel      int
+	Waiting          int
+	Tasks            []string // those that take a place, in ID order
+	AwaitingApproval []string // the ones of Tasks that wait for an approval
 }
 
 // Hold says how much dispatch an interrupted task stops until it is

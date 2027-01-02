@@ -138,40 +138,59 @@ func TestRiskGateApprovesWithoutAPerson(t *testing.T) {
 	}
 }
 
-// listingStore lists the pending approvals while an automatic decision is
-// being taken, as a client that polls would.
-type listingStore struct {
+// pollingStore runs poll while an automatic decision is being taken, as a
+// client that polls would.
+type pollingStore struct {
 	*sqlite.Store
-	list   func() ([]tasks.Approval, error)
-	listed chan []tasks.Approval
+	poll func()
 }
 
-func (s *listingStore) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
+func (s *pollingStore) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
 	if event.Kind == tasks.ApprovalAuto {
-		go func() {
-			approvals, err := s.list()
-			if err != nil {
-				approvals = []tasks.Approval{{ID: err.Error()}}
-			}
-			s.listed <- approvals
-		}()
-		// A listing that does not wait for the decision ends well before this.
+		go s.poll()
+		// A poll that does not wait for the decision ends well before this.
 		time.Sleep(50 * time.Millisecond)
 	}
 	return s.Store.RecordTaskEvent(ctx, id, event)
 }
 
-func TestPendingApprovalsLeaveOutAnAutomaticDecision(t *testing.T) {
-	store := &listingStore{listed: make(chan []tasks.Approval, 1)}
+func TestPollsLeaveOutAnAutomaticDecision(t *testing.T) {
+	type answer struct {
+		approvals []tasks.Approval
+		full      []storage.FullProject
+		err       error
+	}
+	polled := make(chan answer, 2) // one for each task
+	store := new(pollingStore)
 	c := hubtest.StartContinueHubOn(t, judgeConfig("", ""), alternate(judged("approve", false, "")), cleanPatch, func(db storage.Store) storage.Store {
 		store.Store = db.(*sqlite.Store)
 		return store
 	})
-	store.list = func() ([]tasks.Approval, error) { return c.PendingApprovals(context.Background()) }
-	task := c.SubmitTask(t, "repo")
-	hubtest.WaitForStatus(t, c.Db, task.ID, tasks.Succeeded)
-	if listed := <-store.listed; len(listed) != 0 {
-		t.Fatalf("pending approvals during the automatic decision = %+v, want none", listed)
+	store.poll = func() {
+		// The status goes first, since the other call would wait for the decision.
+		status, statusErr := c.HubStatus(context.Background())
+		approvals, err := c.PendingApprovals(context.Background())
+		polled <- answer{approvals, status.Full, errors.Join(statusErr, err)}
+	}
+	// The second task is queued behind the gate of the first one.
+	if err := c.Pause(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	first, second := c.SubmitTask(t, "repo"), c.SubmitTask(t, "repo")
+	if err := c.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []tasks.Task{first, second} {
+		hubtest.WaitForStatus(t, c.Db, task.ID, tasks.Succeeded)
+		got := <-polled
+		if got.err != nil || len(got.approvals) != 0 {
+			t.Fatalf("pending approvals during the automatic decision = %+v, %v, want none", got.approvals, got.err)
+		}
+		for _, project := range got.full {
+			if len(project.AwaitingApproval) != 0 {
+				t.Fatalf("full project during the automatic decision = %+v, want none awaiting approval", project)
+			}
+		}
 	}
 }
 

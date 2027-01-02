@@ -275,6 +275,12 @@ type EventsPage.Next int64 json:"next"
 type FireTriggerRequest struct
 type FireTriggerRequest.Data json.RawMessage json:"data,omitempty"
 type FireTriggerRequest.RequestID string json:"request_id"
+type FullProject struct
+type FullProject.AwaitingApproval []string json:"awaiting_approval"
+type FullProject.MaxParallel int json:"max_parallel"
+type FullProject.Project string json:"project"
+type FullProject.Tasks []string json:"tasks"
+type FullProject.Waiting int json:"waiting"
 type Function struct
 type Function.Draft bool json:"draft"
 type Function.FunctionDraft embedded json:""
@@ -364,6 +370,7 @@ type HubStatus struct
 type HubStatus.ActiveTasks []string json:"active_tasks"
 type HubStatus.AutonomyPaused *Autonomy json:"autonomy_paused,omitempty"
 type HubStatus.Disk *DiskWarning json:"disk,omitempty"
+type HubStatus.Full []FullProject json:"full"
 type HubStatus.Held []HeldProject json:"held"
 type HubStatus.MaxSlots int json:"max_slots"
 type HubStatus.Paused bool json:"paused"

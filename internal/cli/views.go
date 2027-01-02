@@ -43,6 +43,7 @@ func (o output) viewHub(b *strings.Builder, hub client.HubStatus) {
 		fmt.Fprintf(b, "Autonomy: paused%s\n", because(hub.AutonomyPaused.By, hub.AutonomyPaused.Why))
 	}
 	o.viewHeld(b, hub.Held)
+	o.viewFull(b, hub.Full)
 	if hub.Paused {
 		o.next(b, "resume")
 	}
@@ -64,6 +65,19 @@ func (o output) viewHeld(b *strings.Builder, held []client.HeldProject) {
 	for _, project := range held {
 		fmt.Fprintf(b, "Project %s is held until its interrupted work is recovered: %s\n", cell(project.Project), cell(strings.Join(project.Tasks, ", ")))
 		o.nextActions(b, project.NextActions)
+	}
+}
+
+// viewFull says why the tasks of a project stay queued, and which ones wait for
+// the person who reads it.
+func (o output) viewFull(b *strings.Builder, full []client.FullProject) {
+	for _, project := range full {
+		fmt.Fprintf(b, "Waiting for a place in project %s: %d. Its places (max_parallel: %d) are taken by: %s\n",
+			cell(project.Project), project.Waiting, project.MaxParallel, cell(strings.Join(project.Tasks, ", ")))
+		if len(project.AwaitingApproval) > 0 {
+			fmt.Fprintf(b, "  waiting for your approval: %s\n", cell(strings.Join(project.AwaitingApproval, ", ")))
+			o.next(b, "approvals show "+project.AwaitingApproval[0])
+		}
 	}
 }
 

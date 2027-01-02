@@ -17,6 +17,13 @@ function openWindow(tab) {
   context.storedChoice = () => "";
   context.document.addEventListener = () => {};
   context.document.body = {};
+  context.daemonLive = () => true;
+  win.asked = [];
+  context.request = async (url) => {
+    win.asked.push(url);
+    if (!url.endsWith("/t_new")) throw new Error("not found");
+    return {id: "t_new"};
+  };
   vm.runInContext('let activeTab = ' + JSON.stringify(tab) + ', selectedTaskId = null, filterProject = "", currentSnapshot = {tasks: [{id: "t_1"}, {id: "t_2"}]};', context);
   load(context, process.argv[1]);
   // The page itself is drawn elsewhere.
@@ -57,6 +64,18 @@ tab.run('openTask("t_1"); setTab("work")');
 same(tab.at(), ["work", null, 0]);
 assert.equal(tab.$("work-overview").hidden, false);
 assert.equal(tab.run('taskTrail.length'), 0);
+
+// A task that the list lacks is read by its ID, also when the list has no older page.
+(async () => {
+  const late = openWindow("work");
+  late.run('openTask("t_new")');
+  await new Promise(setImmediate);
+  assert.deepEqual(late.asked, ["./tasks/t_new"]);
+  same(late.at(), ["work", "t_new", 0]);
+  late.context.daemonLive = () => false;
+  late.run('openTask("t_other")');
+  assert.equal(late.asked.length, 1, "nothing is asked while the daemon is away");
+})().catch((error) => { console.error(error); process.exit(1); });
 `, "app/views/board.js")
 }
 
@@ -189,4 +208,37 @@ assert.equal(data.running, 0);
 assert.equal(data.partial, true);
 assert.equal(timelineRows({tasks: [tasks[0]], eventsByTask: events, nowMs: now, rangeMs: hour}).rows.length, 0);
 `, "logic.js")
+}
+
+// The board says why tasks are still pending when their project has no place left, and links to
+// the tasks that take the places.
+func TestBoardNamesWhoFillsAProject(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const {context, calls} = makeWindow();
+Object.assign(context, {storedChoice: () => "", tn: (key, params) => key + JSON.stringify(params)});
+load(context, process.argv[1], process.argv[2], process.argv[3]);
+vm.runInContext('openTask = (id) => calls.push(id); taskTitle = (task) => task.title; let currentSnapshot = {tasks: [{id: "t_1", title: "One"}, {id: "t_2", title: "Two"}, {id: "t_3", title: "Three"}]}', context);
+const toggled = [];
+vm.runInContext('FakeNode', context).prototype.classList = {toggle: (...args) => toggled.push(args)};
+const draw = (full) => {
+  context.full = {project: "shop", max_parallel: 2, waiting: 4, ...full};
+  return vm.runInContext("fullProjectLine(full)", context).children;
+};
+
+const mixed = draw({tasks: ["t_1", "t_2"], awaiting_approval: ["t_2"]});
+assert.deepEqual(mixed.map((node) => node.textContent), ['queue.full{"count":4,"project":"shop"}', 'queue.full_approval{"count":1}', "Two", 'queue.full_other{"count":1}', "One"]);
+mixed[2].onclick();
+assert.deepEqual(calls, ["t_2"]);
+
+const busy = draw({tasks: ["t_3"], awaiting_approval: []});
+assert.deepEqual(busy.map((node) => node.textContent), ['queue.full{"count":4,"project":"shop"}', 'queue.full_other{"count":1}', "Three"]);
+assert.deepEqual(toggled, [["is-yours", true], ["is-yours", false]]);
+
+// The list of tasks is older than the status of the hub: a task that it lacks keeps its link.
+const late = draw({tasks: ["t_1", "t_new"], awaiting_approval: ["t_1", "t_new"]});
+assert.deepEqual(late.map((node) => node.textContent), ['queue.full{"count":4,"project":"shop"}', 'queue.full_approval{"count":2}', "One", "t_new"]);
+late[3].onclick();
+assert.deepEqual(calls, ["t_2", "t_new"]);
+`, "app/ui.js", "app/views/task.js", "app/views/board.js")
 }

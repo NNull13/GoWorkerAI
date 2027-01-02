@@ -589,10 +589,10 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 
 ### Hub status
 
-`GET /hub` returns one snapshot from the store.
+`GET /hub` returns one snapshot from the store. Like `GET /approvals`, it waits for the automatic gate decisions being taken, so `full` does not show one of them as waiting for a person.
 
 ```json
-{"paused":false,"active_tasks":[],"max_slots":1,"queued":0,"revision":null,"held":[]}
+{"paused":false,"active_tasks":[],"max_slots":1,"queued":0,"revision":null,"held":[],"full":[]}
 ```
 
 `paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
@@ -600,6 +600,8 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 `paused_by` and `paused_why` appear while `paused` is true: `operator` with the reason given to `POST /pause` (possibly empty), or `recovery` with the interrupted task.
 
 `held` lists, by project name, each project whose queued tasks wait for its unreconciled interrupted tasks, as `{"project":"repo","tasks":["t_0003"],"next_actions":["goworker recover show t_0003","goworker recover retry t_0003","goworker recover keep t_0003","goworker recover discard t_0003"]}`; the actions inspect and reconcile the oldest one. It is `[]` when no project is held. Other projects go on unless `paused` is true.
+
+`full` lists, by project name, each project whose tasks wait for a place because others take all of its `max_parallel`, as `{"project":"repo","max_parallel":3,"waiting":2,"tasks":["t_0003","t_0004","t_0005"],"awaiting_approval":["t_0003","t_0005"]}`. `waiting` counts the tasks that need a place to start: the queued ones, and those that go on after a person answered them. `tasks` lists the tasks that take a place, and `awaiting_approval` the ones of them that wait for an approval. It is `[]` when no task waits for a place in its project.
 
 `autonomy_paused` appears while [autonomy is paused](CONFIGURATION.md#autonomy-pause), as `{"by":"operator","why":"..."}`. The event feed records `autonomy_paused` with `by` and `why`, and `autonomy_resumed` with `by`, both with `task_id: null`. `start_approval` is `true` while the [start approval](CONFIGURATION.md#start-approval) is on, and the feed records `start_approval_on` and `start_approval_off`. `budget_exhausted` and `rail_blocked_admission` are described with [daily budgets](CONFIGURATION.md#daily-budgets) and [admission rails](CONFIGURATION.md#admission-rails).
 
