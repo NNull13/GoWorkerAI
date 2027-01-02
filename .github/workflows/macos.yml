@@ -1,0 +1,79 @@
+name: macOS
+
+# Hosted macOS runners are scarce, and GitHub cancels a job that gets none in
+# time. So this checks what is about to reach master, on its pull request, and
+# leaves no red check on the commits of master, which are the ones deployed.
+on:
+  pull_request:
+    branches: [ "master" ]
+
+permissions:
+  contents: read
+
+# A new push makes the run of the one before it pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      CGO_CFLAGS: "-mmacosx-version-min=13.0"
+      CGO_LDFLAGS: "-mmacosx-version-min=13.0"
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      # These runners are slow: one package goes past the 10 minutes that Go
+      # gives to each.
+      - name: Test the core
+        working-directory: .
+        run: go vet ./... && go test -race -timeout 20m ./...
+
+      # A runner is hard to get, so the steps from here on run even if one before
+      # them failed, and one run reports every problem.
+      - name: Run as a launchd service
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: |
+          go build -o "$RUNNER_TEMP/goworker" ./cmd/goworker
+          scripts/service-smoke.sh "$RUNNER_TEMP/goworker"
+
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: go build -tags production -v ./...
+
+      - name: Package app bundle
+        if: ${{ !cancelled() }}
+        run: ./package-macos.sh "$RUNNER_TEMP/bundle"
+
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+
+      - name: Vet
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+
+      # A test builds the core module, whose changes do not invalidate the
+      # cached results of this module.
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: go test -race -count=1 ./...
+
+      - name: Vulnerability check
+        if: ${{ !cancelled() }}
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

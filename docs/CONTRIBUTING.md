@@ -46,7 +46,7 @@ Review coverage of the changed functions. Use `go tool cover -html="$coverage_di
 - **Quality:** golangci-lint with `.golangci.yml`, `go mod tidy -diff`, and shellcheck.
 - **Packages:** the Docker image on amd64 and arm64, a Kubernetes cluster, and a rehearsal of the release.
 
-These run on Linux. The core and the desktop app are also checked on macOS, only on pushes to `master`, because hosted macOS runners are scarce. After a change to the app bundle, run `desktop/package-macos.sh` on a Mac. After a change to the service, run `scripts/service-smoke.sh` there, from a user account without GoWorkerAI: the script uses the real service and state directory, and refuses to run where either exists.
+These run on Linux. The core and the desktop app are also checked on macOS (`.github/workflows/macos.yml`), only on pull requests to `master`, because hosted macOS runners are scarce. A check that GitHub cancelled because it found no runner says nothing about the code: run it again before you merge. After a change to the app bundle, run `desktop/package-macos.sh` on a Mac. After a change to the service, run `scripts/service-smoke.sh` there, from a user account without GoWorkerAI: the script uses the real service and state directory, and refuses to run where either exists.
 
 To run the linter before each commit, enable the hook once per clone: `git config core.hooksPath .githooks`.
 
