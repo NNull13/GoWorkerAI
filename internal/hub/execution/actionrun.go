@@ -73,12 +73,12 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 			a.proposal.Required = append(a.proposal.Required, field.Name)
 		}
 	}
-	corrected := a.permit != nil && len(a.permit.Answer.Data) > 0
-	if missing != nil && !corrected {
+	builtin := a.tool.Kind == workflows.KindBuiltin
+	interrupted := a.evidence.Started == step.ID && !builtin
+	if missing != nil && a.permit == nil && !interrupted {
 		return a.ask(ctx, tasks.AskFailed, missing.Error())
 	}
 	job := actions.Job{Task: a.task, Tree: a.Tree, Name: a.tool.Name, Changed: len(a.diff) > 0}
-	builtin := a.tool.Kind == workflows.KindBuiltin
 	if builtin && missing == nil {
 		plan, err := a.Runner.Actions.Plan(ctx, job, data)
 		if err != nil {
@@ -95,15 +95,15 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 	actor := tasks.ActorWorkflow
 	switch {
 	case a.permit != nil:
-		// What a person saw and what is there now have to be the same.
-		if seen := a.permit.Action; !bytes.Equal(seen.Data, a.proposal.Data) || !a.proposal.Target.Same(seen.Target) {
+		if !bytes.Equal(a.permit.SourceData, a.proposal.Data) || !a.proposal.Target.Same(a.permit.Action.Target) {
 			return a.ask(ctx, tasks.AskChanged, "")
 		}
-		if corrected {
-			a.proposal.Data = a.permit.Answer.Data
-		}
+		a.proposal.Data = a.permit.Data()
 		actor = tasks.ActorOperator
-	case a.evidence.Started == step.ID && !builtin:
+	case interrupted:
+		if started := a.evidence.StartedWith; started != nil {
+			a.proposal.Data = started.Data()
+		}
 		return a.ask(ctx, tasks.AskUncertain, "the work stopped while it was in use")
 	default:
 		if why, detail := a.whyAsk(ctx); why != "" {
@@ -116,7 +116,7 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 	}{step.ID, a.tool.Name}); err != nil {
 		return 0, "", err
 	}
-	a.evidence.Started, a.evidence.Permit = step.ID, nil
+	a.evidence.Started, a.evidence.StartedWith, a.evidence.Permit = step.ID, a.permit, nil
 	var output json.RawMessage
 	if builtin {
 		confirmed := ""

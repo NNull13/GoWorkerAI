@@ -2,12 +2,9 @@
 
 ## Unreleased
 
-- **Triggers, step by step.** A [new guide](docs/TRIGGERS.md) connects each kind of trigger from the window: schedules, commits, GitHub, Gmail, iCloud and other mail, other workflows, and requests from other programs. It says how to get the app password of Gmail, and what to check when a trigger does not start.
-
-## Unreleased
-
 ### Added
 
+- **Triggers, step by step.** A [new guide](docs/TRIGGERS.md) connects each kind of trigger from the window: schedules, commits, GitHub, Gmail, iCloud and other mail, other workflows, and requests from other programs. It says how to get the app password of Gmail, and what to check when a trigger does not start.
 - **Workflows end in actions.** A new step merges the work, opens a pull request, takes one out of draft, or uses a mail, a webhook or a tool of yours. Put several in a row, such as open a pull request and tell a channel.
 - **You approve exactly what will happen.** The approval of an action shows its data and what it changes. Correct the data, go on without it, or say no. It can also ask only when a rule is met, or never.
 - **Only what failed is tried again.** When one of several actions fails, the task waits and asks about that one. What was done is not repeated.
@@ -20,6 +17,7 @@
 
 - **The evaluation sees what was sent.** `goworker eval` counted a case that had to stop as correct even when the run had already sent a mail. Such a run is now a silent failure, and each result lists the outside tools it used in `acted`.
 - **Large files no longer stop a project.** A task that made a video or another binary file over 4 MiB was interrupted and held its project. Now it goes on and the evidence names the file by its content. Work that fails and does not fit in a patch stays on the branch `goworker/TASK-recovered`.
+- **A retry keeps your corrections.** When an action failed after you corrected its data, the next try went back to the first values and could send the wrong ones. Now it shows and sends the last ones you approved, also after a restart. It asks again if the work or the target changed.
 
 ## 2.0.0 - 2026-12-27
 
