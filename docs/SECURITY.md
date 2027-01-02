@@ -46,7 +46,7 @@ Each agent attempt gets its own bearer token. It is accepted only on the `/agent
 - A tool definition that names either one in `env`, as a variable or as an `env:` source, fails validation when the configuration is published.
 - A revision stored before that rule still loads, and the operator can publish a corrected one over it. The daemon withholds those entries when it starts the script or MCP server, brokered or direct, and logs the withheld names.
 - The hub that launches agents never holds the operator token.
-- Claude Code gets the text of the project's `CLAUDE.md` or `AGENTS.md`, from the commit where the task starts, without the hooks and permissions of the repository's `.claude/settings.json`. It is guidance for the model and grants nothing. See [Claude Code](CONFIGURATION.md#claude-code).
+- GoWorkerAI supplies bounded [project instructions](CONFIGURATION.md#project-instructions) to new Claude Code, Codex, and Antigravity conversations. The daemon reads those files and their in-repository imports from the task's starting commit, so a change under review cannot rewrite the instructions supplied by the daemon. The prompt tells the model that project instructions cannot change the task, tools, or approvals. Claude Code still runs with repository hooks and permission settings disabled. Codex and Antigravity separately discover their native rules in the current workspace.
 
 ## Git writes
 

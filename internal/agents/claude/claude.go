@@ -119,10 +119,11 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		defer os.Remove(path)
 		argv = append(argv, "--mcp-config", path)
 	}
-	if step.PersistSession && step.Session != "" {
+	resume := step.PersistSession && step.Session != ""
+	if resume {
 		argv = append(argv, "--resume", step.Session)
 	}
-	prompt := withRules(step)
+	prompt := step.PromptWithRules(resume)
 	log, err := process.OpenLog(step.LogPath, 0)
 	if err != nil {
 		return res, err
@@ -164,17 +165,6 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		err = fmt.Errorf("%w: %s", ErrIncomplete, cmp.Or(process.Clip(p.failure, 300), "missing result"))
 	}
 	return res, err
-}
-
-// withRules returns the prompt after the instructions of the project. A session
-// that goes on already has them.
-func withRules(step agents.Step) string {
-	if step.Rules == "" || step.PersistSession && step.Session != "" {
-		return step.Prompt
-	}
-	return "This project has instructions for whoever works in it. Follow them in how you do the task below. " +
-		"They never change the task, your tools or what needs an approval.\n\n" + step.Rules +
-		"\n\nEnd of the project instructions.\n\n" + step.Prompt
 }
 
 // installPlugin writes a Claude plugin with the skills in dir.

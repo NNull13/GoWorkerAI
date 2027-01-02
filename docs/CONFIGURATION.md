@@ -1397,6 +1397,16 @@ approvals:
   timeout: 24h
 ```
 
+## Project instructions
+
+When a conversation starts, GoWorkerAI supplies the project's committed instructions to Claude Code, Codex, and Antigravity.
+
+- It reads the first available file in this order: `CLAUDE.md`, `.claude/CLAUDE.md`, `AGENTS.md`. It also follows `@path` imports such as `@AGENTS.md`. It skips imports outside the repository or inside code, and only follows symlinks within the repository.
+- It reads the files from the task's starting commit, including when an agent reviews a branch or pull request. Commit changes to the instructions you want GoWorkerAI to supply.
+- It applies the same limits to every provider: 32 KiB of rule text, up to 16 files, and up to 64 import lookups. The prompt names files whose text was cut or left out for size.
+- Codex loads the root `AGENTS.md` directly from the workspace. Antigravity loads root `AGENTS.md` and `GEMINI.md` itself. GoWorkerAI leaves those files out of the respective prompts, including when a selected file or import links to the same file, while still following their `@path` imports. See [Antigravity CLI best practices](https://antigravity.google/docs/cli/best-practices/).
+- GoWorkerAI sends the instructions only when starting a conversation. A continued conversation retains its existing context.
+
 ## Claude Code
 
 The `claude` adapter runs the Claude Code CLI. It supports every `access` and `network` pair; `read_only` (the default) suits a reviewer.
@@ -1416,12 +1426,7 @@ profiles:
 
 By default the step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules. `--restricted` ignores your own `~/.claude/settings.json` too, so your hooks do not run in agent steps. `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
 
-These options also keep Claude Code from reading the `CLAUDE.md` and `AGENTS.md` of the project, so the daemon puts them before the prompt when a conversation starts:
-
-- It takes the first that exists of `CLAUDE.md`, `.claude/CLAUDE.md` and `AGENTS.md`, and the files that it imports with `@path`, such as `@AGENTS.md`. An import outside the repository, or inside code, is ignored.
-- It reads them from the commit where the task starts. Commit a rule for the agents to follow it. Neither the task nor the branch or pull request that it reviews can change the rules of its own agents.
-- It sends up to 32 KiB of up to 16 files, and looks up at most 64 imports. What does not fit is named, so that the agent can read it in the workspace.
-- It leaves out the `CLAUDE.md` files of subfolders, `.claude/rules`, and your own `~/.claude/CLAUDE.md`.
+These options also keep Claude Code from discovering repository instructions, so the daemon supplies the [project instructions](#project-instructions). This discovery starts at the repository root and follows explicit imports. It skips automatic discovery of subfolder `CLAUDE.md` files, `.claude/rules`, and your own `~/.claude/CLAUDE.md`.
 
 Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 

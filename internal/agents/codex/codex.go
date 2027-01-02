@@ -89,11 +89,12 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	p := newParser(sink)
 	c := process.NewCapture(log, p.lines.Write)
 	timeout := cmp.Or(step.Timeout, defaultTimeout)
+	prompt := step.PromptWithRules(step.PersistSession && step.Session != "")
 	c.Log(fmt.Appendf(nil, "adapter: codex\nargv: %q\nworkspace: %s\nprompt: %d bytes\ntimeout: %s\n---\n",
-		argv, step.Workspace, len(step.Prompt), timeout))
+		argv, step.Workspace, len(prompt), timeout))
 
 	o, err := process.Run(ctx, process.Spec{
-		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
+		Argv: argv, Dir: step.Workspace, Stdin: prompt, Timeout: timeout,
 		Env: step.Env, PathPrepend: step.PathPrepend, GoCache: step.BuildCache,
 		Stdout: c.Stdout(), Stderr: c.Stderr(), EnvKeys: envKeys,
 	})

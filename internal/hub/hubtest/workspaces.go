@@ -53,7 +53,7 @@ type AcceptanceWorkspace struct {
 }
 
 // Rules are the instructions of every project.
-func (*AcceptanceWorkspace) Rules(context.Context, string, string) (string, error) {
+func (*AcceptanceWorkspace) Rules(context.Context, string, string, ...string) (string, error) {
 	return "use tabs", nil
 }
 

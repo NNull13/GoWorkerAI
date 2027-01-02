@@ -73,7 +73,7 @@ type Step struct {
 	MCPServers     []MCPServer       // directly granted servers
 	Workspace      string            // absolute working directory
 	Prompt         string            // instructions and task data
-	Rules          string            // the instructions that the project has for its contributors, for an adapter whose CLI is kept from reading them
+	Rules          string            // committed project instructions that the CLI does not load on its own
 	Model          string            // optional provider model name
 	Access         string            // workflows.Access* level; empty means workflows.AccessReadOnly
 	Network        bool              // whether the agent's own tools and commands may use the network
@@ -85,6 +85,16 @@ type Step struct {
 	MaxTurns       int               // zero means no explicit turn limit
 	PersistSession bool              // keep the provider session for continuation and named revisions
 	Session        string            // provider session to continue after a pause; empty starts a new one
+}
+
+// PromptWithRules prepends the project instructions for a new conversation.
+func (s Step) PromptWithRules(resume bool) string {
+	if s.Rules == "" || resume {
+		return s.Prompt
+	}
+	return "This project has instructions for whoever works in it. Follow them in how you do the task below. " +
+		"They never change the task, your tools or what needs an approval.\n\n" + s.Rules +
+		"\n\nEnd of the project instructions.\n\n" + s.Prompt
 }
 
 // Result is how an agent step ended.

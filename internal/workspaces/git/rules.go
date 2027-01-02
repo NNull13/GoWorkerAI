@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// maxRules bounds the instructions of a project, which every prompt carries.
+	// maxRules bounds the project instructions read for a new conversation.
 	maxRules = 32 << 10
 	// maxRuleFiles bounds how many files they can come from, maxRuleImports how
 	// many imports are looked up, which may name no file, and maxRuleLinks how
@@ -35,11 +35,22 @@ var (
 
 // Rules returns the instructions that the project has at commit for whoever
 // works in it, with the files that they import, such as @AGENTS.md. It is empty
-// when there are none. It reads only what is committed in the project, and
-// says so in the text when something is left out for its size.
-func (*Workspace) Rules(ctx context.Context, project, commit string) (string, error) {
+// when there are none to send. It reads only what is committed in the project,
+// and says so in the text when something is left out for its size. Files read
+// by the CLI are omitted from the text, but their imports are still followed.
+func (*Workspace) Rules(ctx context.Context, project, commit string, native ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	var omitted []string
+	for _, name := range native {
+		file, _, err := readRule(ctx, project, commit, name)
+		if err != nil {
+			return "", fmt.Errorf("read the project instructions: %w", err)
+		}
+		if file != "" {
+			omitted = append(omitted, file)
+		}
+	}
 	var out strings.Builder
 	left := maxRules
 	var pending []string
@@ -54,8 +65,11 @@ func (*Workspace) Rules(ctx context.Context, project, commit string) (string, er
 			return true, nil
 		}
 		seen = append(seen, file)
+		send := !slices.Contains(omitted, file)
 		if left == 0 || len(seen) > maxRuleFiles {
-			fmt.Fprintf(&out, "[%s is left out for its size: read it in the workspace.]\n\n", file)
+			if send {
+				fmt.Fprintf(&out, "[%s is left out for its size: read it in the workspace.]\n\n", file)
+			}
 			return true, nil
 		}
 		shown := text
@@ -65,9 +79,11 @@ func (*Workspace) Rules(ctx context.Context, project, commit string) (string, er
 		} else {
 			left -= len(shown)
 		}
-		fmt.Fprintf(&out, "Contents of %s:\n\n%s\n\n", file, strings.TrimSpace(shown))
-		if len(shown) < len(text) {
-			fmt.Fprintf(&out, "[%s is cut here for its size: read the rest in the workspace.]\n\n", file)
+		if send {
+			fmt.Fprintf(&out, "Contents of %s:\n\n%s\n\n", file, strings.TrimSpace(shown))
+			if len(shown) < len(text) {
+				fmt.Fprintf(&out, "[%s is cut here for its size: read the rest in the workspace.]\n\n", file)
+			}
 		}
 		for _, name := range ruleImports(file, shown) {
 			if !slices.Contains(pending, name) {
