@@ -67,7 +67,7 @@ If you installed `gh` after the [service](../README.md#keep-it-running), run `go
 1. [Connect GitHub](#connect-github).
 2. In the repository, create a label for this, such as `goworker`: **Issues**, **Labels**, **New label**.
 3. In the trigger, write the **Repository** as `OWNER/NAME`, not its address, and the **Label**.
-4. After you publish, put the label on an open issue.
+4. Publish, wait a minute, and then put the label on an open issue. A label put in the same minute in which you publish is missed without notice.
 
 Only a label that someone with write access puts counts. To start another task with the same issue, take the label off and put it on again.
 
@@ -77,7 +77,7 @@ Only a label that someone with write access puts counts. To start another task w
 2. Use a workflow that starts from a pull request: in **+ New workflow**, the template **Review a pull request** is ready. In another workflow the task gets the title and the text, but not the changes.
 3. In the trigger, write the **Repository** as `OWNER/NAME`, and in **Into the branch** the one that the pull requests go into, such as `main`.
 4. Leave the number, `{{.number}}`, in the field of the pull request.
-5. After you publish, open a pull request.
+5. Publish, wait a minute, and then open a pull request.
 
 Only pull requests of people with write access count. A draft waits until it is ready, unless you choose otherwise in **Drafts**. New commits in the same pull request do not start another task.
 
@@ -118,7 +118,7 @@ These are the cases that [Google documents](https://support.google.com/accounts/
 4. **Who can start tasks**: the addresses that you will write from, separated by commas. Mail from anyone else is ignored.
 5. Choose **Try it**. It signs in, so it tells you now if the password is wrong. If the mailbox is empty, it says that it can be read.
 6. Choose **Add**, **Publish** and **Confirm and publish**.
-7. Send a mail from an allowed address, and wait a minute. The task appears in **Tasks**.
+7. Wait a minute, and then send a mail from an allowed address. Within another minute, the task appears in **Tasks**.
 
 There is no server to fill in and nothing to turn on in Gmail. To use only part of the mail, make a filter in Gmail that gives it a label, and write the label in **Mail folder**, under **Advanced options**.
 
