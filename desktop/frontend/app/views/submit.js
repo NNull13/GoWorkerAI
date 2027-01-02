@@ -189,11 +189,24 @@ function restoreInputs(fields, inputs) {
   }
 }
 
-// whoText says what the workflow takes: how many agents, and whether the person decides at the end.
+// whoText says what the workflow takes: how many agents, whether the person reviews the work, and
+// each action with when it asks first. It marks what only some routes do.
 function whoText(steps = []) {
-  const agents = steps.filter(({ type }) => type === "agent");
-  const text = tn(agents.some((step) => step.in?.length) ? "submit.flow.up_to" : "submit.flow.agents", { count: agents.length });
-  return steps.some(({ type }) => type === "approval") ? t("submit.flow.review", { agents: text }) : text;
+  const tree = GoWorkerLogic.flowTree(steps);
+  const stepText = ({ type, action, approval }) => {
+    if (type === "approval") return t("submit.flow.review");
+    return type === "action" ? t(`submit.flow.action.${approval ?? "always"}`, { action: actionName(action) }) : "";
+  };
+  const agents = GoWorkerLogic.countOnRoutes(tree, ({ type }) => type === "agent");
+  const all = steps.flatMap((step) => [step, ...(step.branches ?? []).flatMap((branch) => branch.steps)]);
+  const reviews = all.filter(({ type }) => type === "approval");
+  const texts = new Set([...reviews, ...all].map(stepText).filter(Boolean));
+  const parts = [...texts].map((text) => {
+    const everyRoute = GoWorkerLogic.countOnRoutes(tree, (step) => stepText(step) === text).min > 0;
+    return everyRoute ? text : t("submit.flow.may_skip", { step: text });
+  });
+  if (agents.max) parts.unshift(tn(agents.min < agents.max ? "submit.flow.up_to" : "submit.flow.agents", { count: agents.max }));
+  return parts.join(" · ");
 }
 
 // focusField shows a field that is folded away before it takes the focus.

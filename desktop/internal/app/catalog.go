@@ -64,6 +64,8 @@ type formStep struct {
 	Tool      string `json:"tool,omitempty"`
 	Action    string `json:"action,omitempty"`
 	OnFailure string `json:"on_failure,omitempty"`
+	// Approval says when an action asks a person: always, the default, by_rule or never.
+	Approval string `json:"approval,omitempty"`
 	// Workflow is the target of a send step.
 	Workflow string `json:"workflow,omitempty"`
 	Project  string `json:"project,omitempty"`

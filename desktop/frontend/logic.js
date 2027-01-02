@@ -4620,6 +4620,38 @@
     return inside([]);
   }
 
+  // countOnRoutes counts the steps of a flowTree that matches accepts, on the route with the fewest
+  // and on the one with the most. A route takes one path of each decision and every parallel branch.
+  function countOnRoutes(tree, matches) {
+    const plus = (a, b) => ({ min: a.min + b.min, max: a.max + b.max });
+    const either = (counts) => ({ min: Math.min(...counts.map(({ min }) => min)), max: Math.max(...counts.map(({ max }) => max)) });
+    // walk keeps the routes that finish the task apart from those that go on, null when none does.
+    const walk = (items) => {
+      let onward = { min: 0, max: 0 };
+      const finished = [];
+      for (const item of items) {
+        if (!onward) break;
+        const own = Number(matches(item.step));
+        onward = plus(onward, { min: own, max: own });
+        if (item.together) {
+          onward = item.paths.map((path) => countOnRoutes(path.steps, matches)).reduce(plus, onward);
+        } else if (item.paths) {
+          const before = onward;
+          const goingOn = [];
+          for (const path of item.paths) {
+            const inside = walk(path.steps);
+            finished.push(...inside.finished.map((count) => plus(before, count)));
+            if (inside.onward) (path.finish ? finished : goingOn).push(plus(before, inside.onward));
+          }
+          onward = goingOn.length ? either(goingOn) : null;
+        }
+      }
+      return { onward, finished };
+    };
+    const { onward, finished } = walk(tree);
+    return either(onward ? [...finished, onward] : finished);
+  }
+
   // flowLayout places the map: nodes, names of the paths, and the lines between them, in pixels.
   // named leaves room for a name under the steps: "all" of them, or those of the "trunk" only.
   // text(path) gives the name of a path. states maps the ID of a step to its state in a task, and
@@ -4995,6 +5027,7 @@
     firstSteps,
     splitAnswer,
     flowTree,
+    countOnRoutes,
     flowLayout,
     graphLayout,
     pendingApprovals,

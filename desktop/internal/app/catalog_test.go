@@ -86,6 +86,21 @@ func TestWorkflowFormListsTheStepsOfDecisions(t *testing.T) {
 	}
 }
 
+func TestWorkflowFormSaysWhenAnActionAsks(t *testing.T) {
+	t.Parallel()
+	var form workflowForm
+	if err := json.Unmarshal([]byte(`{"steps":[{"id":"pr","type":"action","action":"open_pull_request"},{"id":"tell","type":"action","action":"tell_team","approval":"never"}]}`), &form); err != nil {
+		t.Fatal(err)
+	}
+	want := formSteps{
+		{ID: "pr", Kind: "action", Action: "open_pull_request"},
+		{ID: "tell", Kind: "action", Action: "tell_team", Approval: "never"},
+	}
+	if !reflect.DeepEqual(form.Steps, want) {
+		t.Errorf("steps = %+v, want %+v", form.Steps, want)
+	}
+}
+
 func TestCheckoutCommandQuotesShellArguments(t *testing.T) {
 	if got := checkoutCommand("/tmp/team's project", "goworker/a"); got != `git -C '/tmp/team'\''s project' switch goworker/a` {
 		t.Errorf("checkout = %q", got)
