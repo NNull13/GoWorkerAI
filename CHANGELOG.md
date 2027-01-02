@@ -40,6 +40,7 @@
 - **The log of a task keeps its events when many agents work at once.** They were lost when the database was busy for five seconds. Each write is now faster as the history grows, and if something is left out the log says how much.
 - **Antigravity runs commands again on Linux.** `agy` 1.6.7 reads `/proc/self/exe` before each command, and its sandbox had no `/proc`, so every command failed. Now the sandbox has a new `/proc` that shows only its own processes or, where the system refuses that, as in most containers, only a link to `agy`.
 - **New task says what a workflow does.** It names each action and says whether it asks you first, and it counts the agents on the path with the most. A workflow that only sends a message no longer shows "0 agents".
+- **A GitHub trigger misses nothing after you save it.** A label or a pull request that came later in the same minute was passed over without a word. Now it starts its task.
 
 ## 2.0.0 - 2026-12-27
 

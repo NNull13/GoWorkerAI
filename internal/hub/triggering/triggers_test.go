@@ -628,7 +628,7 @@ const githubTrigger = `{"source":"github","project":"repo","repository":"owner/r
 func TestGitHubTriggerAdmitsLabeledIssueOnce(t *testing.T) {
 	ctx := t.Context()
 	db := hubtest.OpenStore(t)
-	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 21, 12, 0, 20, 0, time.UTC)
 	var events string
 	api := func(_ context.Context, path string) ([]byte, error) {
 		switch {
@@ -647,13 +647,14 @@ func TestGitHubTriggerAdmitsLabeledIssueOnce(t *testing.T) {
 		return `{"id":` + strconv.Itoa(id) + `,"event":"labeled","created_at":"` + created + `","actor":{"login":"dev"},"label":{"name":"` + label + `"},` +
 			`"issue":{"number":8,"state":"open","title":"Fix it","body":"b","html_url":"u","user":{"login":"r"}}}`
 	}
-	events = "[" + labeled(40, "goworker", "2026-12-21T11:59:00Z") + "]"
-	now = now.Add(time.Minute)
+	earlier := labeled(40, "goworker", "2026-12-21T12:00:10Z")
+	events = "[" + earlier + "]"
 	hubtest.PollTimes(t, h, 1)
 	if inputs := hubtest.TaskInputs(t, db); len(inputs) != 0 {
 		t.Fatalf("an event before publication started %v", inputs)
 	}
-	events = "[" + labeled(42, "goworker", "2026-12-21T12:01:10Z") + "," + labeled(41, "bug", "2026-12-21T12:01:05Z") + "]"
+	events = "[" + labeled(42, "goworker", "2026-12-21T12:00:40Z") + "," +
+		labeled(41, "bug", "2026-12-21T12:00:30Z") + "," + earlier + "]"
 	now = now.Add(time.Minute)
 	hubtest.PollTimes(t, h, 1)
 	state, err := db.TriggerState(ctx, "intake")
@@ -690,14 +691,16 @@ const pullRequestTrigger = `{"source":"pull_request","project":"repo","repositor
 
 func TestPullRequestTriggerStartsOneTask(t *testing.T) {
 	db := hubtest.OpenStore(t)
-	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 21, 12, 0, 20, 0, time.UTC)
 	api := func(_ context.Context, path string) ([]byte, error) {
 		switch {
 		case strings.Contains(path, "/permission"):
 			return []byte(`{"permission":"write"}`), nil
 		case strings.Contains(path, "/pulls?"):
-			return []byte(`[{"number":8,"state":"open","created_at":"2026-12-21T12:01:10Z","updated_at":"2026-12-21T12:01:10Z",
-				"user":{"login":"dev"},"head":{"ref":"feature"},"base":{"ref":"develop"}}]`), nil
+			return []byte(`[{"number":8,"state":"open","created_at":"2026-12-21T12:00:40Z","updated_at":"2026-12-21T12:00:40Z",
+				"user":{"login":"dev"},"head":{"ref":"feature"},"base":{"ref":"develop"}},
+				{"number":7,"state":"open","created_at":"2026-12-21T12:00:10Z","updated_at":"2026-12-21T12:00:10Z",
+				"user":{"login":"dev"},"head":{"ref":"old"},"base":{"ref":"develop"}}]`), nil
 		}
 		return []byte("[]"), nil
 	}
