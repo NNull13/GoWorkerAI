@@ -58,6 +58,7 @@ GitHub issues and pull requests are read with the `gh` command, so GoWorkerAI ne
 1. Install [GitHub CLI](https://cli.github.com).
 2. Run `gh auth login` and follow its questions.
 3. Check that it sees the repository: `gh repo view OWNER/NAME`.
+4. To work on pull requests of a private repository, Git needs access too, because the task downloads their changes from the remote `origin` of the project. In the folder of the project, `git ls-remote origin` must list branches without asking anything. If the address of `origin` starts with `https://`, run `gh auth setup-git`. With SSH, use a key that needs no passphrase or is in an agent.
 
 If you installed `gh` after the [service](../README.md#keep-it-running), run `goworker service install` again when no task is running, so that the service finds it.
 
@@ -148,6 +149,8 @@ If no mail has that line, the mailbox cannot be used.
 ### Answering by mail
 
 The trigger only reads. To send mail, in **Tools** choose **New tool**, **Connect a service**, **Mail**. It asks for a password of its own, even for the same account. With Gmail, the same app password works in both places.
+
+Take care when the mailbox is also in **Who can start tasks**: what it sends to itself arrives as a new mail, and can start one task after another without end. Leave the mailbox out of that list, or add a condition on the subject under **Only if** that the answers do not meet.
 
 ## Another workflow
 
