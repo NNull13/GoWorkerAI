@@ -57,7 +57,7 @@ Texts, addresses and arguments go as they are, so look at them before you give t
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `apiVersion` | yes | Must be `goworker/v1`. |
-| `language` | no | Language of agent replies: `en` (default) or `es`. Every agent prompt ends its instructions with a line asking for replies, summaries, and reports in that language. It does not change tools or approvals, so changing it does not need authority confirmation. |
+| `language` | no | Set `en` or `es` to require English or Spanish for agent replies, summaries, and reports. If omitted or empty, the prompt asks agents to write in the language of the task request, regardless of the language of the workflow step instructions. Changing this setting needs no authority confirmation. |
 | `executables` | no | Optional absolute path overrides, keyed by adapter: `codex`, `claude`, and `antigravity`. |
 | `tools` | no | Tool definitions recorded with the revision. |
 | `skills` | no | Named skill folders recorded with the revision. |

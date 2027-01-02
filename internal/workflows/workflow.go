@@ -391,8 +391,8 @@ type Catalog struct {
 	// Retention bounds the automatic prune of run data. It grants nothing, so
 	// Authority ignores it.
 	Retention Retention
-	// Language is the language of agent replies, en or es. Empty means en. It
-	// does not grant authority, so Authority ignores it.
+	// Language is the language of agent replies, en or es. When empty, replies
+	// follow the task request's language. Authority ignores this setting.
 	Language string
 	// KeepAwake lets the daemon hold a macOS power assertion during work. The
 	// manifest default is true.

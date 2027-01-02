@@ -71,12 +71,20 @@ function actionPanel(action, changed) {
       const label = t(`action.field.${field.name}`) === `action.field.${field.name}` ? field.name : t(`action.field.${field.name}`);
       if (action.fixed) return field.value === undefined || field.value === "" ? null : build("div", { className: "example-field" }, element("label", "", label), build("span", {}, actionValue(field.value)));
       const value = Object.hasOwn(actionEdits, field.name) ? actionEdits[field.name] : field.value;
+      const textBox = build("div", { className: "action-text" });
       const control = exampleValue(id, field, value, (edited) => {
         actionEdits[field.name] = edited;
+        textBox.dataset.text = control.value;
         changed();
       });
-      if (control.tagName === "TEXTAREA") control.rows = Math.min(12, Math.max(1, String(control.value ?? "").split("\n").length + Math.floor(String(control.value ?? "").length / 90)));
-      return build("div", { className: "example-field" }, build("label", { htmlFor: id }, label, field.needed && " *"), control);
+      const isText = control.tagName === "TEXTAREA";
+      if (isText) {
+        control.rows = Math.min(12, Math.max(1, String(control.value ?? "").split("\n").length + Math.floor(String(control.value ?? "").length / 90)));
+        // On a phone the style sheet lays out this copy of the text to give the field its height.
+        textBox.dataset.text = control.value;
+        textBox.append(control);
+      }
+      return build("div", { className: "example-field" }, build("label", { htmlFor: id }, label, field.needed && " *"), isText ? textBox : control);
     })));
   }
   if (target) box.append(targetNode(target));

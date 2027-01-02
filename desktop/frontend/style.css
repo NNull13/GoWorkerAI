@@ -1373,6 +1373,15 @@ kbd {
 .action-why.is-problem { color: var(--amber); }
 .action-data { display: grid; gap: 6px; }
 .action-data :is(input, select, textarea) { width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background-color: var(--field); color: var(--text); font: inherit; resize: vertical; }
+.action-text { display: contents; }
+@media (max-width: 520px) {
+  .action-data .example-field { grid-template-columns: minmax(0, 1fr); }
+  .action-text { display: grid; grid-template-columns: minmax(0, 1fr); }
+  /* The hidden copy of the text shares the cell of the field, so the field is as tall as its text. */
+  .action-text > textarea, .action-text::after { grid-area: 1 / 1; overflow: hidden; }
+  .action-text > textarea { resize: none; }
+  .action-text::after { content: attr(data-text) " "; visibility: hidden; padding: 6px 10px; border: 1px solid transparent; white-space: pre-wrap; overflow-wrap: break-word; }
+}
 .action-target, .action-chain { display: grid; gap: 2px; font-size: var(--t-s); overflow-wrap: anywhere; }
 .action-chain ol { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .action-chain .icon { width: 12px; height: 12px; vertical-align: -1px; }
