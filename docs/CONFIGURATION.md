@@ -31,7 +31,7 @@ goworker triggers add nightly source=schedule cron="0 3 * * *" workflow=make-and
 
 | Command | Changes |
 | --- | --- |
-| `goworker team add\|set\|remove NAME` | A member with its profile. `add` needs `role=` and `provider=`, and `--like MEMBER` copies one. `team show NAME` prints all its fields. |
+| `goworker team add\|set\|remove NAME` | A member with its profile. `add` needs `role=` and `provider=`, and `--like MEMBER` copies one. `team show NAME` prints all its fields. `remove` refuses while a step names the profile of the member. |
 | `goworker workflows add\|set\|remove NAME`, `rename NAME NEW` | A workflow. `workflows templates` lists the ones that are ready, and `--template` adds one; `--by MEMBER` gives all its steps to one member. A new workflow runs on every project unless `projects=` says which. |
 | `goworker triggers add\|set\|remove ID` | A [trigger](#triggers). `workflow=` and `inputs.NAME=` say what it starts. |
 | `goworker projects add FOLDER [NAME]`, `set\|remove NAME` | A project. Every workflow can run on a new one. `check=COMMAND` and `setup=COMMAND` change its commands. |

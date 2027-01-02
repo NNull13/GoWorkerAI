@@ -114,16 +114,22 @@ func TestSetMemberMakesRoomForProvidersThatTakeTurns(t *testing.T) {
 func TestRemoveMember(t *testing.T) {
 	t.Parallel()
 	d := readSample(t)
-	for _, name := range []string{"ana", "rev"} {
-		if err := RemoveMember(d, name); err != nil {
-			t.Fatal(err)
-		}
+	if err := RemoveMember(d, "ana"); err != nil {
+		t.Fatal(err)
 	}
-	// A step still has the profile of rev.
-	if got := asJSON(t, Names(d, "profiles")); d["team"] != nil || got != `["rev"]` {
-		t.Errorf("team = %v, profiles = %s, want only the profile of a step", d["team"], got)
+	if got := asJSON(t, Names(d, "profiles")); got != `["rev"]` {
+		t.Errorf("profiles = %s, want the one of ana gone", got)
 	}
-	if err := RemoveMember(d, "ana"); err == nil || !strings.Contains(err.Error(), "no other yet") {
+	// A step names the profile of rev.
+	if err := RemoveMember(d, "rev"); err == nil || !strings.Contains(err.Error(), ".profile=PROFILE") || at(d, "team", "rev") == nil {
+		t.Errorf("removing a member that a step names = %v, team %v", err, d["team"])
+	}
+	// Somebody else has the same profile, so the step goes on with them.
+	at(d, "team").(Document)["leo"] = Document{"profile": "rev", "role": "Reviewer"}
+	if err := RemoveMember(d, "rev"); err != nil || at(d, "profiles", "rev") == nil {
+		t.Errorf("removing one of two with a profile = %v, profiles %v", err, d["profiles"])
+	}
+	if err := RemoveMember(d, "ana"); err == nil || !strings.Contains(err.Error(), "no member ana") {
 		t.Errorf("removing again = %v", err)
 	}
 }

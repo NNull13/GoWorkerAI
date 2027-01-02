@@ -3,6 +3,7 @@ package edit
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -221,22 +222,31 @@ func number(value any) int {
 
 func count(n int) json.Number { return json.Number(strconv.Itoa(n)) }
 
-// RemoveMember takes a member out, with its profile when nobody else has it.
+// RemoveMember takes a member out, with its profile when nobody else has it. It
+// refuses while a step names that profile, because the step would go on with it.
 func RemoveMember(config Document, name string) error {
 	member, err := entry(config, "team", "member", name)
 	if err != nil {
 		return err
 	}
 	id := text(member["profile"])
-	removeEntry(config, "team", name)
-	used := false
-	eachOf(config, "team", func(_ string, other Document) { used = used || text(other["profile"]) == id })
-	eachOf(config, "workflows", func(_ string, workflow Document) {
-		eachStep(workflow["steps"], func(step Document) { used = used || text(step["profile"]) == id })
-	})
-	if !used {
+	shared := false
+	eachOf(config, "team", func(other string, m Document) { shared = shared || other != name && text(m["profile"]) == id })
+	if !shared {
+		var steps []string
+		eachOf(config, "workflows", func(workflow string, w Document) {
+			eachStep(w["steps"], func(step Document) {
+				if text(step["profile"]) == id {
+					steps = append(steps, workflow+" steps."+text(step["id"])+".profile")
+				}
+			})
+		})
+		if len(steps) > 0 {
+			return fmt.Errorf("the member %s does steps by name: give them to another profile first, with goworker workflows set %s=PROFILE", name, strings.Join(steps, "=PROFILE and "))
+		}
 		removeEntry(config, "profiles", id)
 	}
+	removeEntry(config, "team", name)
 	return nil
 }
 
