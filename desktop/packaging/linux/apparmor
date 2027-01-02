@@ -1,0 +1,10 @@
+# Ubuntu lets only the programs with a profile create user namespaces. The
+# sandbox of WebKit, which draws the page of the window, needs them.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile goworkerai /usr/bin/goworkerai-desktop flags=(unconfined) {
+  userns,
+
+  include if exists <local/goworkerai>
+}

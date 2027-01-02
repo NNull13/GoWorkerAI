@@ -60,27 +60,27 @@ Know this before you start:
 
 ## Install
 
-You need macOS or Linux (amd64 or arm64) and Git 2.38 or later, or 2.41 to run branches at the same time. For real work you also need at least one of the agent tools, installed and signed in; without any, a simulated agent shows how it works and changes nothing.
+You need macOS 13 or later, or Linux, on a 64-bit Intel, AMD or ARM computer, and Git 2.38 or later, or 2.41 to run branches at the same time. For real work you also need at least one of the agent tools, installed and signed in; the window helps you with that. Without any, a simulated agent shows how it works and changes nothing.
 
-**The window and the command**, built from source with [Go](https://go.dev/dl/) 1.27 or later:
+**The window.** Download the file for your system and open it:
 
-```sh
-git clone https://github.com/NNull13/GoWorkerAI.git
-cd GoWorkerAI
-scripts/start.sh
-```
+| System | File | Then |
+| --- | --- | --- |
+| Mac | [GoWorkerAI-mac.dmg](https://github.com/NNull13/GoWorkerAI/releases/latest/download/GoWorkerAI-mac.dmg) | Drag GoWorkerAI to Applications and open it from there. |
+| Ubuntu 24.04, Debian 13, or later | [.deb for Intel and AMD](https://github.com/NNull13/GoWorkerAI/releases/latest/download/GoWorkerAI-linux-amd64.deb) · [for ARM](https://github.com/NNull13/GoWorkerAI/releases/latest/download/GoWorkerAI-linux-arm64.deb) | Install it with a double click, or with `sudo apt install ./GoWorkerAI-linux-*.deb`. |
+| Another Linux | [AppImage for Intel and AMD](https://github.com/NNull13/GoWorkerAI/releases/latest/download/GoWorkerAI-linux-amd64.AppImage) · [for ARM](https://github.com/NNull13/GoWorkerAI/releases/latest/download/GoWorkerAI-linux-arm64.AppImage) | Allow it to run as a program in its properties, and open it. |
 
-`start.sh` says what is missing, builds both into `dist/`, and opens the window. Run it again to open the window another day.
+The Mac app is not signed with an Apple account, so the first time macOS refuses to open it. Go to **System Settings > Privacy & Security**, and choose **Open Anyway** next to GoWorkerAI.
 
-The commands below are written as `goworker`. After `start.sh` it is `dist/goworker` in the checkout. To have it on your `PATH`, run `go install ./cmd/goworker` in the checkout.
-
-**The command alone**, from the [releases](https://github.com/NNull13/GoWorkerAI/releases) or with Go:
+**The command alone**, for a server or to work from the terminal:
 
 ```sh
-go install github.com/NNull13/GoWorkerAI/v2/cmd/goworker@latest
+curl -fsSL https://github.com/NNull13/GoWorkerAI/releases/latest/download/install.sh | sh
 ```
 
-Go puts it in `$(go env GOPATH)/bin`, which must be on your `PATH`. The released binary is not notarized: on macOS run `xattr -d com.apple.quarantine goworker` once. `goworker version` says which one you have.
+It finds out your system, checks the download, and puts `goworker` in `~/.local/bin` without asking for an administrator. Run it again to update. The commands below are written as `goworker`. The `.deb` installs it too, and the [desktop guide](desktop/README.md#install-it) says where the other downloads keep theirs.
+
+**From source**, with [Go](https://go.dev/dl/) 1.27 or later: clone the repository and run `scripts/start.sh`. It says what is missing, builds the window and the command into `dist/`, and opens the window.
 
 ## First task in the window
 
@@ -148,7 +148,7 @@ Finish or cancel the open tasks, then run `goworker service uninstall` and `gowo
 
 - the state directory: `~/Library/Application Support/goworker` on macOS, `~/.config/goworker` on Linux;
 - on macOS, what the window keeps in `~/Library/WebKit/goworker-desktop` and `~/Library/Caches/goworker-desktop`;
-- the `goworker` binary and the checkout.
+- the app, the AppImage or the `goworker` binary, and the checkout if you built it. The `.deb` goes with `sudo apt remove goworkerai`.
 
 In each project, `git branch --list 'goworker/*'` shows work you did not merge, and `goworker.yaml` is its configuration. Both are yours to keep or delete.
 

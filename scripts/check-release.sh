@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Checks the archives that GoReleaser left in DIR: one per platform, with the
-# right checksum and the files a person needs, and that the one for this
-# machine runs.
+# Checks what a release publishes, with the archives that GoReleaser left in DIR:
+# one per platform, with the right checksum and the files a person needs, and
+# that install.sh installs the one for this machine, which runs.
 set -euo pipefail
 
+root=$(cd "$(dirname "$0")/.." && pwd)
 cd "${1:?usage: scripts/check-release.sh DIR}"
+# GoReleaser publishes these from where they are.
+cp "$root/scripts/install.sh" .
+for file in "$root"/installers/GoWorkerAI-*; do
+  [ ! -f "$file" ] || cp "$file" .
+done
 
 if command -v sha256sum >/dev/null; then
   sha256sum --check --strict checksums.txt
@@ -42,9 +48,18 @@ for platform in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
     fi
   done
   if [ "$platform" = "$here" ]; then
-    "$work/$platform/goworker" version
+    GOWORKER_DOWNLOAD="file://$PWD" GOWORKER_BIN="$work/bin" sh install.sh
     git init -q "$work/project"
-    "$work/$platform/goworker" init --dir "$work/project" --template basic
+    "$work/bin/goworker" init --dir "$work/project" --template basic
   fi
 done
-echo "The release archives are complete."
+# A file that is not the one published is refused, and the old one stays.
+mkdir "$work/broken"
+cp checksums.txt goworker_*.tar.gz "$work/broken"
+for archive in "$work/broken"/*.tar.gz; do echo >>"$archive"; done
+if GOWORKER_DOWNLOAD="file://$work/broken" GOWORKER_BIN="$work/bin" sh install.sh; then
+  echo "install.sh took an archive with the wrong checksum" >&2
+  exit 1
+fi
+"$work/bin/goworker" version
+echo "The release is complete."

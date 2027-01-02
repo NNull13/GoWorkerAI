@@ -31,6 +31,9 @@ func inspectProject(ctx context.Context, dir string) (projectInfo, error) {
 	if err != nil {
 		return projectInfo{}, err
 	}
+	if err := requireGit(ctx); err != nil {
+		return projectInfo{}, err
+	}
 	root, err := repository.Root(ctx, dir)
 	if err != nil {
 		return projectInfo{}, projectError("PROJECT_NOT_REPOSITORY", err.Error())
@@ -73,6 +76,15 @@ func statFolder(dir string) (os.FileInfo, error) {
 // verifyCommit fails when the repository at root has no commits.
 func verifyCommit(ctx context.Context, root string) error {
 	return exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD").Run()
+}
+
+// requireGit fails when this computer has no Git. A Mac without the developer
+// tools has a git that fails and offers to install them.
+func requireGit(ctx context.Context) error {
+	if err := exec.CommandContext(ctx, "git", "--version").Run(); err != nil && ctx.Err() == nil {
+		return projectError("PROJECT_NO_GIT", "git is not installed: "+err.Error())
+	}
+	return nil
 }
 
 // folderList is what the window shows of one folder of this computer.

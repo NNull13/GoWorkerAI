@@ -70,7 +70,7 @@ jobs:
         run: go mod tidy -diff && go -C desktop mod tidy -diff
 
       - name: Shell scripts
-        run: shellcheck --severity=error scripts/*.sh desktop/*.sh
+        run: shellcheck --severity=error scripts/*.sh desktop/*.sh desktop/packaging/linux/AppRun desktop/packaging/linux/postinst
 
   desktop-linux:
     runs-on: ubuntu-latest

@@ -44,13 +44,25 @@ Review coverage of the changed functions. Use `go tool cover -html="$coverage_di
 - **Core:** build, vet, `go test -race`, `govulncheck`, and a run as a system service.
 - **Desktop app:** golangci-lint, vet, `go test -race`, `govulncheck`, build, and opening the window.
 - **Quality:** golangci-lint with `.golangci.yml`, `go mod tidy -diff`, and shellcheck.
-- **Packages:** the Docker image on amd64 and arm64, a Kubernetes cluster, and a rehearsal of the release.
+- **Packages:** the Docker image on amd64 and arm64, a Kubernetes cluster, and a rehearsal of the release, which installs the command with `scripts/install.sh`.
 
-These run on Linux. The core and the desktop app are also checked on macOS (`.github/workflows/macos.yml`), only on pull requests to `master`, because hosted macOS runners are scarce. A check that GitHub cancelled because it found no runner says nothing about the code: run it again before you merge. After a change to the app bundle, run `desktop/package-macos.sh` on a Mac. After a change to the service, run `scripts/service-smoke.sh` there, from a user account without GoWorkerAI: the script uses the real service and state directory, and refuses to run where either exists.
+These run on Linux. The core and the desktop app are also checked on macOS (`.github/workflows/macos.yml`), only on pull requests to `master`, because hosted macOS runners are scarce. A check that GitHub cancelled because it found no runner says nothing about the code: run it again before you merge. After a change to the app bundle, run `desktop/package-macos.sh` on a Mac, or open a pull request, which [builds and opens it](#installers). After a change to the service, run `scripts/service-smoke.sh` there, from a user account without GoWorkerAI: the script uses the real service and state directory, and refuses to run where either exists.
 
 To run the linter before each commit, enable the hook once per clone: `git config core.hooksPath .githooks`.
 
 The tag-only release workflow (`release.yml`) repeats vet, race tests, and `govulncheck` before GoReleaser publishes. CI uses the toolchain pinned in each `go.mod`; bump it there. The [desktop guide](../desktop/README.md#development) covers preview verification.
+
+## Installers
+
+`.github/workflows/installers.yml` builds what people download: the `.dmg` for macOS, and a `.deb` and an AppImage for Linux on amd64 and arm64. It installs each one on a clean system, opens the window and checks that the daemon goes on without it. It runs:
+
+- on a pull request to `develop` that changes the packaging;
+- on a pull request to `master`, with everything that is about to be released. Download the files from **Artifacts** at the bottom of the page of the run, and try them before you tag;
+- on a `v*` tag, where GoReleaser adds them to the draft release with `scripts/install.sh` and the archives of the command. All of them are in `checksums.txt`.
+
+The links of the README and `install.sh` point to the latest release, so they work when the draft is published. Do not rename those files.
+
+If GitHub finds no macOS runner for a tag, run the failed job again: nothing is published until every installer is there, and the commit keeps a failed check until then.
 
 ## Extension checks
 

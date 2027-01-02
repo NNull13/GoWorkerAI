@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+# Without AppArmor, or with one that does not know user namespaces, nothing
+# restricts them and the profile is not needed.
+if [ "$1" = configure ] && [ -e /etc/apparmor.d/abi/4.0 ] && [ -d /sys/kernel/security/apparmor ] &&
+	command -v apparmor_parser >/dev/null 2>&1; then
+	apparmor_parser --replace --write-cache /etc/apparmor.d/goworkerai ||
+		echo "goworkerai: could not load its AppArmor profile; if the window does not open, restart the computer" >&2
+fi

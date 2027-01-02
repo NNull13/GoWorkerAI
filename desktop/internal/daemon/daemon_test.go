@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,6 +140,85 @@ func TestEnsureStartsTheDaemonNextToTheApp(t *testing.T) {
 	}
 	if err := l.Ensure(t.Context()); err != nil {
 		t.Fatalf("second ensure with a running daemon: %v", err)
+	}
+}
+
+// The image of an AppImage goes away when the window closes, and the daemon goes on.
+func TestEnsureKeepsTheDaemonOfAnAppImage(t *testing.T) {
+	state := shortDir(t)
+	image := t.TempDir()
+	copyFile(t, fakeGoworker(t), filepath.Join(image, "goworker"))
+	// The copy of an earlier version is replaced.
+	if err := os.Mkdir(filepath.Join(state, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "bin", "goworker"), []byte("old"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "")
+	t.Setenv("APPDIR", image)
+	killFake(t, state)
+
+	l := Launcher{stateDir: state, exeDir: image, wait: 5 * time.Second}
+	if err := l.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(image, "goworker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(state, "bin", "goworker"))
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("the daemon was not kept: %d bytes, %v; want %d", len(got), err, len(want))
+	}
+	if files, err := os.ReadDir(filepath.Join(state, "bin")); err != nil || len(files) != 1 {
+		t.Fatalf("files left in bin: %v, %v", files, err)
+	}
+}
+
+func TestPassing(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, path, appDir string
+		want               bool
+	}{
+		{"installed", "/usr/bin/goworker", "", false},
+		{"in Applications", "/Applications/GoWorkerAI.app/Contents/MacOS/goworker", "", false},
+		{"in the image", "/tmp/.mount_a/usr/bin/goworker", "/tmp/.mount_a", true},
+		{"another program is an AppImage", "/usr/bin/goworker", "/tmp/.mount_a", false},
+		{"similar name", "/tmp/.mount_ab/goworker", "/tmp/.mount_a", false},
+		{"on the disk image", "/Volumes/GoWorkerAI/GoWorkerAI.app/Contents/MacOS/goworker", "", true},
+		{"not moved from Downloads", "/private/var/folders/x/T/AppTranslocation/1/d/GoWorkerAI.app/Contents/MacOS/goworker", "", true},
+	} {
+		if got := passing(tt.path, tt.appDir); got != tt.want {
+			t.Errorf("%s: passing = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestWithoutImage(t *testing.T) {
+	t.Parallel()
+	env := []string{"HOME=/home/ana", "APPDIR=/m", "APPIMAGE=/a.AppImage", "ARGV0=a", "OWD=/", "XDG_DATA_DIRS=/m/usr/share:/usr/share", "GSETTINGS_SCHEMA_DIR=/m/usr/share/glib-2.0/schemas", "COLORS=a::b"}
+	if got, want := withoutImage(env, "/m"), []string{"HOME=/home/ana", "XDG_DATA_DIRS=/usr/share", "COLORS=a::b"}; !slices.Equal(got, want) {
+		t.Errorf("withoutImage = %q, want %q", got, want)
+	}
+	if got := withoutImage(env, ""); !slices.Equal(got, env) {
+		t.Errorf("without an image = %q, want it unchanged", got)
+	}
+}
+
+func TestDaemonPath(t *testing.T) {
+	t.Setenv("SHELL", "")
+	t.Setenv("HOME", "/home/ana")
+	for path, want := range map[string]string{
+		"/usr/bin::/bin":                "/usr/bin:/bin:/home/ana/.local/bin",
+		"/home/ana/.local/bin:/usr/bin": "/home/ana/.local/bin:/usr/bin",
+		"":                              "/home/ana/.local/bin",
+	} {
+		t.Setenv("PATH", path)
+		if got := daemonPath(); got != want {
+			t.Errorf("daemonPath with %q = %q, want %q", path, got, want)
+		}
 	}
 }
 

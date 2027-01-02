@@ -28,8 +28,14 @@ jobs:
       - name: Vulnerability check
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
-  goreleaser:
+  # Hosted macOS runners are scarce. If GitHub gives none in time, run the failed
+  # job again: nothing is published until every installer is there.
+  installers:
     needs: verify
+    uses: ./.github/workflows/installers.yml
+
+  goreleaser:
+    needs: [ verify, installers ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -42,6 +48,18 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: GoWorkerAI-*
+          merge-multiple: true
+          path: installers
+
+      - name: Every installer is there
+        run: |
+          cd installers
+          ls -l GoWorkerAI-mac.dmg GoWorkerAI-linux-amd64.deb GoWorkerAI-linux-arm64.deb \
+            GoWorkerAI-linux-amd64.AppImage GoWorkerAI-linux-arm64.AppImage
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0

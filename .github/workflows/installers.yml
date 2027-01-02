@@ -1,0 +1,140 @@
+name: Installers
+
+# Builds what a person downloads to install GoWorkerAI, and installs each one on
+# a clean system. release.yml publishes them with a version. A pull request to
+# master builds them too, through macos.yml: they are at the bottom of the page
+# of that run, to try them before the release.
+on:
+  workflow_call:
+  pull_request:
+    branches: [ "develop" ]
+    paths:
+      - .github/workflows/installers.yml
+      - desktop/go.mod
+      - desktop/package-*.sh
+      - desktop/packaging/**
+      - scripts/app-smoke.sh
+      - scripts/window-smoke.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    # The oldest system supported: the programs need its glibc or a later one.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the version is the one of the latest tag
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev \
+            dpkg-dev patchelf librsvg2-dev desktop-file-utils
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Build the installers
+        run: |
+          desktop-file-validate desktop/packaging/linux/goworkerai.desktop
+          desktop/package-linux.sh installers
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GoWorkerAI-linux-${{ matrix.arch }}
+          path: installers/GoWorkerAI-*
+          if-no-files-found: error
+          compression-level: 0
+
+  install-linux:
+    name: install on linux (${{ matrix.arch }})
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: GoWorkerAI-linux-${{ matrix.arch }}
+          path: installers
+
+      # The .deb brings an AppArmor profile, without which the window ends on an
+      # Ubuntu that restricts user namespaces, as the desktop ones do.
+      - name: Install the .deb and open the window
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus xvfb xauth xdotool imagemagick
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get install -y --no-install-recommends ./installers/*.deb
+          scripts/window-smoke.sh goworkerai-desktop
+
+      - name: Open the AppImage on Fedora
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --privileged -v "$PWD:/src:ro" fedora:43 sh -euc '
+            dnf install -y -q git-core bubblewrap xdg-dbus-proxy dbus-daemon xorg-x11-server-Xvfb xdotool ImageMagick \
+              libglvnd-egl libglvnd-gles libglvnd-glx mesa-libgbm mesa-dri-drivers harfbuzz fribidi fontconfig \
+              dejavu-sans-fonts procps-ng
+            useradd ana
+            install -m 755 /src/installers/*.AppImage /tmp/GoWorkerAI.AppImage
+            exec su ana -c "APPIMAGE_EXTRACT_AND_RUN=1 timeout 300 /src/scripts/window-smoke.sh /tmp/GoWorkerAI.AppImage"'
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the version is the one of the latest tag
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Build the disk image
+        run: DMG=1 ARCHS="arm64 amd64" desktop/package-macos.sh installers
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GoWorkerAI-mac
+          path: installers/GoWorkerAI-mac.dmg
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Install the app and open it
+        run: scripts/app-smoke.sh installers/GoWorkerAI-mac.dmg

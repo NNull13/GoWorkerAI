@@ -40,6 +40,7 @@ func TestOnboardingStartChoices(t *testing.T) {
 const { context, $, focused } = makeWindow();
 let projects = [{ root: "/work/shop", name: "shop", check: null }];
 const sent = [];
+const copied = [];
 const destinations = [];
 let detect;
 let refusal;
@@ -49,6 +50,7 @@ class RequestError extends Error {
 }
 Object.assign(context, {
   GoWorkerLogic: require(process.argv[1]),
+  copyText: (text) => copied.push(text),
   RequestError,
   projectPicker: () => ({ projects: () => projects, settle: async () => true, refuse() {}, render() {}, clear() { projects = []; },
     focus: () => $("onboarding-folder").focus(),
@@ -101,6 +103,14 @@ run("let currentConfig = null, currentConfigRevision = '', homeConfigChecked = t
   await next;
 
   select("sample");
+  assert.equal($("onboarding-providers-next").hidden, true, "one tool is enough");
+  const claude = $("onboarding-providers").children[1];
+  assert.match(claude.children.at(-2).textContent, /claude\.ai\/install\.sh/);
+  claude.children.at(-1).listeners.click();
+  assert.deepEqual(copied, [claude.children.at(-2).textContent]);
+  run("onboardingProviders = null; renderOnboardingTeam();");
+  assert.equal($("onboarding-providers-next").hidden, false, "no tool is ready");
+  run("onboardingProviders = { providers: [{ id: 'codex', installed: true, auth: 'signed_in' }] }; renderOnboardingTeam();");
   const implement = checkboxes().find(({ id }) => id === "onboarding-workflow-implement");
   assert.equal(implement.checked, true);
   assert.equal(implement.disabled, true);

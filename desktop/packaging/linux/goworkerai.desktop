@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GoWorkerAI
+Comment=Run coding agents on your Git repositories and decide what lands
+Comment[es]=Pon agentes a programar en tus repositorios de Git y decide qué entra
+Exec=goworkerai-desktop
+Icon=goworkerai
+Terminal=false
+Categories=Development;
+Keywords=agent;code;git;claude;codex;
+StartupWMClass=goworkerai

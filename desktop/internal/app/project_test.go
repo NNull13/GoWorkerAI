@@ -50,6 +50,28 @@ func postProject(t *testing.T, h http.Handler, path, body string) (int, string) 
 	return w.Code, w.Body.String()
 }
 
+func TestInspectProjectWithoutGit(t *testing.T) {
+	root := newRepository(t, "app")
+	tests := []struct{ name, git string }{
+		{"no program", ""},
+		{"a Mac without the developer tools", "#!/bin/sh\necho 'xcode-select: note: No developer tools were found' >&2\nexit 1\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bin := t.TempDir()
+			if tt.git != "" {
+				if err := os.WriteFile(filepath.Join(bin, "git"), []byte(tt.git), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin)
+			if _, err := inspectProject(t.Context(), root); codeOf(err) != "PROJECT_NO_GIT" {
+				t.Fatalf("inspectProject = %v, want PROJECT_NO_GIT", err)
+			}
+		})
+	}
+}
+
 func TestInspectProject(t *testing.T) {
 	t.Parallel()
 	detected := newRepository(t, "My App", "go.mod")

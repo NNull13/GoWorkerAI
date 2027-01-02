@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
@@ -66,8 +67,15 @@ func TestUpgradeFinishesLinkedWorktrees(t *testing.T) {
 		t.Fatalf("delivery = %+v", done.Delivery)
 	}
 	hubtest.WaitForNoFile(t, path)
-	if got := hubtest.RecoveryGit(t, root, "worktree", "list", "--porcelain"); strings.Count(got, "worktree ") != 1 {
-		t.Errorf("worktree remains registered:\n%s", got)
+	// Git deletes the folder of a worktree first and its registration after.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		got := hubtest.RecoveryGit(t, root, "worktree", "list", "--porcelain")
+		if strings.Count(got, "worktree ") == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("worktree remains registered:\n%s", got)
+		}
 	}
 }
 

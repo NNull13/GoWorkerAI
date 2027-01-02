@@ -36,6 +36,11 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  extra_files: &downloads
+    # Installs the archive of the system that runs it.
+    - glob: ./scripts/install.sh
+    # The window, which installers.yml builds on each system. Empty in a rehearsal.
+    - glob: ./installers/GoWorkerAI-*
 
 changelog:
   disable: true
@@ -49,6 +54,7 @@ release:
   # release is a draft. Set `draft: false` together with enabling the cask.
   draft: true
   prerelease: auto
+  extra_files: *downloads
 
 # `brews` is deprecated in GoReleaser v2 for prebuilt binaries; casks replace it.
 homebrew_casks:

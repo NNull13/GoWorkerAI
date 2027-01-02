@@ -5,12 +5,14 @@ How to keep the daemon running on a machine that nobody looks at. The commands u
 ## Install the service
 
 ```sh
+curl -fsSL https://github.com/NNull13/GoWorkerAI/releases/latest/download/install.sh | sh
 goworker service install
 sudo loginctl enable-linger "$USER"
 goworker service status
 ```
 
-- Run `install` in a terminal where the agent CLIs work, because the service keeps its `PATH`. It returns when the daemon answers. After 30 seconds without an answer it fails and names the log with the reason.
+- The first line installs `goworker` in `~/.local/bin`. If it says that this is not on your `PATH`, add it before you go on.
+- Run `service install` in a terminal where the agent CLIs work, because the service keeps its `PATH`. It returns when the daemon answers. After 30 seconds without an answer it fails and names the log with the reason.
 - `enable-linger` lets your services run without a session. Without it, systemd stops the daemon when your last session ends, SSH included, and does not start it at boot.
 
 ## After a restart
@@ -41,7 +43,7 @@ truncate -s 0 ~/.config/goworker/logs/daemon.log
 
 ## Upgrade
 
-Replace the `goworker` binary when no task is running, and install the service again. That restarts the daemon with the new one.
+When no task is running, replace the `goworker` binary, for example with the same line that installed it, and install the service again. That restarts the daemon with the new one.
 
 ```sh
 goworker status
