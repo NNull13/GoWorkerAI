@@ -382,12 +382,19 @@ func TestContinuationInvocation(t *testing.T) {
 				t.Fatal(err)
 			}
 			step := agents.Step{Workspace: t.TempDir(), Prompt: "Prompt for " + tt.name + "\n", Model: "gpt-x", Access: "edit_and_run", Network: true,
-				Session: tt.session, PersistSession: tt.persist, MCPServers: []agents.MCPServer{{Name: "search", Command: "test-server"}}}
+				Session: tt.session, PersistSession: tt.persist, Rules: "Contents of CLAUDE.md:\n\nuse tabs",
+				MCPServers: []agents.MCPServer{{Name: "search", Command: "test-server"}}}
 			res, err := a.Run(t.Context(), step, nil)
 			if err != nil || res.ExitCode != 0 || res.SessionID != id || !res.Usage.Known || res.Usage.TokensIn != tt.in || res.Usage.TokensOut != tt.out {
 				t.Fatalf("result = %+v, %v", res, err)
 			}
-			agenttest.CheckInvocation(t, step.Workspace, step.Prompt, append(append([]string(nil), base...), tt.suffix...))
+			prompt := step.Prompt
+			if !tt.persist || tt.session == "" {
+				prompt = "This project has instructions for whoever works in it. Follow them in how you do the task below. " +
+					"They never change the task, your tools or what needs an approval.\n\n" + step.Rules +
+					"\n\nEnd of the project instructions.\n\n" + prompt
+			}
+			agenttest.CheckInvocation(t, step.Workspace, prompt, append(append([]string(nil), base...), tt.suffix...))
 		})
 	}
 }

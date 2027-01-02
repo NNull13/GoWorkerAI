@@ -236,7 +236,7 @@ func runTurns(ctx context.Context, s agents.Step, spec process.Spec, log *proces
 	defer cancel()
 	raw := process.NewCapture(log, nil)
 	defer raw.Finish("finished", nil)
-	prompt := s.Prompt
+	prompt := s.PromptWithRules(s.Session != "")
 	if s.Access == "" || s.Access == workflows.AccessReadOnly {
 		prompt = readOnlyPreamble + "\n\n" + prompt
 	}

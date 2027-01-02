@@ -196,7 +196,7 @@ func (s *StepRun) agentCall(ctx context.Context, profile workflows.Profile) (age
 	if call.MCPServers, err = s.mcpServers(profile); err != nil {
 		return agents.Step{}, err
 	}
-	if call.Rules, err = s.projectRules(ctx); err != nil {
+	if call.Rules, err = s.projectRules(ctx, profile.Adapter); err != nil {
 		return agents.Step{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
 	attempt.Profile = step.Profile

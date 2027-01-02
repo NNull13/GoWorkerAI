@@ -442,7 +442,7 @@ func TestProjectRules(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			tt.step.Prompt = "do it"
-			got := withRules(tt.step)
+			got := tt.step.PromptWithRules(tt.step.PersistSession && tt.step.Session != "")
 			if !tt.want && got != "do it" || tt.want && (!strings.Contains(got, "\n\nuse tabs\n\n") || !strings.HasSuffix(got, "\n\ndo it")) {
 				t.Errorf("prompt = %q", got)
 			}
@@ -458,7 +458,7 @@ func TestProjectRules(t *testing.T) {
 	if _, err := a.Run(t.Context(), step, nil); err != nil {
 		t.Fatal(err)
 	}
-	agenttest.CheckInvocation(t, workspace, withRules(step), []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--restricted",
+	agenttest.CheckInvocation(t, workspace, step.PromptWithRules(false), []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--restricted",
 		"--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob", "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
 		"--strict-mcp-config", "--setting-sources", "user", "--no-session-persistence"})
 }

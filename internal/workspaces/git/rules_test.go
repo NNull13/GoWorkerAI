@@ -23,11 +23,12 @@ func manyNames(n int) string {
 func TestRules(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name  string
-		files map[string]string
-		links map[string]string
-		want  []string // parts of the text, in order
-		not   []string
+		name   string
+		files  map[string]string
+		links  map[string]string
+		native []string
+		want   []string // parts of the text, in order
+		not    []string
 	}{
 		{name: "none", files: map[string]string{"README.md": "hello"}},
 		{name: "only AGENTS.md", files: map[string]string{"AGENTS.md": "use tabs"}, want: []string{"Contents of AGENTS.md:\n\nuse tabs"}},
@@ -41,6 +42,23 @@ func TestRules(t *testing.T) {
 			name:  "imports",
 			files: map[string]string{"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": "use tabs, see @docs/a.md.", "docs/a.md": "@b.md @../AGENTS.md", "docs/b.md": "last"},
 			want:  []string{"Contents of CLAUDE.md", "use tabs", "Contents of docs/a.md", "Contents of docs/b.md:\n\nlast"},
+		},
+		{
+			name:   "native rules are omitted but their imports are followed",
+			files:  map[string]string{"CLAUDE.md": "use spaces\n@AGENTS.md @GEMINI.md", "AGENTS.md": "use tabs\n@docs/style.md", "GEMINI.md": "keep lines short", "docs/style.md": "add tests"},
+			native: []string{"AGENTS.md", "GEMINI.md"},
+			want:   []string{"use spaces", "add tests"}, not: []string{"use tabs", "keep lines short"},
+		},
+		{
+			name:   "native fallback is omitted",
+			files:  map[string]string{"AGENTS.md": "use tabs"},
+			native: []string{"AGENTS.md"},
+		},
+		{
+			name:   "native file is omitted when linked",
+			files:  map[string]string{"rules.md": "use tabs"},
+			links:  map[string]string{"CLAUDE.md": "rules.md", "AGENTS.md": "rules.md"},
+			native: []string{"AGENTS.md"},
 		},
 		{
 			name:  "not imports",
@@ -85,7 +103,7 @@ func TestRules(t *testing.T) {
 			}
 			gitIn(t, project, "add", ".")
 			gitIn(t, project, "commit", "-q", "-m", "rules")
-			got, err := New().Rules(t.Context(), project, "HEAD")
+			got, err := New().Rules(t.Context(), project, "HEAD", tt.native...)
 			if err != nil {
 				t.Fatal(err)
 			}

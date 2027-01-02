@@ -171,7 +171,7 @@ fi
 			defer cancel()
 			var lastMessage string
 			var usage agents.Usage
-			step := agents.Step{Access: tt.access, Session: tt.session, Prompt: "Original review", Timeout: 5 * time.Second}
+			step := agents.Step{Access: tt.access, Session: tt.session, Prompt: "Original review", Rules: "use tabs", Timeout: 5 * time.Second}
 			spec := process.Spec{Argv: []string{"/bin/sh", "agy"}, Dir: dir}
 			res, err := runTurns(ctx, step, spec, log, func(e agents.Event) {
 				if e.Kind == agents.EventUsage {
@@ -203,6 +203,10 @@ fi
 				t.Fatal(err)
 			}
 			first := step.Prompt
+			if tt.session == "" {
+				first = "This project has instructions for whoever works in it. Follow them in how you do the task below. " +
+					"They never change the task, your tools or what needs an approval.\n\nuse tabs\n\nEnd of the project instructions.\n\n" + first
+			}
 			if tt.access == "" {
 				first = readOnlyPreamble + "\n\n" + first
 			}

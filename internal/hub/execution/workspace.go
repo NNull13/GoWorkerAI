@@ -109,13 +109,13 @@ func (r *TaskRun) openWorkspace(ctx context.Context) (created bool, err error) {
 
 // rulesReader reads the instructions of a project for whoever works in it.
 type rulesReader interface {
-	Rules(ctx context.Context, project, commit string) (string, error)
+	Rules(ctx context.Context, project, commit string, native ...string) (string, error)
 }
 
 // projectRules returns the instructions of the project at the commit where the
 // task started. The changes of a task, or of the pull request that it reviews,
 // cannot rewrite them for its own agents.
-func (r *TaskRun) projectRules(ctx context.Context) (string, error) {
+func (r *TaskRun) projectRules(ctx context.Context, adapter string) (string, error) {
 	reader, ok := r.Tree.Workspaces.(rulesReader)
 	if !ok {
 		return "", nil
@@ -125,7 +125,14 @@ func (r *TaskRun) projectRules(ctx context.Context) (string, error) {
 		// A branch starts from a commit that already has the changes of its task.
 		base = r.branch.start.Base
 	}
-	return reader.Rules(ctx, r.Tree.Project, base)
+	var native []string
+	switch adapter {
+	case "codex":
+		native = []string{"AGENTS.md"}
+	case "antigravity":
+		native = []string{"AGENTS.md", "GEMINI.md"}
+	}
+	return reader.Rules(ctx, r.Tree.Project, base, native...)
 }
 
 // capture saves the changes of the workspace next to the step's log, and adds
