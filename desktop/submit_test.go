@@ -101,6 +101,68 @@ const submit = (win) => win.$("submit-form").onsubmit({preventDefault() {}});
 `, "logic.js", "app/ui.js", "app/views/submit.js")
 }
 
+// The line under the drawing counts the agents, and names each action with when it asks.
+func TestNewTaskSaysWhatTheWorkflowDoes(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context } = makeWindow();
+context.localStorage = { getItem: () => null, setItem() {} };
+context.navigator = { language: "en" };
+context.document.addEventListener = () => {};
+for (const name of ["t", "tn", "has", "formatNumber", "formatDate", "formatUTC"]) delete context[name];
+context.GoWorkerLogic = require(process.argv[1]);
+load(context, ...process.argv.slice(2));
+const agent = { type: "agent" }, review = { type: "approval" };
+const act = (action, approval) => ({ type: "action", action, approval });
+const at = (path, decision = "route") => ({ in: [{ decision, path }] });
+const inPath = at("big");
+const choose = (...finishing) => ({ id: "route", type: "decision", paths: ["big", "else"].map((name) => ({ name, finish: finishing.includes(name) })) });
+const pair = { type: "parallel", branches: [{ name: "a", steps: [agent] }, { name: "b", steps: [agent] }] };
+for (const [name, steps, en, es] of [
+  ["agents and a review", [agent, agent, review], "2 agents · With your review", "2 agentes · Con tu revisión"],
+  ["an action alone asks by default", [act("merge")], "Merge into a branch (asks you first)", "Integrar en una rama (te pregunta antes)"],
+  ["each way to ask", [agent, act("open_pull_request", "always"), act("tell_team", "by_rule"), act("log", "never")],
+    "1 agent · Open a pull request (asks you first) · tell_team (asks you if its rules say so) · log (normally without asking)",
+    "1 agente · Abrir un pull request (te pregunta antes) · tell_team (te pregunta si sus reglas lo dicen) · log (normalmente sin preguntar)"],
+  ["the same action twice", [act("log", "never"), act("log", "never")], "log (normally without asking)", "log (normalmente sin preguntar)"],
+  ["a review without agents", [{ type: "check" }, review], "With your review", "Con tu revisión"],
+  ["agents in a path", [agent, choose(), { ...agent, ...inPath }], "Up to 2 agents", "Hasta 2 agentes"],
+  ["branches", [{ type: "parallel", branches: [{ name: "a", steps: [agent] }, { name: "b", steps: [agent, act("log", "never")] }] }],
+    "2 agents · log (normally without asking)", "2 agentes · log (normalmente sin preguntar)"],
+  ["branches in a path", [agent, choose(), { type: "parallel", ...inPath, branches: [{ name: "a", steps: [agent, review] }, { name: "b", steps: [agent, act("log", "never")] }] }],
+    "Up to 3 agents · Depending on the path: With your review · Depending on the path: log (normally without asking)",
+    "Hasta 3 agentes · Según el camino: Con tu revisión · Según el camino: log (normalmente sin preguntar)"],
+  ["an action in a path", [agent, choose(), { ...act("merge"), ...inPath }],
+    "1 agent · Depending on the path: Merge into a branch (asks you first)", "1 agente · Según el camino: Integrar en una rama (te pregunta antes)"],
+  ["a review in a path and another that always runs", [choose(), { ...review, ...inPath }, review], "With your review", "Con tu revisión"],
+  ["an action after a path that finishes", [agent, choose("big"), act("merge")],
+    "1 agent · Depending on the path: Merge into a branch (asks you first)", "1 agente · Según el camino: Integrar en una rama (te pregunta antes)"],
+  ["a branch that finishes early", [{ type: "parallel", branches: [{ name: "a", steps: [choose("big"), agent] }, { name: "b", steps: [act("log", "never")] }] }, act("merge")],
+    "Up to 1 agent · log (normally without asking) · Merge into a branch (asks you first)", "Hasta 1 agente · log (normalmente sin preguntar) · Integrar en una rama (te pregunta antes)"],
+  ["branches in each path", [choose(), { ...pair, ...inPath }, { ...pair, ...at("else") }], "2 agents", "2 agentes"],
+  ["paths with different agents", [choose(), { ...pair, ...inPath }, { ...agent, ...at("else") }, agent], "Up to 3 agents", "Hasta 3 agentes"],
+  ["a path that finishes before more agents", [choose("big"), { ...pair, ...inPath }, agent], "Up to 2 agents", "Hasta 2 agentes"],
+  ["every path finishes", [choose("big", "else"), { ...agent, ...inPath }, { ...agent, ...at("else") }], "1 agent", "1 agente"],
+  ["the same action and a review in each path", [choose(), ...["big", "else"].flatMap((path) => [{ ...act("open_pull_request", "always"), ...at(path) }, { ...review, ...at(path) }])],
+    "With your review · Open a pull request (asks you first)", "Con tu revisión · Abrir un pull request (te pregunta antes)"],
+  ["an action that asks differently in each path", [choose(), { ...act("log", "never"), ...inPath }, { ...act("log"), ...at("else") }],
+    "Depending on the path: log (normally without asking) · Depending on the path: log (asks you first)",
+    "Según el camino: log (normalmente sin preguntar) · Según el camino: log (te pregunta antes)"],
+  ["an action in the path that finishes and after the decision", [choose("big"), { ...act("merge"), ...inPath }, act("merge")],
+    "Merge into a branch (asks you first)", "Integrar en una rama (te pregunta antes)"],
+  ["a decision in a path", [choose(), { id: "inner", type: "decision", ...inPath, paths: [{ name: "x", finish: true }, { name: "else" }] },
+    { ...act("merge"), in: [...inPath.in, ...at("x", "inner").in] }, { ...review, in: [...inPath.in, ...at("else", "inner").in] }, act("merge")],
+    "Depending on the path: With your review · Merge into a branch (asks you first)", "Según el camino: Con tu revisión · Integrar en una rama (te pregunta antes)"],
+  ["nothing to count", [{ type: "tool", tool: "log" }], "", ""],
+]) {
+  context.steps = steps;
+  for (const [language, want] of [["en", en], ["es", es]]) {
+    assert.equal(vm.runInContext("language = '" + language + "'; whoText(steps)", context), want, name + " in " + language);
+  }
+}
+`, "logic.js", "i18n.js", "app/ui.js", "app/views/submit.js")
+}
+
 func TestNewTaskWhenNobodyLaunchesTasks(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`
