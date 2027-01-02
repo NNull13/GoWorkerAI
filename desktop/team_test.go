@@ -309,3 +309,95 @@ for (const [name, between, problem] of [["decided", [], "provider"], ["covered",
 		})
 	}
 }
+
+func TestMemberModelPicker(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context } = makeWindow();
+const logic = require(process.argv[1]);
+const requests = [];
+Object.assign(context, {
+  GoWorkerLogic: logic,
+  request: (url) => new Promise((resolve) => requests.push({url, resolve})),
+});
+load(context, ...process.argv.slice(2));
+const provider = {adapter: "codex", model: "old", models: ["old", "second"]};
+const fields = context.memberModelFields(provider, true);
+const [choices, status, controls] = fields.children;
+const [first, manual] = choices.children[0].children;
+const settle = () => new Promise(setImmediate);
+(async () => {
+  assert.equal(manual.hidden, false);
+  assert.equal(manual.value, "old");
+  assert.equal(requests[0].url, "./models/codex");
+  requests[0].resolve({providers: [{id: "codex", state: "ok", models: [{id: "current", name: "Current"}]}]});
+  await settle();
+  assert.equal(manual.hidden, true);
+  assert.equal(first.hidden, false);
+  assert.deepEqual(first.children.map(o => [o.value, o.textContent]), [
+    ["current", "Current (current)"], ["old", 'team.models.missing{"id":"old"}'],
+  ]);
+  assert.equal(first.value, "old");
+  const second = choices.children[1].children[0];
+  assert.equal(second.value, "second");
+  assert.ok(second.children.every(option => option.value !== ""));
+  first.value = "current";
+  first.onchange();
+  assert.deepEqual(provider.models, ["current", "second"]);
+
+  controls.children[1].onclick();
+  const pending = choices.children[2].children[0];
+  assert.equal(pending.value, "");
+  assert.equal(pending.children[0].disabled, true);
+  assert.equal(pending.children[0].textContent, "team.models.choose");
+  choices.children[2].children[2].onclick();
+  choices.children[1].children[2].onclick();
+  assert.equal(choices.children[0].children[0].children[0].textContent, "team.field.model_default");
+  controls.children[1].onclick();
+  const [remaining, fallbackInput] = choices.children[0].children;
+  const [, secondInput] = choices.children[1].children;
+  secondInput.value = "second";
+  secondInput.oninput();
+
+  controls.children[0].onclick();
+  assert.equal(requests[1].url, "./models/codex?refresh=1");
+  requests[1].resolve({providers: [{id: "codex", state: "signed_out", models: []}]});
+  await settle();
+  assert.equal(status.textContent, "team.models.signed_out");
+  assert.equal(remaining.hidden, true);
+  assert.equal(fallbackInput.hidden, false);
+  assert.equal(fallbackInput.value, "current");
+  fallbackInput.value = "manual";
+  fallbackInput.oninput();
+  assert.deepEqual(provider.models, ["manual", "second"]);
+
+  const config = { team: { ada: {} }, profiles: { ada: { adapter: "codex", models: ["old", "second"], model_strategy: "rotate" } } };
+  const edit = { originalName: "ada", adapter: "codex", alternates: [], models: provider.models };
+  const next = logic.applyMemberEdit(config, edit);
+  assert.deepEqual(next.profiles.ada.models, ["manual", "second"]);
+  assert.equal(next.profiles.ada.model_strategy, "rotate");
+  assert.equal(next.profiles.ada.model, undefined);
+  const switched = logic.applyMemberEdit(config, {...edit, adapter: "claude", model: "one", models: undefined});
+  assert.equal(switched.profiles.ada.models, undefined);
+  assert.equal(switched.profiles.ada.model, "one");
+  assert.equal(switched.profiles.ada.model_strategy, undefined);
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+`, "logic.js", "app/ui.js", "app/views/team.js")
+}
+
+func TestMemberModelReplacesListForSameAdapter(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const config = { team: { ada: {} }, profiles: { ada: {
+  adapter: "codex", models: ["a", "b"], model_strategy: "rotate",
+} } };
+for (const [model, want] of [["c", { model: "c" }], ["", {}]]) {
+  const next = logic.applyMemberEdit(config, {
+    originalName: "ada", adapter: "codex", alternates: [], model, models: undefined,
+  });
+  assert.deepEqual(next.profiles.ada, { adapter: "codex", ...want });
+}
+`, "logic.js")
+}

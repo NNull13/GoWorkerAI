@@ -278,3 +278,19 @@ func TestTaskArtifactRequests(t *testing.T) {
 		t.Fatal("a task ID that is a path was accepted")
 	}
 }
+
+func TestModelsRequest(t *testing.T) {
+	t.Parallel()
+	c := New("")
+	c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/models/claude?refresh=1" {
+			t.Errorf("request = %s %s", r.Method, r.URL.RequestURI())
+		}
+		body := `{"providers":[{"id":"claude","state":"ok","models":[{"id":"sample","name":"Sample"}]}]}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	got, err := c.Models(t.Context(), "claude", true)
+	if err != nil || len(got.Providers) != 1 || len(got.Providers[0].Models) != 1 || got.Providers[0].Models[0].ID != "sample" {
+		t.Fatalf("models = %+v, %v", got, err)
+	}
+}

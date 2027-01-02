@@ -110,3 +110,50 @@ func TestProvidersResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestModelsRoute(t *testing.T) {
+	t.Parallel()
+	h := hub.New(hub.Deps{
+		ModelReaders: map[string]agents.ModelReader{
+			"codex": func(context.Context) ([]agents.Model, error) {
+				return []agents.Model{{ID: "model-id", Name: "Model Name"}}, nil
+			},
+			"claude": func(context.Context) ([]agents.Model, error) {
+				return nil, agents.ErrModelCommand
+			},
+			"antigravity": func(context.Context) ([]agents.Model, error) {
+				return nil, agents.ErrModelCLIAbsent
+			},
+		},
+		ProviderProbes: map[string]func(context.Context) agents.Connection{
+			"claude": func(context.Context) agents.Connection { return agents.Connection{Auth: agents.AuthSignedOut} },
+		},
+	})
+	handler := NewHandler(h, nil, testOperatorToken)
+	for _, tt := range []struct {
+		path   string
+		auth   bool
+		status int
+		want   string
+	}{
+		{"/models", false, http.StatusUnauthorized, ""},
+		{"/models", true, http.StatusOK, `"state":"not_installed"`},
+		{"/models/codex?refresh=1", true, http.StatusOK, `"models":[{"id":"model-id","name":"Model Name"}]`},
+		{"/models/claude", true, http.StatusOK, `"state":"signed_out"`},
+		{"/models/other", true, http.StatusBadRequest, ""},
+		{"/models?refresh=0", true, http.StatusBadRequest, ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tt.path, http.NoBody)
+		if tt.auth {
+			req = operatorRequest(http.MethodGet, tt.path, nil)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+			t.Fatalf("%s = %d %s, want %d %s", tt.path, w.Code, w.Body, tt.status, tt.want)
+		}
+		if w.Code == http.StatusOK && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s missing no-store", tt.path)
+		}
+	}
+}

@@ -170,6 +170,7 @@ type backend interface {
 	Usage(context.Context, int) (client.UsageReport, error)
 	TeamWork(context.Context, int) (client.TeamWork, error)
 	Limits(ctx context.Context, refresh bool) (client.LimitsReport, error)
+	Models(ctx context.Context, provider string, refresh bool) (client.ModelsReport, error)
 	Providers(ctx context.Context, refresh bool) (client.ProviderReport, error)
 	Team(context.Context) (teamView, error)
 	Triggers(context.Context) ([]triggerView, error)
@@ -420,6 +421,11 @@ func handleReports(mux *http.ServeMux, data backend) {
 	})
 	mux.HandleFunc("GET /limits", func(w http.ResponseWriter, r *http.Request) {
 		report, err := data.Limits(r.Context(), r.URL.Query().Get("refresh") == "1")
+		writeResult(w, report, err)
+	})
+	mux.HandleFunc("GET /models/{provider}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		report, err := data.Models(r.Context(), r.PathValue("provider"), r.URL.Query().Get("refresh") == "1")
 		writeResult(w, report, err)
 	})
 	mux.HandleFunc("GET /providers", func(w http.ResponseWriter, r *http.Request) {

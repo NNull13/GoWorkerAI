@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/providers"
 )
 
 func providerRefresh(w http.ResponseWriter, r *http.Request) (refresh, valid bool) {
@@ -40,4 +42,20 @@ func (s *server) handleLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, report, nil)
+}
+
+func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
+	refresh, valid := providerRefresh(w, r)
+	if !valid {
+		return
+	}
+	report, err := s.hub.Models(r.Context(), r.PathValue("provider"), refresh)
+	switch {
+	case errors.Is(err, providers.ErrModelProvider):
+		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
+	case err != nil:
+		problem(w, http.StatusInternalServerError, "INTERNAL", errors.New("provider models unavailable"))
+	default:
+		respond(w, report, nil)
+	}
 }

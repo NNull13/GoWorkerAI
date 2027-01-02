@@ -46,6 +46,7 @@ type daemonStore interface {
 type serveDeps struct {
 	ProviderProbes  map[string]func(context.Context) agents.Connection
 	LimitReaders    map[string]agents.LimitReader
+	ModelReaders    map[string]agents.ModelReader
 	ProbeContext    context.Context
 	NewBroker       func(workflows.Catalog, tools.Auditor) *tools.Broker
 	NewBrokerForHub func(func() *hub.Hub) sessions.BrokerFactory
@@ -122,7 +123,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 		probeContext = ctx
 	}
 	app = hub.New(hub.Deps{
-		ProviderProbes: deps.ProviderProbes, LimitReaders: deps.LimitReaders, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
+		ProviderProbes: deps.ProviderProbes, LimitReaders: deps.LimitReaders, ModelReaders: deps.ModelReaders, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 		GitHubAPI: deps.GitHubAPI, PullRequests: deps.PullRequests, OpenMail: deps.OpenMail, ProbeTool: deps.ProbeTool, Workshop: deps.Workshop,
 		Uncertain: leftErr != nil,
 		FreeSpace: deps.FreeSpace,

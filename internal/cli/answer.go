@@ -36,7 +36,7 @@ func readsJSONFlag(args []string) bool {
 	switch args[0] {
 	case "team":
 		return len(args) == 2
-	case "inbox", "next", "limits", "report", "init", "diff", "logs", "version":
+	case "inbox", "next", "limits", "models", "report", "init", "diff", "logs", "version":
 		return true
 	case "config":
 		return len(args) > 1 && args[1] == "validate"

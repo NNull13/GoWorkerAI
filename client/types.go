@@ -1201,3 +1201,31 @@ type ReportTotals struct {
 	Repairs      int    `json:"repairs"`
 	Revisions    int    `json:"revisions"`
 }
+
+// ModelsReport lists models advertised by the provider CLIs on the daemon host.
+type ModelsReport struct {
+	Providers []ProviderModels `json:"providers"`
+}
+
+// ProviderModels is a catalog reading, including a state when discovery failed.
+type ProviderModels struct {
+	ID        string           `json:"id"`
+	State     string           `json:"state"`
+	CheckedAt time.Time        `json:"checked_at"`
+	Models    []AvailableModel `json:"models"`
+}
+
+// AvailableModel contains the display metadata of one selectable model.
+type AvailableModel struct {
+	ID                    string           `json:"id"`
+	Name                  string           `json:"name"`
+	Description           string           `json:"description,omitempty"`
+	ReasoningLevels       []ReasoningLevel `json:"supported_reasoning_levels,omitempty"`
+	DefaultReasoningLevel string           `json:"default_reasoning_level,omitempty"`
+}
+
+// ReasoningLevel is one setting advertised by the provider for a model.
+type ReasoningLevel struct {
+	Effort      string `json:"effort"`
+	Description string `json:"description,omitempty"`
+}

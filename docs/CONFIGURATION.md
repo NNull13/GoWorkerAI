@@ -572,6 +572,18 @@ Claude Code receives a temporary mode-0600 configuration in the attempt artifact
 
 ### Model selection and usage limits
 
+Use `goworker models [PROVIDER] [--refresh] [--json]` to see model IDs and names
+from the provider CLIs installed on the daemon host. The supported provider
+names are `codex`, `claude` and `antigravity`. With no provider specified,
+the command lists all three. Discovery uses `codex debug models`, `agy models`
+and a Claude Code stream-JSON initialization request. Each catalog command has
+a 15-second timeout and a 2 MiB output limit. Discovery sends no inference
+prompt. The daemon refreshes a successful reading on the next request after
+five minutes, retries failures after 30 seconds, and reads again immediately
+with `--refresh`.
+The catalog is advisory. You can still save an explicit model ID when it is
+missing or the provider cannot list its models.
+
 With `fallback`, a new step starts with the first available model in the list. With
 `rotate`, it starts with the available model whose recorded input plus output
 tokens are lowest over the last 24 hours for that adapter and model. List order

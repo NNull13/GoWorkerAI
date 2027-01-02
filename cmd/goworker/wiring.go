@@ -48,6 +48,11 @@ func daemonDeps(stateDir string) serveDeps {
 			"claude":      func(ctx context.Context) (agents.Limits, error) { return claude.Limits(ctx, "claude") },
 			"antigravity": func(ctx context.Context) (agents.Limits, error) { return antigravity.Limits(ctx, "agy") },
 		},
+		ModelReaders: map[string]agents.ModelReader{
+			"codex":       func(ctx context.Context) ([]agents.Model, error) { return codex.Models(ctx, "codex") },
+			"claude":      func(ctx context.Context) ([]agents.Model, error) { return claude.Models(ctx, "claude") },
+			"antigravity": func(ctx context.Context) ([]agents.Model, error) { return antigravity.Models(ctx, "agy") },
+		},
 		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": codex.Connection, "claude": claude.Connection, "antigravity": antigravity.Connection},
 		NewBrokerForHub: func(getHub func() *hub.Hub) sessions.BrokerFactory {
 			return func(c workflows.Catalog, a tools.Auditor, task tasks.Task) *tools.Broker {

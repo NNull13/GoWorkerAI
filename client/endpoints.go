@@ -419,3 +419,20 @@ func (c *Client) TaskReport(ctx context.Context, id string) (TaskReport, error) 
 	}
 	return call[TaskReport](ctx, c, http.MethodGet, path+"/report", nil, 0)
 }
+
+// Models returns the CLI catalogs for a provider or for all real providers if
+// provider is empty. Refresh bypasses cached readings.
+func (c *Client) Models(ctx context.Context, provider string, refresh bool) (ModelsReport, error) {
+	path := "/models"
+	if provider != "" {
+		var err error
+		path, err = resourcePath("models", provider)
+		if err != nil {
+			return ModelsReport{}, err
+		}
+	}
+	if refresh {
+		path += "?refresh=1"
+	}
+	return call[ModelsReport](ctx, c, http.MethodGet, path, nil, 0)
+}

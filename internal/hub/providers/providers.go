@@ -1,5 +1,4 @@
-// Package providers knows whether each provider is signed in and which models have
-// quota left.
+// Package providers reads provider connections, model catalogs, and quota.
 package providers
 
 import (
@@ -15,12 +14,13 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 )
 
-// Monitor probes providers and remembers their limits.
+// Monitor probes providers and caches their limits and model catalogs.
 type Monitor struct {
 	Store        storage.Store
 	Now          func() time.Time
 	Probes       map[string]func(context.Context) agents.Connection
 	LimitReaders map[string]agents.LimitReader
+	ModelReaders map[string]agents.ModelReader
 	ProbeContext context.Context
 	Catalogs     *catalogs.Catalogs
 	quotas       modelQuotas
@@ -28,6 +28,7 @@ type Monitor struct {
 	cache        ProviderReport
 	flight       chan struct{}
 	limits       limitCache
+	models       map[string]*modelReading
 }
 
 // ProbeTimeout bounds one provider connection probe.

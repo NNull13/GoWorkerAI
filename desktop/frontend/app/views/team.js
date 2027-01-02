@@ -301,15 +301,12 @@ function chosenProviders() {
 // simulated agent does no work, so it shares it with nobody. One always stays.
 function toggleProvider(adapter, chosen) {
   const before = chosenProviders();
-  // The model of a provider moves between its own field and its place in the order.
-  if (before.length === 1) before[0].model = $("member-model").value.trim();
   const others = before.filter((provider) => provider.adapter !== adapter);
   if (!chosen) teamDrawerState.providers = others.length ? others : before;
   else {
     const partners = others.filter((provider) => adapter !== "fake" && provider.adapter !== "fake");
     teamDrawerState.providers = [...partners, { adapter, model: "" }];
   }
-  if (chosenProviders().length === 1) $("member-model").value = chosenProviders()[0].model;
   renderProviders();
 }
 
@@ -322,7 +319,9 @@ function renderProviders() {
     box.checked = providers.some(({ adapter }) => adapter === box.value);
   }
   $("member-strategy-group").hidden = !several;
-  $("member-model").closest(".form-field").hidden = several;
+  const model = $("member-model");
+  model.closest(".form-field").hidden = several;
+  model.replaceChildren(...(!several && providers.length ? [memberModelFields(providers[0], true)] : []));
   $("member-provider-order").replaceChildren(...(several ? providers.map(providerOrderRow) : []));
   syncRadioCardClasses();
 }
@@ -331,14 +330,7 @@ function providerOrderRow(provider, index) {
   const name = providerName(provider.adapter);
   const row = element("li", "provider-order-row");
   const position = element("span", "provider-order-number", String(index + 1));
-  const model = element("input", "provider-order-model");
-  model.type = "text";
-  model.autocomplete = "off";
-  model.spellcheck = false;
-  model.value = provider.model;
-  model.placeholder = t("team.field.model_default");
-  model.setAttribute("aria-label", t("team.field.model_of", { name }));
-  model.oninput = () => { provider.model = model.value.trim(); };
+  const model = memberModelFields(provider, false);
   const up = element("button", "icon-button", "↑");
   up.type = "button";
   up.disabled = index === 0;
@@ -348,10 +340,157 @@ function providerOrderRow(provider, index) {
     const providers = chosenProviders();
     [providers[index - 1], providers[index]] = [providers[index], providers[index - 1]];
     renderProviders();
-    $("member-provider-order").children[index - 1].querySelector("input").focus();
+    $("member-provider-order").children[index - 1].querySelector(".model-choice :not([hidden]):is(input, select)").focus();
   };
   row.append(position, element("strong", "", name), model, up);
   return row;
+}
+
+const modelCatalogStates = new Set([
+  "loading", "not_installed", "signed_out", "timed_out", "too_large", "empty", "invalid_output", "unavailable", "unsupported",
+]);
+
+function modelOption(value, label) {
+  const option = element("option", "", label);
+  option.value = value;
+  return option;
+}
+
+// modelChoice keeps the typed ID while the catalog is read or refreshed.
+function modelChoice(label, value, onChange, remove) {
+  const row = element("div", "model-choice");
+  const select = element("select");
+  const input = element("input");
+  input.type = "text";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.placeholder = t(remove ? "team.models.id" : "team.field.model_placeholder");
+  input.value = value;
+  for (const control of [select, input]) {
+    control.dataset.modelChoice = "true";
+    control.setAttribute("aria-label", label);
+    control.setAttribute("aria-describedby", "error-member-model");
+  }
+  select.onchange = () => {
+    value = input.value = select.value;
+    onChange(value);
+  };
+  input.oninput = () => {
+    value = input.value.trim();
+    onChange(value);
+  };
+  row.append(select, input);
+  if (remove) row.append(buildButton("text-button", t("team.models.remove"), remove, {
+    "aria-label": t("team.models.remove_named", { name: label }),
+  }));
+  function update(models) {
+    const typing = document.activeElement === input;
+    if (models.length && typing) {
+      input.onblur = () => update(models);
+      return;
+    }
+    input.onblur = null;
+    const selecting = document.activeElement === select;
+    select.hidden = !models.length;
+    input.hidden = !select.hidden;
+    if (select.hidden) {
+      if (selecting) input.focus();
+      return;
+    }
+    const options = [];
+    if (!remove) {
+      options.push(modelOption("", t("team.field.model_default")));
+    } else if (!value) {
+      const placeholder = modelOption("", t("team.models.choose"));
+      placeholder.disabled = true;
+      options.push(placeholder);
+    }
+    for (const { id, name } of models) options.push(modelOption(id, name === id ? id : name + " (" + id + ")"));
+    if (value && !models.some(({ id }) => id === value)) {
+      options.push(modelOption(value, t("team.models.missing", { id: value })));
+    }
+    select.replaceChildren(...options);
+    select.value = value;
+  }
+  return { row, update, focus: () => (select.hidden ? input : select).focus() };
+}
+
+function memberModelFields(provider, allowMultiple) {
+  const name = providerName(provider.adapter);
+  const box = element("div", "provider-order-model form-field");
+  const choices = element("div", "model-choices");
+  const controls = element("div", "model-controls");
+  const status = element("small", "field-hint");
+  status.setAttribute("role", "status");
+  const canRead = knownAdapters.includes(provider.adapter) && provider.adapter !== "fake";
+  let state = canRead ? "loading" : "unsupported";
+  let models = [];
+  let pickers = [];
+  const refresh = buildButton("text-button", t("team.models.refresh"), () => void read(true), {
+    "aria-label": t("team.models.refresh_named", { name }),
+  });
+  const add = buildButton("text-button", t("team.models.add"), () => {
+    provider.models ??= [provider.model];
+    provider.models.push("");
+    drawChoices();
+    pickers.at(-1).focus();
+  });
+  controls.append(refresh, add);
+  box.append(choices, status, controls);
+
+  function updateAdd() {
+    add.hidden = !allowMultiple || !provider.model || (provider.models?.length ?? 1) >= 4;
+  }
+
+  function drawChoices() {
+    const list = allowMultiple ? provider.models : null;
+    pickers = (list?.length ? list : [provider.model]).map((value, index) => modelChoice(
+      list?.length > 1 ? t("team.models.position", { name, number: index + 1 }) : t("team.field.model_of", { name }),
+      value,
+      (id) => {
+        if (provider.models?.length) provider.models[index] = id;
+        if (!index) provider.model = id;
+        updateAdd();
+      },
+      list?.length > 1 ? () => {
+        list.splice(index, 1);
+        provider.model = list[0];
+        drawChoices();
+        pickers[Math.min(index, pickers.length - 1)].focus();
+      } : null,
+    ));
+    choices.replaceChildren(...pickers.map(({ row }) => row));
+    for (const picker of pickers) picker.update(models);
+    updateAdd();
+  }
+
+  function showState() {
+    status.textContent = state === "ok" ? "" : t(`team.models.${state}`);
+    refresh.hidden = !canRead;
+    refresh.setAttribute("aria-disabled", String(state === "loading"));
+  }
+
+  async function read(force) {
+    if (force && state === "loading") return;
+    state = "loading";
+    showState();
+    try {
+      const report = await request("./models/" + encodeURIComponent(provider.adapter) + (force ? "?refresh=1" : ""));
+      const catalog = report.providers?.find(({ id }) => id === provider.adapter);
+      models = catalog?.state === "ok" ? catalog.models ?? [] : [];
+      state = models.length ? "ok" : modelCatalogStates.has(catalog?.state) ? catalog.state : "unavailable";
+    } catch {
+      models = [];
+      state = "unavailable";
+    }
+    showState();
+    for (const picker of pickers) picker.update(models);
+  }
+
+  drawChoices();
+  showState();
+  if (canRead) void read(false);
+  return box;
 }
 
 function ensureAdapterOption(adapter) {
@@ -481,7 +620,8 @@ function showDrawerFieldError(fieldKey, message) {
   const ctrl = $(info.controlId);
   if (ctrl) {
     ctrl.setAttribute("aria-invalid", "true");
-    const focusTarget = ctrl.tagName === "FIELDSET" ? ctrl.querySelector("input") : ctrl;
+    const focusTarget = fieldKey === "model" ? ctrl.querySelector("input:not([hidden]), select:not([hidden])")
+      : ctrl.tagName === "FIELDSET" ? ctrl.querySelector("input") : ctrl;
     focusTarget?.focus();
   }
 }
@@ -518,6 +658,7 @@ function populateDrawerFromConfig() {
   $("member-description").value = memberCfg?.description ?? "";
 
   teamDrawerState.providers = GoWorkerLogic.memberProviders(!profileCfg.adapter ? { ...profileCfg, adapter: "codex" } : profileCfg);
+  if (Array.isArray(profileCfg.models)) chosenProviders()[0].models = [...profileCfg.models];
   ensureAdapterOption(profileCfg.adapter);
   setRadioValue("adapter-strategy", profileCfg.adapter_strategy, "fallback");
 
@@ -526,8 +667,6 @@ function populateDrawerFromConfig() {
   $("member-instructions").value = profileCfg.instructions ?? "";
 
   $("member-advanced").open = false;
-  $("member-model").disabled = Array.isArray(profileCfg.models);
-  $("member-model").value = profileCfg.model ?? "";
   renderProviders();
   // The daemon writes an hour as 1h0m0s.
   $("member-timeout").value = (profileCfg.timeout ?? "").replace(/m0s$/, "m").replace(/h0m$/, "h");
@@ -549,6 +688,7 @@ function populateDrawerFromConfig() {
 // memberDraft is what the form says. When it differs from the first one, there is work to lose.
 function memberDraft() {
   return JSON.stringify([chosenProviders(), ...[...$("team-drawer-form").querySelectorAll("input, select, textarea")]
+    .filter((field) => !field.dataset.modelChoice)
     .map((field) => (["checkbox", "radio"].includes(field.type) ? field.checked : field.value))]);
 }
 
@@ -688,7 +828,8 @@ async function submitTeamDrawer(event) {
       access: selectedRadioValue("access") || "read_only",
       network: $("member-network").checked,
       instructions: $("member-instructions").value,
-      model: alternates.length ? first.model : $("member-model").value.trim(),
+      model: first.model,
+      models: alternates.length ? undefined : first.models?.filter(Boolean),
       timeout: $("member-timeout").value.trim(),
       isolation: $("member-isolation").value,
       max_turns: $("member-max-turns").value.trim(),
@@ -797,6 +938,7 @@ function refreshTeamLanguage() {
   if (teamConfigLoaded) renderTeam();
   if ($("team-drawer").open && teamDrawerState) {
     titleTeamDrawer();
+    renderProviders();
     $("team-drawer-save").textContent = $("team-drawer-save").disabled
       ? t("team.drawer.saving")
       : t("team.drawer.save");
