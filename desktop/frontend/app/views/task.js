@@ -329,10 +329,13 @@ function renderStopBanner(task) {
     node.append(stack, action);
     return;
   }
-  const bannerReason = banner.reason ? (banner.kind === "failed" ? failureWords({ kind: "failed", item: { reason: banner.reason }, taskId: task.id }, banner.reason) : reasonText(banner.reason, task)) : t(`task.banner.no_reason.${banner.kind}`);
+  const failure = { kind: "failed", item: { reason: banner.reason }, taskId: task.id };
+  const bannerReason = banner.reason ? (banner.kind === "failed" ? failureWords(failure, banner.reason) : reasonText(banner.reason, task)) : t(`task.banner.no_reason.${banner.kind}`);
   const main = element("div", "stop-banner-main");
   main.append(icon(banner.kind === "cancelled" ? "stop" : "failed"), element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
   stack.append(main);
+  const line = banner.kind === "failed" && failureLine(failure);
+  if (line) stack.append(line);
   const failed = GoWorkerLogic.failedLines(banner.reason);
   if (failed) stack.append(element("p", "failure-lines", t("failure.what_failed")), element("pre", "review-output failed-lines", failed));
   // The log shows the reason as the daemon sent it, not the one-line words of the catalog.

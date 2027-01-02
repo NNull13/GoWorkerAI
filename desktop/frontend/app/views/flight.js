@@ -19,8 +19,27 @@ function instrumentOption(key, label, selected, run) {
   return button;
 }
 
+// failureOf returns the task and its reason, including recorded output for out-of-scope checks.
+function failureOf({ kind, item, taskId }) {
+  const task = currentSnapshot.tasks.find(({ id }) => id === taskId);
+  let reason = (kind === "delivery" ? item.reason : task?.reason || item.reason) || "";
+  if (reason.startsWith("check_failed_out_of_scope:")) {
+    const failed = taskEvents.get(taskId)?.findLast(({ kind, data }) =>
+      kind === "check_failed" && data?.log && reason.endsWith(`; see ${data.log}`));
+    if (failed?.data.output) reason += `\n${failed.data.output}`;
+  }
+  return { task, reason };
+}
+
+// failureLine is the line of a failed check that says what is wrong, to show under failureWords, or null.
+function failureLine(row) {
+  const line = GoWorkerLogic.checkFailure(failureOf(row).reason)?.line;
+  return line ? element("code", "failure-line", line) : null;
+}
+
 // failureWords is why something failed, in one plain sentence. The raw output stays in the task.
-function failureWords({ kind, item, taskId }, unknown = t(kind === "delivery" ? "cockpit.why.delivery" : "cockpit.why.other")) {
+function failureWords(row, unknown = t(row.kind === "delivery" ? "cockpit.why.delivery" : "cockpit.why.other")) {
+  const { kind, item } = row;
   if (kind === "delivery") {
     const files = item.conflicts ?? [];
     if (files.length) {
@@ -30,8 +49,7 @@ function failureWords({ kind, item, taskId }, unknown = t(kind === "delivery" ? 
     }
   }
   if (kind === "trigger") return triggerErrorWords(item.reason);
-  const task = currentSnapshot.tasks.find(({ id }) => id === taskId);
-  const reason = (kind === "delivery" ? item.reason : task?.reason || item.reason) || "";
+  const { task, reason } = failureOf(row);
   const code = GoWorkerLogic.failureReason(reason)?.code;
   const check = GoWorkerLogic.checkFailure(reason);
   if (check) return t(check.key, check.params && { tests: joinNames(check.params.tests) });

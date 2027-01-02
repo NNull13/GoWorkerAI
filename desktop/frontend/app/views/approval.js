@@ -327,12 +327,15 @@ function diffLineText(line) {
 }
 
 // renderWork shows what a task did: the change, file by file, and then the words of whoever did it.
-// A task that sent work to other workflows may change nothing itself.
+// A task that sent work to other workflows may change nothing itself. It reports whether there is a
+// change to speak of: without one, the section has nothing to say.
 function renderWork(parent, work, task, summary = "task-diff-summary") {
   $(summary).textContent = "";
   if (work.files?.length) renderChanges(parent, work.files, summary);
-  else parent.append(element("p", "empty", t(work.diff_unavailable ? "review.diff_unavailable" : sentChanges(task) ? "review.changes_in_sent" : "review.no_changes")));
+  else if (work.diff_unavailable) parent.append(element("p", "empty", t("review.diff_unavailable")));
+  else if (sentChanges(task)) parent.append(element("p", "empty", t("review.changes_in_sent")));
   renderWords(work.summary);
+  return parent.hasChildNodes();
 }
 
 // A task that ended shows its work, so that nobody has to deliver a change without seeing it.
@@ -359,18 +362,19 @@ async function loadTaskWork(task, key) {
   try {
     const work = await request(`./tasks/${encodeURIComponent(task.id)}/work`);
     if (shownWorkKey !== key) return;
+    detail.replaceChildren();
+    section.hidden = true;
     // The words of a task that failed say what it meant to do, not what it did.
     if (task.status === "failed" && !work.files?.length) return;
     // Without a branch, a missing change means that the task only had something to say.
     if (!task.delivery) work.diff_unavailable = false;
     if (!work.files?.length && !work.summary && !task.delivery) return;
-    detail.replaceChildren();
-    renderWork(detail, work, task, "work-diff-summary");
+    section.hidden = !renderWork(detail, work, task, "work-diff-summary");
   } catch (error) {
     if (shownWorkKey !== key) return;
     detail.replaceChildren(element("p", "empty", errorText(error, "errors.work_failed")), retryButton(() => loadTaskWork(task, key)));
+    section.hidden = false;
   }
-  section.hidden = false;
 }
 
 async function loadApprovalReview(id, review) {
@@ -382,7 +386,7 @@ async function loadApprovalReview(id, review) {
     review.replaceChildren();
     rememberApprovalChanges(detail);
     setDecisionChecks(detail.checks ?? []);
-    renderWork(review, detail, currentSnapshot.tasks.find(({ id: known }) => known === detail.approval.task_id));
+    $("approval-section").hidden = !renderWork(review, detail, currentSnapshot.tasks.find(({ id: known }) => known === detail.approval.task_id));
     // What the agent handed over is what the person decides on, so it stands with the decision.
     if (detail.approval.state === "pending") showDecided();
 

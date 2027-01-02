@@ -29,6 +29,7 @@
 - **The whole message on a phone.** The text of an action that waits for your approval uses the whole width and is as tall as what it says, also while you correct it.
 - **Agents answer in your language.** Without `language` in the configuration, every agent was told to write in English, also to answer a customer who wrote in Spanish. Now they use the language of the request. Set `en` or `es` to fix one.
 - **Tools says who uses each one.** A tool used by an action of a workflow showed "Nobody uses it" and could be deleted. Now **Tools** names the workflow, and the tool cannot be deleted or turned off while it is in use.
+- **A failed check says what went wrong.** The window shows the first line of the output that explains it, such as `./greet.go:7:6: Bye redeclared in this block`. A task that only has actions no longer shows an empty **What changed**.
 
 ## 2.0.0 - 2026-12-27
 

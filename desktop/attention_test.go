@@ -190,7 +190,7 @@ const now = Date.now();
 Object.assign(context, {
   GoWorkerLogic: require(process.argv[1]), cockpitTime: () => now, transcriptKinds: new Set(),
   currentSnapshot: {tasks: [], approvals: [], workflows: {}},
-  icon: (name) => new context.FakeNode(name), matterReason: () => "Reason", failureWords: () => "Failure", matterMenu: () => null,
+  icon: (name) => new context.FakeNode(name), matterReason: () => "Reason", failureWords: () => "Failure", failureLine: () => new context.FakeNode("code"), matterMenu: () => null,
 });
 load(context, ...process.argv.slice(2));
 context.noticeAction = () => {
@@ -231,6 +231,8 @@ for (const [lang, word, actionWord] of [["en", "Awaiting approval", "Review"], [
     assert.equal(cell.children[0].className, taskCell.children[0].className);
     assert.equal(cell.children[0].children[1].textContent, expected);
     assert.equal(cell.children[1].textContent, "31 min");
+    const copyCells = context.cockpitDecisionRow(row, false, [row]).children[1].children;
+    assert.equal(copyCells.some(({tag}) => tag === "code"), kind !== "ready", kind + ": the line of the error");
   }
 }
 const opened = [];

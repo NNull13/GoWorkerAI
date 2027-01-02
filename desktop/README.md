@@ -71,7 +71,7 @@ If you started without a project, use **Connect a project** in Team, Workflows, 
 
 ### The Cockpit
 
-- **To decide** shows up to five rows for approvals, failures and work ready to deliver. An approval shows why it needs you, its wait time and the reviewer when known, plus file and line counts when the window already has them. Failed checks name the tests when the failure output does. Work ready to deliver shares one row, which opens the task, or Tasks when there are several. The bell also holds postponed and dismissed notices. See [Notifications](#notifications).
+- **To decide** shows up to five rows for approvals, failures and work ready to deliver. An approval shows why it needs you, its wait time and the reviewer when known, plus file and line counts when the window already has them. Failed checks name the tests when the output includes their names. For other check failures, the window shows the first diagnostic it finds in the recorded output, such as `./greet.go:7:6: Bye redeclared in this block`. The task page shows the diagnostic above the check log, including when the check failure is outside the task’s scope. Work ready to deliver shares one row, which opens the task, or Tasks when there are several. The bell also holds postponed and dismissed notices. See [Notifications](#notifications).
 - **Crew** shows up to six tasks at work or paused, one row each. Select the task to open it or the member to find them in Team. The pending count opens the pending group in Tasks, which also offers usage by member and workflow. Free members share a row of chips.
 - **Providers** shows the team's providers, the most limited first, with their tightest quota window and today's recorded tokens. Select a provider for its full reading. When a provider runs out, the card names the members known to stop.
 - **Flight log**, below the crew, starts open with the last 6 hours selected. It shows who is working now, followed by the latest outcome for each task in the window's history. Choose 1, 6 or 24 hours. Expand an older time range to see its tasks. When the selected period is quiet, the log shows the last known outcome if available.
@@ -96,6 +96,8 @@ A task that is not finished cannot go on after its workflow is renamed or delete
 2. Say what it receives: data of the task, the answer of a step, or a value that you write.
 3. Under **Ask me first**, choose every time, only when a rule is met, or never.
 4. Choose what happens when it fails: ask you what to do, or go on.
+
+Tasks that only run actions and never produce file changes skip the **What changed** section.
 
 When it asks, the page of the task shows the action, its data, which you can correct and a phone shows in full, what it changes, what is already done and what follows. The button says what it does, such as **Merge**. **Go on without it** leaves it out. To change a protected branch, type its name. When an action fails, only that one asks again. When nobody knows whether it happened, you can also answer that it did.
 

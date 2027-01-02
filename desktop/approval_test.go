@@ -239,18 +239,17 @@ load(context, ...process.argv.slice(1));
 const done = { delivery: { branch: "goworker/t_2" } };
 for (const [name, batches, work, want] of [
   ["the sent tasks have changes", [{ tasks: [{}, done] }], {}, "review.changes_in_sent"],
-  ["they changed nothing", [{ tasks: [{}] }], {}, "review.no_changes"],
-  ["branches bring theirs", [{ branches: ["a"], tasks: [done] }], {}, "review.no_changes"],
-  ["it sent nothing", [], {}, "review.no_changes"],
+  ["they changed nothing", [{ tasks: [{}] }], {}, undefined],
+  ["branches bring theirs", [{ branches: ["a"], tasks: [done] }], {}, undefined],
+  ["it sent nothing", [], {}, undefined],
   ["the change cannot be read", [{ tasks: [done] }], { diff_unavailable: true }, "review.diff_unavailable"],
 ]) {
   Object.assign(context, { sentBatchesOf: () => batches, work, parent: context.element("div"), renderWords() {} });
-  vm.runInContext("renderWork(parent, work, {})", context);
-  assert.equal(context.parent.children[0].textContent, want, name);
+  assert.equal(vm.runInContext("renderWork(parent, work, {})", context), Boolean(want), name);
+  assert.equal(context.parent.children[0]?.textContent, want, name);
 }
 Object.assign(context, { work: {}, parent: context.element("div") });
-vm.runInContext("renderWork(parent, work, undefined)", context);
-assert.equal(context.parent.children[0].textContent, "review.no_changes", "a task that the window does not know");
+assert.equal(vm.runInContext("renderWork(parent, work, undefined)", context), false, "a task that the window does not know");
 `, "app/ui.js", "app/views/approval.js")
 }
 
@@ -279,6 +278,44 @@ for (const [name, reason, active, hint, button] of [
 }
 
 `, "logic.js", "app/ui.js", "app/views/task.js")
+}
+
+// A task that never changed a file has no section for its change, before or after its decision.
+func TestTaskWithoutChangesHidesTheirSection(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+(async () => {
+  for (const [name, work, status, hidden] of [
+    ["only actions", {}, "succeeded", true],
+    ["only words", { summary: "done" }, "succeeded", true],
+    ["a pruned change", { diff_unavailable: true }, "succeeded", false],
+    ["a failed read", null, "succeeded", false],
+  ]) {
+    const { context, $ } = makeWindow();
+    load(context, ...process.argv.slice(1));
+    Object.assign(context, {
+      renderWords() {}, rememberApprovalChanges() {}, setDecisionChecks() {}, sentBatchesOf: () => [], retryButton: () => "",
+      request: async () => { if (!work) throw Error(); return { ...work, approval: { task_id: "t_1", state: "approved" } }; },
+      review: context.element("div"), task: { id: "t_1", status, delivery: work?.diff_unavailable && {} },
+    });
+    context.errorText = () => "failed";
+    context.review.isConnected = true;
+    vm.runInContext('var currentSnapshot = { tasks: [] }, activeApproval = { id: "a" }, shownApprovalKey = "a", shownWorkKey = "w"', context);
+    await vm.runInContext('loadApprovalReview("a", review)', context);
+    assert.equal($("approval-section").hidden, hidden, name + ": approval");
+    $("work-section").hidden = true;
+    await vm.runInContext('loadTaskWork(task, "w")', context);
+    assert.equal($("work-section").hidden, hidden, name + ": ended");
+    if (!work) {
+      assert.equal($("task-work").children[0].textContent, "failed");
+      context.request = async () => ({});
+      await vm.runInContext('loadTaskWork(task, "w")', context);
+      assert.equal($("work-section").hidden, true, "empty retry hides the section");
+      assert.equal($("task-work").children.length, 0, "empty retry clears the error");
+    }
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+`, "app/ui.js", "app/views/approval.js")
 }
 
 func TestFailedStepShowsOnlyAvailableOutput(t *testing.T) {

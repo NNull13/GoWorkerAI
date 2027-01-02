@@ -1394,6 +1394,7 @@ kbd {
 .decision-prompt { font-size: var(--t-s); }
 .reason-input[aria-invalid="true"] { border-color: var(--red); }
 .failure-lines { margin-top: 8px; color: var(--muted); font-size: var(--t-xs); }
+.failure-line { display: block; color: var(--soft); font-family: ui-monospace, monospace; font-size: var(--t-xs); overflow-wrap: anywhere; }
 .failed-lines { max-height: 160px; overflow: auto; font-family: ui-monospace, monospace; }
 .failure-log { margin-top: 6px; }
 #failed-step > div > .failure-log:first-child { margin-top: 0; }
