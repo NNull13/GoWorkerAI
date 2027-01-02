@@ -37,7 +37,7 @@ var builtinActions = []Tool{
 		Outputs: []functions.Field{{Name: "into", Type: functions.Text}, {Name: "commit", Type: functions.Text}}},
 	{Name: ActionOpenPullRequest, Kind: KindBuiltin, Outside: true,
 		Inputs: []functions.Field{{Name: "title", Type: functions.Text, Optional: true}, {Name: "body", Type: functions.Text, Optional: true},
-			{Name: "into", Type: functions.Text, Optional: true}, {Name: "draft", Type: functions.Boolean, Optional: true}},
+			{Name: "into", Type: functions.Text, Optional: true}, {Name: "branch", Type: functions.Text, Optional: true}, {Name: "draft", Type: functions.Boolean, Optional: true}},
 		Outputs: []functions.Field{{Name: "url", Type: functions.Text}, {Name: "number", Type: functions.Integer}, {Name: "branch", Type: functions.Text}, {Name: "commit", Type: functions.Text}}},
 	{Name: ActionReadyPullRequest, Kind: KindBuiltin, Outside: true,
 		Inputs:  []functions.Field{{Name: "pull_request", Type: functions.Text}},

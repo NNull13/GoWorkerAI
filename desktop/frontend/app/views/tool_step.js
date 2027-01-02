@@ -11,7 +11,7 @@ const taskFacts = ["task.id", "task.project"];
 // The inputs of the actions that GoWorkerAI brings. Any tool that a step can use is an action too.
 const builtinActions = {
   open_pull_request: {
-    inputs: [{ name: "title", type: "string", optional: true }, { name: "body", type: "string", optional: true }, { name: "into", type: "string", optional: true }, { name: "draft", type: "boolean", optional: true }],
+    inputs: [{ name: "title", type: "string", optional: true }, { name: "body", type: "string", optional: true }, { name: "into", type: "string", optional: true }, { name: "branch", type: "string", optional: true }, { name: "draft", type: "boolean", optional: true }],
     outputs: [{ name: "url", type: "string" }, { name: "number", type: "integer" }, { name: "branch", type: "string" }, { name: "commit", type: "string" }],
   },
   merge: {

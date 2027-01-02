@@ -86,3 +86,24 @@ func TestConfirmApprovalShowsTheAction(t *testing.T) {
 		}
 	}
 }
+
+// The branch that a person reads is the one of the data that they send.
+func TestWriteActionNamesTheBranch(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, data, target, corrected, want string }{
+		{"as proposed", `{"branch":"fix/a"}`, "fix/a", "", "changes: fix/a\n"},
+		{"without a name", `{"title":"A"}`, "goworker/t_1", `{"title":"B"}`, "changes: goworker/t_1\n"},
+		{"corrected", `{"branch":"fix/a"}`, "fix/a", `{"branch":"fix/b"}`, "changes: fix/b\n"},
+		{"cleared", `{"branch":"fix/a"}`, "fix/a", `{"branch":""}`, "changes: goworker/t_1\n"},
+		{"left out", `{"branch":"fix/a"}`, "fix/a", `{"title":"B"}`, "changes: goworker/t_1\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var out strings.Builder
+			writeAction(&out, "", client.ApprovalAction{Name: "open_pull_request", Data: json.RawMessage(tt.data), Target: &client.ActionTarget{Branch: tt.target, DefaultBranch: "goworker/t_1"}}, json.RawMessage(tt.corrected))
+			if !strings.Contains(out.String(), tt.want) {
+				t.Errorf("output = %q, want %q", out.String(), tt.want)
+			}
+		})
+	}
+}

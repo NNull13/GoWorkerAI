@@ -79,11 +79,18 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 		}
 	}
 	builtin := a.tool.Kind == workflows.KindBuiltin
-	interrupted := a.evidence.Started == step.ID && !builtin
+	cut := a.evidence.Started == step.ID
+	interrupted := cut && !builtin
 	if missing != nil && a.permit == nil && !interrupted {
 		return a.ask(ctx, tasks.AskFailed, missing.Error())
 	}
-	job := actions.Job{Task: a.task, Tree: a.Tree, Name: a.tool.Name, Changed: len(a.diff) > 0}
+	job := actions.Job{Task: a.task, Tree: a.Tree, Name: a.tool.Name, Changed: len(a.diff) > 0,
+		Retry: cut || a.permit != nil && a.permit.Retry, Pushed: a.evidence.Pushed, RecordPush: a.recordPush}
+	// A built-in action goes on from what a person approved for the try that was cut.
+	approved := a.permit
+	if approved == nil && builtin && cut {
+		approved = a.evidence.StartedWith
+	}
 	if builtin && missing == nil {
 		plan, err := a.Runner.Actions.Plan(ctx, job, data)
 		if err != nil {
@@ -96,16 +103,28 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 		if plan.Result != nil {
 			return a.finish(ctx, plan.Result, nil, false)
 		}
+		if plan.Problem != nil && approved == nil {
+			return a.failed(ctx, plan.Problem)
+		}
 	}
-	actor := tasks.ActorWorkflow
 	corrected := false
-	switch {
-	case a.permit != nil:
-		if !bytes.Equal(a.permit.SourceData, a.proposal.Data) || !a.proposal.Target.Same(a.permit.Action.Target) {
+	if approved != nil {
+		if !bytes.Equal(approved.SourceData, a.proposal.Data) || !a.proposal.Target.Same(approved.SourceTarget) {
 			return a.ask(ctx, tasks.AskChanged, "")
 		}
-		a.proposal.Data = a.permit.Data()
-		corrected = !bytes.Equal(a.permit.SourceData, a.proposal.Data)
+		a.proposal.Data = approved.Data()
+		corrected = !bytes.Equal(approved.SourceData, a.proposal.Data)
+		if builtin && missing == nil && !a.proposal.Fixed {
+			// A person reads the target of the corrected data. What is wrong with that
+			// data fails the try itself, which keeps it for the next one.
+			if replanned, err := a.Runner.Actions.Plan(ctx, job, a.proposal.Data); err == nil {
+				a.proposal.Target = replanned.Target
+			}
+		}
+	}
+	actor := tasks.ActorWorkflow
+	switch {
+	case a.permit != nil:
 		actor = tasks.ActorOperator
 	case interrupted:
 		if started := a.evidence.StartedWith; started != nil {
@@ -121,7 +140,7 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 	if err := a.recordStart(ctx, a.index, evidence.ActionStart{Step: step.ID, Tool: a.tool.Name, Destination: destination, Corrected: corrected}, a.proposal.Data); err != nil {
 		return 0, "", err
 	}
-	a.evidence.Started, a.evidence.StartedWith, a.evidence.Permit = step.ID, a.permit, nil
+	a.evidence.Started, a.evidence.StartedWith, a.evidence.Permit = step.ID, approved, nil
 	var output json.RawMessage
 	if builtin {
 		confirmed := ""
@@ -139,6 +158,9 @@ func (a *actionRun) run(ctx context.Context) (int, tasks.Status, error) {
 		return a.ask(ctx, tasks.AskUncertain, "it did not end in time")
 	case errors.Is(err, tools.ErrUncertain):
 		return a.ask(ctx, tasks.AskUncertain, err.Error())
+	case errors.Is(err, actions.ErrBranchInDoubt):
+		// A person decides even when the step goes on after a failure.
+		return a.ask(ctx, tasks.AskFailed, err.Error())
 	case err != nil:
 		return a.failed(ctx, err)
 	}
@@ -178,6 +200,15 @@ func (r *TaskRun) recordStart(ctx context.Context, index int, start evidence.Act
 		start.Data, start.DataTruncated = evidence.ActionPreview(data, client.MaxReportExcerptBytes/2)
 	}
 	return r.record(ctx, tasks.ToolStarted, index, start)
+}
+
+// recordPush stores that a push made a branch, also when the daemon is stopping.
+func (a *actionRun) recordPush(ctx context.Context, push tasks.BranchPush) error {
+	if err := a.record(context.WithoutCancel(ctx), tasks.BranchPushed, a.index, push); err != nil {
+		return err
+	}
+	a.evidence.Pushed = append(a.evidence.Pushed, push.Branch)
+	return nil
 }
 
 func (a *actionRun) useTool(ctx context.Context) (json.RawMessage, error) {

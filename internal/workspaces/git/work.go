@@ -157,19 +157,62 @@ func remoteEnv() []string {
 	return []string{"GIT_TERMINAL_PROMPT=0", "SSH_AUTH_SOCK=" + os.Getenv("SSH_AUTH_SOCK")}
 }
 
-// Push sends a commit to a branch of the remote, without force: a branch that
-// has other commits stays as it is.
-func (w *Workspace) Push(ctx context.Context, project, branch, commit string) error {
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(w.PushTimeout, remoteTimeout))
+// CheckBranchName refuses what Git does not take as the name of a branch, and
+// the short forms that stand for another one, such as @{-1}.
+func (*Workspace) CheckBranchName(ctx context.Context, project, branch string) error {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	if _, err := run(ctx, project, nil, "check-ref-format", branchRef(branch)); err != nil {
+	name, err := run(ctx, project, nil, "check-ref-format", "--branch", branch)
+	if exitCode(err) > 0 || err == nil && strings.TrimSuffix(string(name), "\n") != branch {
 		return fmt.Errorf("%q is not a branch name", branch)
 	}
-	if _, err := run(ctx, project, remoteEnv(), "push", "--quiet", "--no-follow-tags", "--recurse-submodules=no", remoteName, commit+":"+branchRef(branch)); err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("push %s: the remote %s did not answer in time", branch, remoteName)
-		}
-		return fmt.Errorf("push %s to the remote %s: %w", branch, remoteName, err)
+	return err
+}
+
+// PushNew makes a branch in the remote. Git compares and writes in one step: the
+// empty lease lets the push go on only while the remote has no such branch.
+func (w *Workspace) PushNew(ctx context.Context, project, branch, commit string) (created bool, err error) {
+	// Git pushes to several addresses one after the other, so the first could get a
+	// branch that the second refuses.
+	addresses, err := run(ctx, project, nil, "remote", "get-url", "--push", "--all", remoteName)
+	if err != nil {
+		return false, fmt.Errorf("find where the remote %s pushes: %w", remoteName, err)
 	}
-	return nil
+	if strings.Count(string(addresses), "\n") > 1 {
+		return false, fmt.Errorf("the remote %s pushes to more than one address", remoteName)
+	}
+	return w.push(ctx, project, branch, commit, "--force-with-lease="+branchRef(branch)+":")
+}
+
+// Push sends a commit to a branch of the remote, without force: a branch that
+// has other commits stays as it is.
+func (w *Workspace) Push(ctx context.Context, project, branch, commit string) (created bool, err error) {
+	if _, err := run(ctx, project, nil, "check-ref-format", branchRef(branch)); err != nil {
+		return false, fmt.Errorf("%q is not a branch name", branch)
+	}
+	return w.push(ctx, project, branch, commit)
+}
+
+// push sends a commit to a branch of the remote, with more options of Git.
+func (w *Workspace) push(ctx context.Context, project, branch, commit string, options ...string) (created bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(w.PushTimeout, remoteTimeout))
+	defer cancel()
+	args := append([]string{"push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"}, options...)
+	out, err := run(ctx, project, remoteEnv(), append(args, remoteName, commit+":"+branchRef(branch))...)
+	for line := range strings.Lines(string(out)) {
+		// Git writes a flag, the refs and what happened: * is a new branch, and ! one
+		// that stays as it is.
+		fields := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
+		if len(fields) == 3 && fields[0] == "!" {
+			err = fmt.Errorf("%s: %w", fields[2], err)
+		}
+		created = created || fields[0] == "*"
+	}
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return false, fmt.Errorf("push %s: the remote %s did not answer in time", branch, remoteName)
+		}
+		return false, fmt.Errorf("push %s to the remote %s: %w", branch, remoteName, err)
+	}
+	return created, nil
 }

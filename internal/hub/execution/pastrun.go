@@ -27,7 +27,7 @@ type pastRun struct {
 func (h *Runner) restore(ctx context.Context, id string, workflow workflows.Workflow) (*pastRun, error) {
 	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
 		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.ReviewRevise, tasks.EventKind(tasks.Paused), tasks.EventKind(tasks.Ready), tasks.TaskRepinned,
-		tasks.StepDecided, tasks.StepSkipped, tasks.ToolStarted, tasks.QuestionAnswered}, evidence.RoundKinds...)
+		tasks.StepDecided, tasks.StepSkipped, tasks.ToolStarted, tasks.BranchPushed, tasks.QuestionAnswered}, evidence.RoundKinds...)
 	events, err := h.Store.Events(ctx, id, kinds...)
 	if err != nil {
 		return nil, err
@@ -51,7 +51,16 @@ func (p *pastRun) observe(ctx context.Context, id string, event tasks.Event) err
 		if event.Step < len(p.workflow.Steps) {
 			p.evidence.Started = p.workflow.Steps[event.Step].ID
 		}
-		p.evidence.StartedWith, p.evidence.Permit = p.evidence.Permit, nil
+		// A try without a permit goes on from the one before it.
+		if p.evidence.Permit != nil {
+			p.evidence.StartedWith, p.evidence.Permit = p.evidence.Permit, nil
+		}
+	case tasks.BranchPushed:
+		var push tasks.BranchPush
+		if err := json.Unmarshal(event.Data, &push); err != nil {
+			return err
+		}
+		p.evidence.Pushed = append(p.evidence.Pushed, push.Branch)
 	case tasks.StepSkipped:
 		// Neither a skipped step nor a decision changes the workspace, so an
 		// approval before it still holds.
@@ -156,15 +165,17 @@ func (p *pastRun) approve(ctx context.Context, event tasks.Event) error {
 		return nil
 	}
 	action := subject.Action
-	permit := &evidence.Permit{Action: *action, SourceData: action.Data}
+	permit := &evidence.Permit{Action: *action, SourceData: action.Data, SourceTarget: action.Target,
+		Retry: p.evidence.Started == action.Step || p.evidence.Permit != nil && p.evidence.Permit.Retry}
 	if err := json.Unmarshal(event.Data, &permit.Answer); err != nil {
 		return err
 	}
-	// A retry that shows the last attempted data inherits its source. Older
-	// approvals have the same subject and answer format.
+	// An approval that shows the last attempted data inherits its source, unless it
+	// asked because the source changed. Older approvals have the same subject and
+	// answer format.
 	if started := p.evidence.StartedWith; started != nil && p.evidence.Started == action.Step &&
-		(action.Why == tasks.AskFailed || action.Why == tasks.AskUncertain) && bytes.Equal(action.Data, started.Data()) {
-		permit.SourceData = started.SourceData
+		action.Why != tasks.AskChanged && bytes.Equal(action.Data, started.Data()) {
+		permit.SourceData, permit.SourceTarget = started.SourceData, started.SourceTarget
 	}
 	p.evidence.Started, p.evidence.StartedWith, p.evidence.Permit = "", nil, permit
 	return nil

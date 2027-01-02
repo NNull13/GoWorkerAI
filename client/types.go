@@ -621,6 +621,9 @@ type ActionTarget struct {
 	Title  string `json:"title,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
+	// DefaultBranch is what Branch is when the data of the action names none.
+	DefaultBranch string `json:"default_branch,omitempty"`
+
 	Before string `json:"before,omitempty"` // its state now, such as draft
 	After  string `json:"after,omitempty"`  // its state after the action
 	Checks string `json:"checks,omitempty"` // passed, failed or pending

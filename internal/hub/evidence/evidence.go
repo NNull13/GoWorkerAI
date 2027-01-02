@@ -36,19 +36,25 @@ type Results struct {
 	Cut string
 	// Started is the step whose tool was about to act outside and did not say how it ended.
 	Started string
-	// StartedWith is the permission consumed by that step, if it had one.
+	// StartedWith is the last permission consumed by that step, if it had one.
 	StartedWith *Permit
 	// Permit is what a person decided about the action that comes next, if it
 	// asked. It holds for one try.
 	Permit *Permit
+	// Pushed are the branches that the pushes of the task made in the remote.
+	Pushed []string
 }
 
 // Permit is an approved action with the answer of the person.
 type Permit struct {
 	Action tasks.Action
 	Answer tasks.ActionAnswer
-	// SourceData is the workflow data before any correction in this series of tries.
-	SourceData json.RawMessage
+	// SourceData is the workflow data before any correction in this series of tries,
+	// and SourceTarget what the action changes with it.
+	SourceData   json.RawMessage
+	SourceTarget *tasks.ActionTarget
+	// Retry says that an earlier try of the action began, so it may have acted.
+	Retry bool
 }
 
 // Data returns what the person approved for this try.

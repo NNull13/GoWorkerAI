@@ -48,6 +48,8 @@ type ActionTarget struct {
 	Title  string `json:"title,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
+	// DefaultBranch is what Branch is when the data of the action names none.
+	DefaultBranch string `json:"default_branch,omitempty"`
 	// Before and After are its state, such as draft and ready.
 	Before string `json:"before,omitempty"`
 	After  string `json:"after,omitempty"`
@@ -60,14 +62,21 @@ type ActionTarget struct {
 }
 
 // Same reports whether the target is still the one that a person saw. Its
-// checks may have ended meanwhile.
+// checks may have ended meanwhile, and older approvals have no default branch.
 func (t *ActionTarget) Same(seen *ActionTarget) bool {
 	if t == nil || seen == nil {
 		return t == seen
 	}
 	now, before := *t, *seen
 	now.Checks, before.Checks = "", ""
+	now.DefaultBranch, before.DefaultBranch = "", ""
 	return now == before
+}
+
+// BranchPush is the data of a BranchPushed event.
+type BranchPush struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
 }
 
 // ActionDone is an action that happened, with what it gave back.

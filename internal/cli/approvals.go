@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -221,7 +222,11 @@ func writeAction(b *strings.Builder, indent string, a client.ApprovalAction, cor
 	}
 	fmt.Fprintf(w, "action: %s\ndata: %s\n", a.Name, data)
 	if t := a.Target; t != nil {
-		where := slices.DeleteFunc([]string{t.Title, t.URL, t.Branch, t.Commit}, func(s string) bool { return s == "" })
+		branch := t.Branch
+		if t.DefaultBranch != "" {
+			branch = cmp.Or(namedBranch(data), t.DefaultBranch)
+		}
+		where := slices.DeleteFunc([]string{t.Title, t.URL, branch, t.Commit}, func(s string) bool { return s == "" })
 		if len(where) > 0 {
 			fmt.Fprintf(w, "changes: %s\n", strings.Join(where, " "))
 		}
@@ -237,6 +242,16 @@ func writeAction(b *strings.Builder, indent string, a client.ApprovalAction, cor
 		fmt.Fprintf(w, "\nthen: %s", next.Name)
 	}
 	block(b, indent, w.String())
+}
+
+// namedBranch returns the branch that the data of an action names, or "".
+func namedBranch(data json.RawMessage) string {
+	var named struct {
+		Branch string `json:"branch"`
+	}
+	// The daemon refuses data that cannot be read.
+	_ = json.Unmarshal(data, &named)
+	return named.Branch
 }
 
 // PrintDecisionHints writes the copy-pasteable decision commands for a pending

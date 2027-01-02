@@ -118,7 +118,7 @@ An approval of an [action step](CONFIGURATION.md#actions) has `action`, everywhe
 
 - `step`, `name` and `kind`: the step, the built-in action or the tool, and `builtin`, `mail`, `webhook` or `code`. `about` is the description of the tool.
 - `data`: the object that the action receives. `required` names its fields that need a value. `fixed` is true when it cannot be corrected, because it names what changes.
-- `target`: the existing thing that changes, with any of `url`, `title`, `branch`, `commit`, `before`, `after`, and `checks` (`passed`, `failed` or `pending`). `protected` is a branch whose name `confirm_protected` has to repeat; without it the answer is `RAIL_BLOCKED`. `untested` says that nothing tests the result.
+- `target`: the existing thing that changes, with any of `url`, `title`, `branch`, `commit`, `before`, `after`, and `checks` (`passed`, `failed` or `pending`). `default_branch` is what `branch` becomes when `data` names no `branch`. `protected` is a branch whose name `confirm_protected` has to repeat; without it the answer is `RAIL_BLOCKED`. `untested` says that nothing tests the result.
 - `why`: `policy` (the step always asks), `rule`, `rails`, `autonomy` (it is paused), `protected`, `changed` (the target or the data is not what was approved), `failed` (it did nothing), or `uncertain` (nobody knows whether it happened, for example because the connection broke before the answer). `detail` adds the rule or the failure in words.
 - `done`: the actions that already happened, as `{step, name, result?}`.
 - `next`: the ones that follow, as `{step, name, data?, from?, asks}`. `from` names where the data that is not known yet comes from.
@@ -454,6 +454,8 @@ The result stays `unknown` when retries are disabled (`max_fix_attempts: 0`) or 
 The risk gate records `approval_auto` with `data` fields `approval_id`, `policy`, `outcome` (`approve` or `request_changes`), `facts` (strings such as `block secrets: private key in a.go`), and `judge` (`verdict`, `needs_human`, `risk_reasons`), at most 4 KiB. `approval_id` and `judge` can be absent. A person approving a blocked change records `approval_forced` with `approval_id`, `policy`, `outcome`, `facts`, and `reason`. See [risk-based approval](CONFIGURATION.md#risk-based-approval).
 
 An action step, and a tool step whose tool acts outside, record `tool_started` with `data` fields `step` (step ID) and `tool` just before it acts. A task that stops between that event and the end of the step becomes `interrupted` at a tool step, and asks again at an action step.
+
+An `open_pull_request` action records `branch_pushed` with `data` fields `branch` and `commit` once the remote confirms that its push made the branch.
 
 A step with `rework` that sends the work back records `review_revise` with `data` fields `step` and `target` (step IDs), `round` (one-based), `max_rounds`, `verdict`, and `findings` (at most 600 bytes). Its event `step` is the reviewing step's index. See [review rounds](CONFIGURATION.md#review-rounds).
 

@@ -19,6 +19,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/actions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -37,13 +38,18 @@ type actionHub struct {
 	db           *sqlite.Store
 	git          *gitws.Workspace
 	root, remote string
+	dir          string
+	// stop ends the hub, as the daemon does when it stops.
+	stop func()
 
 	mu    sync.Mutex
 	pulls []workspaces.PullRequest
 	// openErr fails the next pull request, and lost fails it after it was opened.
 	openErr error
 	lost    bool
-	sent    []string
+	// opened, if set, hears of the next pull request, which then never answers.
+	opened chan struct{}
+	sent   []string
 	// send answers for the tool, and nil says that it went well.
 	send func(context.Context) error
 	// written is what the agent leaves in the file work, and runs counts its runs.
@@ -102,9 +108,15 @@ func (h *actionHub) View(_ context.Context, _, ref string) (workspaces.PullReque
 	return workspaces.PullRequest{}, errors.New("no pull request " + ref)
 }
 
-func (h *actionHub) Open(_ context.Context, _ string, pr workspaces.PullRequest) error {
+func (h *actionHub) Open(ctx context.Context, _ string, pr workspaces.PullRequest) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if opened := h.opened; opened != nil {
+		h.opened = nil
+		close(opened)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if err := h.openErr; err != nil {
 		h.openErr = nil
 		return err
@@ -133,14 +145,39 @@ func (h *actionHub) Ready(_ context.Context, _, ref string) error {
 // with the ID write that changes a file.
 func newActionHub(t *testing.T, steps string) *actionHub {
 	t.Helper()
-	h := &actionHub{root: t.TempDir(), remote: t.TempDir(), written: "work", db: hubtest.OpenStore(t), git: gitws.New()}
+	h := &actionHub{root: t.TempDir(), remote: t.TempDir(), dir: t.TempDir(), written: "work", git: gitws.New()}
 	hubtest.FailureGit(t, h.remote, "init", "-q", "--bare")
 	hubtest.FailureGit(t, h.root, "init", "-q", "-b", "develop")
 	hubtest.FailureGit(t, h.root, "commit", "-q", "--allow-empty", "-m", "base")
 	hubtest.FailureGit(t, h.root, "branch", "main")
 	hubtest.FailureGit(t, h.root, "switch", "-q", "--detach")
 	hubtest.FailureGit(t, h.root, "remote", "add", "origin", h.remote)
-	h.Hub = hub.New(hub.Deps{Store: h.db, Workspace: h.git, PullRequests: h, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
+	h.open(t)
+	hubtest.PublishConfig(t, h.Hub, h.config(steps))
+	return h
+}
+
+// config is the configuration whose workflow demo has the steps.
+func (h *actionHub) config(steps string) string {
+	return fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q,"base_branch":"develop"}},
+		"rails":{"git":{"push":"allow"}},
+		"profiles":{"dev":{"adapter":"fake","access":"edit"}},
+		"tools":[{"name":"tell","kind":"code","language":"go","source":%q,"description":"Tells the channel","outside":true,"timeout":"1s",
+			"examples":[{"input":{"to":"a"},"output":{"id":{"is":"any"}}}]}],
+		"workflows":{"demo":{"projects":["repo"],"inputs":{"pull":{"type":"string","required":false,"max_bytes":100}},"steps":[
+			{"id":"write","type":"agent","profile":"dev","allow_empty":true,"output":{"fields":[{"name":"note","type":"string","required":true,"max_bytes":100},{"name":"total","type":"integer","required":true}]}},
+			%s]}}}`, h.root, sendCode, steps)
+}
+
+// open starts the hub over its state.
+func (h *actionHub) open(t *testing.T) {
+	t.Helper()
+	db, err := sqlite.Open(filepath.Join(h.dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.db = db
+	h.Hub = hub.New(hub.Deps{Store: h.db, Workspace: h.git, PullRequests: h, StateDir: h.dir, Specs: hubtest.Adapters(),
 		BrokerFactory: func(c workflows.Catalog, a tools.Auditor, _ tasks.Task) *tools.Broker {
 			return tools.New(c, map[string]tools.Runner{"code": h}, a)
 		},
@@ -159,16 +196,19 @@ func newActionHub(t *testing.T, steps string) *actionHub {
 			}), nil
 		},
 	})
-	hubtest.StartHub(t, h.Hub)
-	hubtest.PublishConfig(t, h.Hub, fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q,"base_branch":"develop"}},
-		"rails":{"git":{"push":"allow"}},
-		"profiles":{"dev":{"adapter":"fake","access":"edit"}},
-		"tools":[{"name":"tell","kind":"code","language":"go","source":%q,"description":"Tells the channel","outside":true,"timeout":"1s",
-			"examples":[{"input":{"to":"a"},"output":{"id":{"is":"any"}}}]}],
-		"workflows":{"demo":{"projects":["repo"],"inputs":{"pull":{"type":"string","required":false,"max_bytes":100}},"steps":[
-			{"id":"write","type":"agent","profile":"dev","allow_empty":true,"output":{"fields":[{"name":"note","type":"string","required":true,"max_bytes":100},{"name":"total","type":"integer","required":true}]}},
-			%s]}}}`, h.root, sendCode, steps))
-	return h
+	hubtest.Quicken(h.Hub)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Hub.Run(ctx) }()
+	h.stop = sync.OnceFunc(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run hub: %v", err)
+		}
+		_ = db.Close()
+	})
+	t.Cleanup(h.stop)
+	<-h.Hub.Ready()
 }
 
 func (h *actionHub) submit(t *testing.T, inputs string) string {
@@ -498,6 +538,251 @@ func TestOpenPullRequestNeverTwice(t *testing.T) {
 			t.Errorf("pull requests = %+v", h.pulls)
 		}
 	})
+}
+
+const openNamed = `{"id":"pr","type":"action","action":"open_pull_request","with":{"branch":{"value":%q}}%s}`
+
+// The work gets the chosen name in the remote only, and the next steps and a
+// second try find the same pull request.
+func TestOpenPullRequestWithABranchName(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(openNamed, "fix/login", "")+`,{"id":"again","type":"action","action":"open_pull_request","with":{"branch":{"from":"pr.branch"}},"approval":"never"},
+		{"id":"ready","type":"action","action":"ready_pull_request","with":{"pull_request":{"from":"pr.url"}},"approval":"never"}`)
+	h.openErr = errors.New("signed out")
+	id := h.submit(t, `{}`)
+	approval, action := h.asked(t, "")
+	if action.Target == nil || action.Target.Branch != "fix/login" || !strings.Contains(string(action.Data), `"branch":"fix/login"`) {
+		t.Fatalf("data = %s, target %+v", action.Data, action.Target)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"title":"Log in","into":"develop","branch":"fix/login","draft":true}`)})
+	// The branch is in the remote already, and it is the one of this task.
+	approval, action = h.asked(t, approval.ID)
+	if action.Why != tasks.AskFailed || !strings.Contains(action.Detail, "signed out") {
+		t.Fatalf("action = %+v", action)
+	}
+	if !strings.Contains(string(action.Data), `"title":"Log in"`) {
+		t.Errorf("data = %s, want the corrected one", action.Data)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{})
+	task := h.ended(t, id)
+	if len(h.pulls) != 1 || h.pulls[0].Branch != "fix/login" || h.pulls[0].Draft {
+		t.Errorf("pull requests = %+v", h.pulls)
+	}
+	if got := hubtest.RecoveryGit(t, h.remote, "for-each-ref", "--format=%(refname)"); got != "refs/heads/fix/login" {
+		t.Errorf("remote branches = %s", got)
+	}
+	if task.Delivery == nil || task.Delivery.Branch != "goworker/"+id {
+		t.Errorf("delivery = %+v", task.Delivery)
+	}
+}
+
+// A name that cannot be used pushes nothing, and a person can correct it.
+func TestOpenPullRequestRefusesABranchName(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, branch, want string }{
+		{"not a name", "a..b", "not a branch name"},
+		{"protected", "Main", "is protected"},
+		{"the target", "develop", "goes into"},
+		{"of somebody else", "taken", "branch taken could not be made, choose another name"},
+		{"the internal name, of somebody else", "goworker/t_0001", "branch goworker/t_0001 could not be made, choose another name"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newActionHub(t, fmt.Sprintf(openNamed, tt.branch, `,"approval":"never"`))
+			// It is behind the work, so a push without force would move it.
+			hubtest.FailureGit(t, h.root, "push", "-q", "origin", "develop:refs/heads/taken", "develop:refs/heads/goworker/t_0001")
+			before := hubtest.RecoveryGit(t, h.remote, "for-each-ref")
+			id := h.submit(t, `{}`)
+			approval, action := h.asked(t, "")
+			if action.Why != tasks.AskFailed || !strings.Contains(action.Detail, tt.want) {
+				t.Fatalf("why = %s, %q, want %q", action.Why, action.Detail, tt.want)
+			}
+			// A correction is checked as the value of the workflow is.
+			h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"title":"Log in","into":"develop","branch":"master"}`)})
+			approval, action = h.asked(t, approval.ID)
+			if after := hubtest.RecoveryGit(t, h.remote, "for-each-ref"); after != before || len(h.pulls) != 0 || !strings.Contains(action.Detail, "master is protected") || action.Target.Branch != "master" {
+				t.Fatalf("remote = %s, pull requests %+v, detail %q", after, h.pulls, action.Detail)
+			}
+			h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"title":"Log in","into":"develop","branch":"fix/login"}`)})
+			h.ended(t, id)
+			if len(h.pulls) != 1 || h.pulls[0].Branch != "fix/login" {
+				t.Errorf("pull requests = %+v", h.pulls)
+			}
+		})
+	}
+}
+
+// The daemon stops after the push, even twice: the next try goes on with the name
+// that the person gave, and knows the branch as the one of this task.
+func TestOpenPullRequestAfterARestart(t *testing.T) {
+	t.Parallel()
+	const corrected = `{"title":"Log in","into":"develop","branch":"fix/b"}`
+	for _, tt := range []struct {
+		name, approval string
+		asks           bool
+	}{{"asks always", "always", true}, {"asks only after a failure", "never", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newActionHub(t, fmt.Sprintf(openNamed, "fix/a", `,"approval":"`+tt.approval+`"`))
+			if !tt.asks {
+				// Without this the step pushes fix/a before anybody can correct it.
+				hubtest.FailureGit(t, h.root, "push", "-q", "origin", "main:refs/heads/fix/a")
+			}
+			opened := make(chan struct{})
+			h.opened = opened
+			id := h.submit(t, `{}`)
+			approval, _ := h.asked(t, "")
+			h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(corrected)})
+			for range 2 {
+				<-opened
+				h.stop()
+				opened = make(chan struct{})
+				h.opened = opened
+				h.open(t)
+				if tt.asks {
+					var action tasks.Action
+					approval, action = h.asked(t, approval.ID)
+					if action.Why != tasks.AskPolicy || action.Target.Branch != "fix/b" || string(action.Data) != corrected {
+						t.Fatalf("why = %s, data = %s, target %+v", action.Why, action.Data, action.Target)
+					}
+					h.answer(t, approval, tasks.ActionAnswer{})
+				}
+			}
+			<-opened
+			h.stop()
+			h.open(t)
+			if tt.asks {
+				approval, _ = h.asked(t, approval.ID)
+				h.answer(t, approval, tasks.ActionAnswer{})
+			}
+			h.ended(t, id)
+			if len(h.pulls) != 1 || h.pulls[0].Branch != "fix/b" {
+				t.Errorf("pull requests = %+v", h.pulls)
+			}
+			if got := hubtest.RecoveryGit(t, h.remote, "for-each-ref", "--format=%(refname)", "refs/heads/fix/b"); got != "refs/heads/fix/b" {
+				t.Errorf("remote branch = %s", got)
+			}
+			if got := hubtest.RecoveryGit(t, h.remote, "for-each-ref", "--format=%(refname)", "refs/heads/fix/a"); (got == "") != tt.asks {
+				t.Errorf("remote branch of the workflow = %q", got)
+			}
+		})
+	}
+}
+
+// Somebody makes the branch while the push is on its way. It is not of the task,
+// not even on a second try that finds the same commit there.
+func TestOpenPullRequestLosesTheBranchToSomebodyElse(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(openNamed, "fix/login", `,"approval":"never"`))
+	hook := filepath.Join(h.remote, "hooks", "update")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nrm \"$0\"\ngit update-ref \"$1\" \"$3\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := h.submit(t, `{}`)
+	approval, action := h.asked(t, "")
+	if !strings.Contains(action.Detail, "branch fix/login could not be made, choose another name") {
+		t.Fatalf("detail = %q", action.Detail)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{})
+	approval, action = h.asked(t, approval.ID)
+	if !strings.Contains(action.Detail, "the remote already has it") || len(h.pulls) != 0 {
+		t.Fatalf("detail = %q, pull requests %+v", action.Detail, h.pulls)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"title":"Log in","into":"develop","branch":"fix/mine"}`)})
+	h.ended(t, id)
+	if len(h.pulls) != 1 || h.pulls[0].Branch != "fix/mine" {
+		t.Errorf("pull requests = %+v", h.pulls)
+	}
+}
+
+// Somebody makes the branch with the same commit and the daemon stops before the
+// remote answers: the next try does not take the branch as its own, also when it
+// moved on meanwhile, and asks whatever the step does after a failure.
+func TestOpenPullRequestStopsDuringThePush(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, approval string
+		moves          bool
+	}{
+		{"goes on alone", "never", false},
+		{"approved again, moved", "always", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newActionHub(t, fmt.Sprintf(openNamed, "fix/login", `,"approval":"`+tt.approval+`","on_failure":"continue"`))
+			hook, pushing := filepath.Join(h.remote, "hooks", "update"), filepath.Join(t.TempDir(), "pushing")
+			if err := os.WriteFile(hook, []byte("#!/bin/sh\nrm \"$0\"\ngit update-ref \"$1\" \"$3\"\ntouch '"+pushing+"'\nexec sleep 60\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			id := h.submit(t, `{}`)
+			var approval tasks.Approval
+			if tt.approval == "always" {
+				approval, _ = h.asked(t, "")
+				h.answer(t, approval, tasks.ActionAnswer{})
+			}
+			for deadline := time.Now().Add(hubtest.Wait); ; time.Sleep(5 * time.Millisecond) {
+				if _, err := os.Stat(pushing); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the push did not start")
+				}
+			}
+			h.stop()
+			if tt.moves {
+				next := hubtest.RecoveryGit(t, h.remote, "-c", "user.name=other", "-c", "user.email=other@example.com", "commit-tree", "-p", "fix/login", "-m", "more", "fix/login^{tree}")
+				hubtest.RecoveryGit(t, h.remote, "update-ref", "refs/heads/fix/login", next)
+			}
+			h.open(t)
+			if tt.approval == "always" {
+				approval, _ = h.asked(t, approval.ID)
+				h.answer(t, approval, tasks.ActionAnswer{})
+			}
+			approval, action := h.asked(t, approval.ID)
+			if action.Why != tasks.AskFailed || !strings.Contains(action.Detail, actions.ErrBranchInDoubt.Error()) || len(h.pulls) != 0 {
+				t.Fatalf("detail = %q, pull requests %+v", action.Detail, h.pulls)
+			}
+			h.answer(t, approval, tasks.ActionAnswer{Data: json.RawMessage(`{"title":"Log in","into":"develop","branch":"fix/mine"}`)})
+			h.ended(t, id)
+			if len(h.pulls) != 1 || h.pulls[0].Branch != "fix/mine" {
+				t.Errorf("pull requests = %+v", h.pulls)
+			}
+		})
+	}
+}
+
+// The push made the branch and its record got lost: a person decides, whatever the
+// step does after a failure.
+func TestOpenPullRequestWithoutTheRecord(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(openNamed, "fix/login", `,"approval":"never","on_failure":"continue"`))
+	dsn := url.URL{Scheme: "file", Path: filepath.Join(h.dir, "state.db"), RawQuery: "_pragma=busy_timeout(5000)"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, triggerErr := db.ExecContext(t.Context(), "CREATE TRIGGER lose_record BEFORE INSERT ON events WHEN NEW.kind = 'branch_pushed' BEGIN SELECT RAISE(ABORT, 'the record got lost'); END")
+	if err := errors.Join(triggerErr, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	id := h.submit(t, `{}`)
+	approval, action := h.asked(t, "")
+	if action.Why != tasks.AskFailed || !strings.Contains(action.Detail, actions.ErrBranchInDoubt.Error()) || len(h.pulls) != 0 {
+		t.Fatalf("why = %s, detail = %q, pull requests %+v", action.Why, action.Detail, h.pulls)
+	}
+	h.answer(t, approval, tasks.ActionAnswer{Answer: tasks.AnswerSkip})
+	h.ended(t, id)
+}
+
+// A later step takes the internal branch that an earlier one made without a name.
+func TestOpenPullRequestNamesTheBranchOfAnEarlierStep(t *testing.T) {
+	t.Parallel()
+	h := newActionHub(t, fmt.Sprintf(openStep, `,"approval":"never"`)+`,{"id":"again","type":"action","action":"open_pull_request","with":{"branch":{"from":"pr.branch"}},"approval":"never"}`)
+	id := h.submit(t, `{}`)
+	h.ended(t, id)
+	if len(h.pulls) != 1 || h.pulls[0].Branch != "goworker/"+id {
+		t.Errorf("pull requests = %+v", h.pulls)
+	}
 }
 
 // Nobody knows whether a tool that did not answer acted, so a person says it.

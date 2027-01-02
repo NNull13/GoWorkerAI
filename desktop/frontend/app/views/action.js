@@ -64,6 +64,7 @@ function actionPanel(action, changed) {
   const before = actionList(t("action.done"), done.map(({ name, result }) => [icon("done"), " ", actionName(name), ...(result?.url ? [" · ", build("code", {}, result.url)] : [])]));
   if (before) box.append(before);
   if (action.about) box.append(element("p", "tool-hint", action.about));
+  const place = target && build("div", {}, targetNode(shownTarget(action)));
   const fields = actionFields(action);
   if (fields.length) {
     box.append(build("div", { className: "action-data" }, fields.map((field) => {
@@ -75,6 +76,7 @@ function actionPanel(action, changed) {
       const control = exampleValue(id, field, value, (edited) => {
         actionEdits[field.name] = edited;
         textBox.dataset.text = control.value;
+        if (field.name === "branch") place?.replaceChildren(targetNode(shownTarget(action)));
         changed();
       });
       const isText = control.tagName === "TEXTAREA";
@@ -87,10 +89,18 @@ function actionPanel(action, changed) {
       return build("div", { className: "example-field" }, build("label", { htmlFor: id }, label, field.needed && " *"), isText ? textBox : control);
     })));
   }
-  if (target) box.append(targetNode(target));
+  if (place) box.append(place);
   const after = actionList(t("action.next"), next.map(({ name, asks }) => [actionName(name), " · ", t(`action.asks.${asks}`)]));
   if (after) box.append(after);
   return box;
+}
+
+// shownTarget is what the action changes, with the branch that a person wrote in its data. Without a
+// name there, it is the one that the daemon uses.
+function shownTarget({ target, data }) {
+  if (!target.default_branch) return target;
+  const { branch } = { ...data, ...actionEdits };
+  return { ...target, branch: branch || target.default_branch };
 }
 
 // targetNode says what is there now and what the action leaves.
