@@ -405,6 +405,9 @@ const (
 	// ToolStarted records that a step is about to use a tool that acts outside. Without
 	// the end of the step after it, nobody knows whether the tool acted.
 	ToolStarted EventKind = "tool_started"
+	// BranchPushed records that the push of an action made a branch in the remote.
+	// It tells a later try whose branch it is.
+	BranchPushed EventKind = "branch_pushed"
 	// FixAttemptStarted records a retry of the preceding step without advancing the cursor.
 	FixAttemptStarted EventKind = "fix_attempt_started"
 	// FixAttemptCompleted records a finished retry without advancing the step cursor.

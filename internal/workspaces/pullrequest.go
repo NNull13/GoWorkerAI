@@ -41,6 +41,11 @@ type PullRequests interface {
 
 // Pusher is a workspace adapter that can send a commit to a branch of the remote.
 type Pusher interface {
-	// Push never moves a branch to a commit that leaves others out.
-	Push(ctx context.Context, project, branch, commit string) error
+	// CheckBranchName refuses what Git does not take as the name of a branch.
+	CheckBranchName(ctx context.Context, project, branch string) error
+	// PushNew makes a branch and never moves one. It fails when the branch has
+	// another commit, and makes nothing when it already had this one.
+	PushNew(ctx context.Context, project, branch, commit string) (created bool, err error)
+	// Push makes a branch or moves it, and never leaves commits out.
+	Push(ctx context.Context, project, branch, commit string) (created bool, err error)
 }

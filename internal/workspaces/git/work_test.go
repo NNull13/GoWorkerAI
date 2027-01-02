@@ -133,6 +133,74 @@ func TestEnsureWork(t *testing.T) {
 	}
 }
 
+func TestCheckBranchName(t *testing.T) {
+	t.Parallel()
+	project := repo(t)
+	gitIn(t, project, "checkout", "-q", "-b", "other")
+	gitIn(t, project, "checkout", "-q", "-")
+	for _, tt := range []struct {
+		branch string
+		ok     bool
+	}{
+		{"fix/login", true}, {"fix/ñ#12", true},
+		{"", false}, {"a..b", false}, {"fix/", false}, {"two words", false}, {"-f", false}, {"HEAD", false}, {"@{-1}", false}, {"fix/a.lock", false}, {"fix\n", false},
+	} {
+		if err := New().CheckBranchName(t.Context(), project, tt.branch); (err == nil) != tt.ok {
+			t.Errorf("%q: %v", tt.branch, err)
+		}
+	}
+}
+
+// It only makes branches: one that the remote has stays as it is, also when a
+// push without force would move it.
+func TestPushNew(t *testing.T) {
+	t.Parallel()
+	project, remote, work := reviewed(t)
+	behind := gitIn(t, project, "rev-parse", "HEAD")
+	gitIn(t, remote, "branch", "behind", behind)
+	commit := commitFile(t, project, "mine.txt", "mine\n")
+	// Somebody makes the branch raced after Git looked at the remote and before it writes.
+	hook := "#!/bin/sh\ncase $1 in\n*/raced) git update-ref $1 " + behind + ";;\nesac\n"
+	if err := os.WriteFile(filepath.Join(remote, ".git", "hooks", "update"), []byte(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, branch, want string
+		created            bool
+		err                string
+	}{
+		{name: "free", branch: "fix/a", want: commit, created: true},
+		{name: "has the commit", branch: "fix/a", want: commit},
+		{name: "behind", branch: "behind", want: behind, err: "stale info"},
+		{name: "other work", branch: "feature", want: work.Head, err: "stale info"},
+		{name: "made meanwhile", branch: "raced", want: behind, err: "remote rejected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			created, err := New().PushNew(t.Context(), project, tt.branch, commit)
+			if created != tt.created || (err != nil) != (tt.err != "") || err != nil && !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("created = %t, %v, want %t, %q", created, err, tt.created, tt.err)
+			}
+			if got := gitIn(t, remote, "for-each-ref", "--format=%(objectname)", "refs/heads/"+tt.branch); got != tt.want {
+				t.Errorf("remote branch = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// With several addresses the first could get a branch that another one refuses, so
+// none gets it.
+func TestPushNewNeedsOneAddress(t *testing.T) {
+	t.Parallel()
+	project, remote, _ := reviewed(t)
+	gitIn(t, project, "remote", "set-url", "--add", "origin", t.TempDir())
+	if _, err := New().PushNew(t.Context(), project, "fix/login", gitIn(t, project, "rev-parse", "HEAD")); err == nil || !strings.Contains(err.Error(), "more than one address") {
+		t.Errorf("err = %v", err)
+	}
+	if got := gitIn(t, remote, "for-each-ref", "refs/heads/fix/login"); got != "" {
+		t.Errorf("remote branch = %s", got)
+	}
+}
+
 // A push makes the branch or brings it up to date, and never drops a commit.
 func TestPush(t *testing.T) {
 	project, remote, work := reviewed(t)
@@ -140,17 +208,18 @@ func TestPush(t *testing.T) {
 	first := gitIn(t, project, "rev-parse", "HEAD")
 	next := commitFile(t, project, "mine.txt", "mine\n")
 	for _, commit := range []string{first, next, next} {
-		if err := w.Push(t.Context(), project, "goworker/t_0001", commit); err != nil {
-			t.Fatal(err)
+		made := gitIn(t, remote, "for-each-ref", "refs/heads/goworker/t_0001") == ""
+		if created, err := w.Push(t.Context(), project, "goworker/t_0001", commit); err != nil || created != made {
+			t.Fatalf("created = %t, want %t: %v", created, made, err)
 		}
 		if got := gitIn(t, remote, "rev-parse", "goworker/t_0001"); got != commit {
 			t.Errorf("remote branch = %s, want %s", got, commit)
 		}
 	}
-	if err := w.Push(t.Context(), project, "feature", next); err == nil || gitIn(t, remote, "rev-parse", "feature") != work.Head {
+	if _, err := w.Push(t.Context(), project, "feature", next); err == nil || gitIn(t, remote, "rev-parse", "feature") != work.Head {
 		t.Errorf("a branch with other commits: %v", err)
 	}
-	if err := w.Push(t.Context(), project, "a..b", next); err == nil || !strings.Contains(err.Error(), "not a branch name") {
+	if _, err := w.Push(t.Context(), project, "a..b", next); err == nil || !strings.Contains(err.Error(), "not a branch name") {
 		t.Errorf("name of the branch: %v", err)
 	}
 }

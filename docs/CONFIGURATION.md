@@ -1101,10 +1101,12 @@ steps:
 | Action | Takes | Hands over | Behavior |
 | --- | --- | --- | --- |
 | `merge` | `into`, `method` (`merge` or `squash`) | `into`, `commit` | [Delivers](#delivery-into-a-branch) the work into a branch, with the same check and rules as `goworker deliver`. Without values it uses the default target and method. The task branch stays. |
-| `open_pull_request` | `title`, `body`, `into`, `draft` | `url`, `number`, `branch`, `commit` | Pushes the task branch and opens a pull request with it. Without `title` it uses the title of the task, and without `into` the default target. If the branch already has an open pull request, it uses that one. |
+| `open_pull_request` | `title`, `body`, `into`, `branch`, `draft` | `url`, `number`, `branch`, `commit` | Pushes the task branch and opens a pull request with it. Without `title` it uses the title of the task, and without `into` the default target. If the branch already has an open pull request, it uses that one. |
 | `ready_pull_request` | `pull_request`, its number or address | `url`, `number`, `commit` | Takes a pull request out of draft. |
 
 The last two use the [GitHub CLI](https://cli.github.com) `gh`, installed and signed in for the user of the daemon. `open_pull_request` needs [`rails.git.push: allow`](#rails), which is off by default. It never forces a push. An action that finds its work already done goes on without repeating it, and `merge` and `open_pull_request` are left out when the task changed no files.
+
+`branch` is the name that the work gets in the remote, such as `fix/login`; without it, that is the name of the task branch, which the local branch always keeps. The action refuses a name that Git does not accept, a protected branch, the branch that the pull request goes into, and a branch of the remote that this task is not known to have made. It also needs `origin` to push to a single address. If an earlier try was cut and nothing confirms that it made the branch, the action asks a person, even with `on_failure: continue`.
 
 `with` works as in a [tool step](#tool-steps), and later steps read what the action hands over in the same way.
 

@@ -24,6 +24,12 @@ func (h *Deliverer) MergeWork(ctx context.Context, task tasks.Task, work tasks.D
 	return h.DeliverInto(ctx, task, req, actor)
 }
 
+// IsProtected reports whether the rails of a task protect a branch.
+func (h *Deliverer) IsProtected(ctx context.Context, task tasks.Task, branch string) (bool, error) {
+	_, rails, err := h.Catalogs.TaskRails(ctx, task)
+	return protectedBranch(rails, branch), err
+}
+
 // Target returns the branch that the work of a task goes into when nobody names
 // one, or "".
 func (h *Deliverer) Target(ctx context.Context, task tasks.Task) (string, error) {

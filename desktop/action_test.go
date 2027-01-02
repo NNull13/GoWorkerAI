@@ -28,7 +28,7 @@ function open(action) {
   const run = (code) => vm.runInContext(code, context);
   run("let activeApproval = null, shownApprovalKey = null, currentSnapshot = {tasks: [{id: 't_1'}]}; renderApproval(first)");
   const modes = $("decision-panel").children[0].children[1].children.map(({ dataset }) => dataset.mode);
-  return { run, dom, sent, modes, error: () => dom("decision-error").textContent, decide: (mode) => run("openDecisionMode('" + mode + "'); submitDecision(first)") };
+  return { run, dom, byClass: (name) => byClass($("decision-panel"), name), sent, modes, error: () => dom("decision-error").textContent, decide: (mode) => run("openDecisionMode('" + mode + "'); submitDecision(first)") };
 }
 
 (async () => {
@@ -55,6 +55,20 @@ function open(action) {
   page.dom("action-protected").value = "main";
   await page.decide("approve");
   assert.deepEqual(page.sent, [{ approve: true, hash: "h1", reason: "", confirm_protected: "main" }]);
+
+  // The branch in the remote can be corrected, and what the action changes follows it.
+  page = open({ name: "open_pull_request", kind: "builtin", data: { title: "A", into: "main", branch: "fix/a", draft: false }, target: { branch: "fix/a", default_branch: "goworker/t_1", after: "ready" } });
+  const shown = (node) => [node?.textContent, ...(node?.children ?? []).flatMap((child) => typeof child === "string" ? [child] : shown(child))].filter(Boolean);
+  const changes = () => shown(page.byClass("action-target")).join("");
+  assert.equal(changes(), "fix/a");
+  const branch = page.dom("action-branch");
+  branch.value = "fix/b"; branch.oninput();
+  assert.equal(changes(), "fix/b");
+  branch.value = ""; branch.oninput();
+  assert.equal(changes(), "goworker/t_1", "without a name it says the one that the remote gets");
+  branch.value = "fix/b"; branch.oninput();
+  await page.decide("approve");
+  assert.equal(page.sent[0].data.branch, "fix/b");
 
   page = open({ data: { to: "ana" }, why: "uncertain" });
   assert.deepEqual(page.modes, ["approve", "done", "skip", "reject"]);
@@ -99,7 +113,7 @@ func TestActionStep(t *testing.T) {
 const ask_when = { match: "any", rules: [{ field: "write.total", is: "greater_than", value: "100" }, { field: "tell.ok", is: "equals", value: "false" }] };
 const start = config([
   { id: "write", type: "agent", profile: "reader", prompt: "Write", output: { fields: [{ name: "total", type: "integer", required: true }] } },
-  { id: "pr", type: "action", action: "open_pull_request", with: { draft: { value: true } } },
+  { id: "pr", type: "action", action: "open_pull_request", with: { branch: { from: "task.id" }, draft: { value: true } } },
   { id: "tell", type: "action", action: "mail", with: { to: { value: "d@e.f" }, subject: { from: "task.id" }, body: { from: "pr.url" } }, approval: "never", on_failure: "continue" },
   { id: "again", type: "action", action: "mail", with: { to: { value: "d@e.f" }, subject: { from: "task.id" }, body: { from: "pr.url" } }, approval: "by_rule", ask_when },
 ]);

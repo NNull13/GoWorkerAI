@@ -52,7 +52,7 @@ Each agent attempt gets its own bearer token. It is accepted only on the `/agent
 
 The daemon writes only to local repositories, unless you allow an action to push. It creates `goworker/` branches and `refs/goworker/` refs.
 
-An [`open_pull_request` action](CONFIGURATION.md#actions) is the only thing that pushes. It needs `rails.git.push: allow`, off by default, and a publication that turns it on for an existing workflow needs your confirmation. It pushes the branch of the task to `origin` without force and never pushes another branch. It uses the access that Git and the `gh` command of your user already have, which GoWorkerAI does not read or store. `ready_pull_request` only uses `gh`, and only on an open pull request.
+An [`open_pull_request` action](CONFIGURATION.md#actions) is the only thing that pushes. It needs `rails.git.push: allow`, off by default, and a publication that turns it on for an existing workflow needs your confirmation. It pushes only the work of the task to `origin`, without force, to a branch with the name of the task branch or the one in `branch`. A push to the one in `branch` can only make it, never move it, and that name cannot be a protected branch or the target of the pull request. It uses the access that Git and the `gh` command of your user already have, which GoWorkerAI does not read or store. `ready_pull_request` only uses `gh`, and only on an open pull request.
 
 It moves another branch only to [deliver work](CONFIGURATION.md#delivery-into-a-branch). It moves a protected branch only when the request repeats its name, which the hub never does on its own. If your checkout has the target branch, it is fast-forwarded and your files change.
 

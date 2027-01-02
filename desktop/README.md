@@ -104,7 +104,7 @@ A task that is not finished cannot go on after its workflow is renamed or delete
 
 **+ Action** adds a step that merges the work, opens a pull request, takes one out of draft, or uses one of your tools, such as a mail or a webhook.
 
-1. Choose the action. For a pull request the computer needs the `gh` command, signed in, and the workflow needs permission to push; the step says so when it lacks it.
+1. Choose the action. For a pull request the computer needs the `gh` command, signed in, and the workflow needs permission to push; the step says so when it lacks it. Its **branch** is the name that the work gets in the remote, such as `fix/login`; without it, the remote gets the internal name of the task branch.
 2. Say what it receives: data of the task, the answer of a step, or a value that you write.
 3. Under **Ask me first**, choose every time, only when a rule is met, or never.
 4. Choose what happens when it fails: ask you what to do, or go on.
