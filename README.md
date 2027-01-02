@@ -6,9 +6,9 @@ GoWorkerAI gives a task to the agent tools you already have (Claude Code, Codex 
 
 ![The Cockpit: what waits for your decision, who is working, how much quota each provider has left, and what happened](docs/images/cockpit.png)
 
-[![One minute of GoWorkerAI: you describe a task, an agent does it, the tests run, a second agent reviews it, and you approve and deliver it](docs/images/demo.webp)](docs/images/demo.mp4)
+![One minute of GoWorkerAI: you describe a task, an agent does it, the tests run, a second agent reviews it, and you approve and deliver it](docs/images/demo.webp)
 
-_One minute, from the request to your branch. Recorded with a demo project and simulated agents. [Open the video](docs/images/demo.mp4)._
+_One minute, from the request to your branch. Recorded with a demo project and simulated agents. [Download it in full size](docs/images/demo.mp4?raw=true) (MP4, 3 MB)._
 
 [Install](#install) · [First task](#first-task-in-the-window) · [Is it for you?](#is-it-for-you) · [Documentation](#documentation)
 
