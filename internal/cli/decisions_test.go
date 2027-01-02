@@ -26,7 +26,7 @@ func TestChoosePath(t *testing.T) {
 	if len(sent) != 2 || sent[1].Body != `{"decision":"route","path":"big"}` || !strings.Contains(out, `"status":"ready"`) {
 		t.Errorf("sent %+v, printed %q", sent, out)
 	}
-	if err := Run(t.Context(), Deps{}, c, []string{"choose", "t_2", "big"}, ""); err == nil || !strings.Contains(err.Error(), "t_2 is running and does not wait for a path") {
+	if err := Run(t.Context(), Deps{}, c, []string{"choose", "t_2", "big"}, ""); ExitStatus(err) != 4 || !strings.Contains(err.Error(), "t_2 is running and does not wait for a path") {
 		t.Errorf("choose for a running task = %v", err)
 	}
 	for _, tt := range []struct {
@@ -160,7 +160,7 @@ func TestAnswerTask(t *testing.T) {
 	if len(sent) != 2 || sent[1].Body != `{"number":2,"answer":"order 812"}` || !strings.Contains(out, `"status":"ready"`) {
 		t.Errorf("sent %+v, printed %q", sent, out)
 	}
-	if err := Run(t.Context(), Deps{}, c, []string{"answer", "t_2", "812"}, ""); err == nil || !strings.Contains(err.Error(), "t_2 is running and does not wait for an answer") {
+	if err := Run(t.Context(), Deps{}, c, []string{"answer", "t_2", "812"}, ""); ExitStatus(err) != 4 || !strings.Contains(err.Error(), "t_2 is running and does not wait for an answer") {
 		t.Errorf("answer for a running task = %v", err)
 	}
 	for _, args := range [][]string{{"answer"}, {"answer", "t_1"}, {"answer", "t_1", "order", "812"}, {"result"}, {"result", "t_1", "more"}, {"workflows", "a", "b"}} {

@@ -1,6 +1,7 @@
 package agentmcp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -21,6 +22,7 @@ const (
 	operatorReasonLimit  = 300
 	operatorEvidenceCap  = 4 << 10
 	operatorResultText   = 48 << 10
+	operatorDiffText     = 48 << 10
 	operatorFeedbackCap  = 8 << 10
 	operatorListDefault  = 20
 	operatorListMax      = 100
@@ -126,7 +128,7 @@ func typed(kind, description string) map[string]any {
 }
 
 func operatorTools() []operatorTool {
-	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task or approval ID.")})
+	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task ID.")})
 	return []operatorTool{
 		{mcpToolDef{Name: "hub_status", Description: "Hub dispatch state and provider connection and quota state, without probing providers.", InputSchema: objectSchema(nil, map[string]any{})}, opHubStatus},
 		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, triggers that stopped working, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed, answer_needed, which task_answer resolves for your own tasks, or decision_needed and start_approval, which a person answers), tasks paused on a spent budget, coordinators out of wakes, and a paused autonomy first. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
@@ -167,6 +169,10 @@ func operatorTools() []operatorTool {
 			"answer": typed("string", "The answer, at most 8 KiB."),
 		})}, opTaskAnswer},
 		{mcpToolDef{Name: "task_report", Description: "Audit report of a task and the tasks it launched: steps with member, wait, duration and tokens, checks, handoff excerpts, approvals, out-of-scope notes, and totals for the task and its tree.", InputSchema: idSchema}, opTaskReport},
+		{mcpToolDef{Name: "task_diff", Description: "The change that a task made so far, as a Git patch, at most 48 KiB at a time. next_offset is set when there is more: pass it as offset to read on. An empty patch means that it changed no file.", InputSchema: objectSchema([]string{"id"}, map[string]any{
+			"id":     typed("string", "Task ID."),
+			"offset": typed("integer", "Where to start reading, default 0."),
+		})}, opTaskDiff},
 		{mcpToolDef{Name: "task_logs", Description: "The logs of a task, or with step the end of one log, at most 16 KiB cut at a line start, with truncated set when it was cut. Agent logs are the provider's raw JSON lines.", InputSchema: objectSchema([]string{"id"}, map[string]any{
 			"id":     typed("string", "Task ID."),
 			"step":   typed("string", "Step ID from the list. Omit it to list the logs."),
@@ -191,7 +197,9 @@ func operatorTools() []operatorTool {
 		{mcpToolDef{Name: "approvals_list", Description: "Approvals with their state and hash.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.ListApprovals(ctx)
 		}},
-		{mcpToolDef{Name: "approval_show", Description: "An approval with its hash and the step evidence it covers (output and report, each cut at 4 KiB).", InputSchema: idSchema}, opApprovalShow},
+		{mcpToolDef{Name: "approval_show", Description: "An approval with its hash and the step evidence it covers (output and report, each cut at 4 KiB).", InputSchema: objectSchema([]string{"id"}, map[string]any{
+			"id": typed("string", "Approval ID, or the ID of a task with a pending approval."),
+		})}, opApprovalShow},
 		{mcpToolDef{Name: "approval_request_changes", Description: "Ask for changes at an approval gate, by task or by approval id and hash. Approving or rejecting is human-only.", InputSchema: objectSchema([]string{"feedback"}, map[string]any{
 			"task":     typed("string", "Task ID with a pending approval; its current hash is used. Use this or id and hash."),
 			"id":       typed("string", "Approval ID."),
@@ -347,6 +355,40 @@ func opTaskReport(ctx context.Context, c *client.Client, raw json.RawMessage) (a
 	return c.TaskReport(ctx, id)
 }
 
+func opTaskDiff(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		ID     string `json:"id"`
+		Offset int    `json:"offset"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.ID == "" || a.Offset < 0 {
+		return nil, errors.New("id is required, and offset must not be negative")
+	}
+	diff, err := c.TaskDiff(ctx, a.ID, "")
+	if err != nil {
+		return nil, err
+	}
+	part := struct {
+		Step       string `json:"step"`
+		Size       int    `json:"size"`
+		Patch      string `json:"patch"`
+		NextOffset int    `json:"next_offset,omitempty"`
+	}{Step: diff.Step, Size: len(diff.Patch)}
+	patch := diff.Patch[min(a.Offset, len(diff.Patch)):]
+	if len(patch) > operatorDiffText {
+		patch = patch[:operatorDiffText]
+		// Whole lines, unless one line is longer than a part.
+		if end := bytes.LastIndexByte(patch, '\n'); end >= 0 {
+			patch = patch[:end+1]
+		}
+		part.NextOffset = a.Offset + len(patch)
+	}
+	part.Patch = string(patch)
+	return part, nil
+}
+
 func opTaskLogs(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
 	var a struct {
 		ID     string `json:"id"`
@@ -437,12 +479,32 @@ func opTaskResubmit(ctx context.Context, c *client.Client, raw json.RawMessage) 
 	return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs, BaseTask: source.BaseTask, Acceptance: source.Acceptance})
 }
 
+// taskIDPrefix starts the ID of every task, and of nothing else.
+const taskIDPrefix = "t_"
+
+func pendingApproval(ctx context.Context, c *client.Client, task string) (client.Approval, error) {
+	pending, err := c.ListApprovals(ctx)
+	if err != nil {
+		return client.Approval{}, err
+	}
+	i := slices.IndexFunc(pending.Approvals, func(p client.Approval) bool { return p.TaskID == task })
+	if i < 0 {
+		return client.Approval{}, fmt.Errorf("task %s has no pending approval", task)
+	}
+	return pending.Approvals[i], nil
+}
+
 func opApprovalShow(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
 	id, err := requireID(raw)
 	if err != nil {
 		return nil, err
 	}
-	ap, err := c.GetApproval(ctx, id)
+	var ap client.Approval
+	if strings.HasPrefix(id, taskIDPrefix) {
+		ap, err = pendingApproval(ctx, c, id)
+	} else {
+		ap, err = c.GetApproval(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -498,15 +560,11 @@ func opRequestChanges(ctx context.Context, c *client.Client, raw json.RawMessage
 		return nil, fmt.Errorf("feedback exceeds %d bytes", operatorFeedbackCap)
 	}
 	if byTask {
-		pending, err := c.ListApprovals(ctx)
+		pending, err := pendingApproval(ctx, c, a.Task)
 		if err != nil {
 			return nil, err
 		}
-		i := slices.IndexFunc(pending.Approvals, func(p client.Approval) bool { return p.TaskID == a.Task })
-		if i < 0 {
-			return nil, fmt.Errorf("task %s has no pending approval", a.Task)
-		}
-		a.ID, a.Hash = pending.Approvals[i].ID, pending.Approvals[i].Hash
+		a.ID, a.Hash = pending.ID, pending.Hash
 	}
 	return c.Decide(ctx, a.ID, client.DecisionRequest{Decision: client.DecisionRequestChanges, Hash: a.Hash, Feedback: a.Feedback})
 }

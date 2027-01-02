@@ -22,7 +22,7 @@ func choosePath(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	if task.Question == nil {
-		return fmt.Errorf("task %s is %s and does not wait for a path", task.ID, task.Status)
+		return ExitError{Code: 4, Message: fmt.Sprintf("task %s is %s and does not wait for a path", task.ID, task.Status)}
 	}
 	task, err = c.ChoosePath(ctx, task.ID, client.ChoosePathRequest{Decision: task.Question.Step, Path: args[1]})
 	if err != nil {
@@ -138,7 +138,7 @@ func answerTask(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	if task.AnswerNeeded == nil {
-		return fmt.Errorf("task %s is %s and does not wait for an answer", task.ID, task.Status)
+		return ExitError{Code: 4, Message: fmt.Sprintf("task %s is %s and does not wait for an answer", task.ID, task.Status)}
 	}
 	return answer(ctx)(c.AnswerTask(ctx, task.ID, client.AnswerTaskRequest{Number: task.AnswerNeeded.Number, Answer: text}))
 }

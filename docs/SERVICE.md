@@ -50,7 +50,7 @@ goworker status
 goworker service install
 ```
 
-A new version upgrades the database when it starts, and first saves the old one as `state.sqlite.v<old>.bak`. An older binary refuses an upgraded database. To go back:
+A new version upgrades the database when it starts, and first saves the old one as `state.sqlite.v<old>.bak` in the state directory: version 2.0.1 leaves `state.sqlite.v14.bak`. An older binary refuses an upgraded database. To go back:
 
 1. Run `goworker service uninstall`.
 2. Move `state.sqlite` and its `-wal` and `-shm` files away, and copy the backup to `state.sqlite`.

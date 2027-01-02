@@ -106,7 +106,6 @@ var parityGaps = map[string]map[string]string{
 		"POST /config/preview":               "An external coordinator cannot publish a configuration, so it has none to compare.",
 		"POST /decisions/try":                "An external coordinator cannot edit a workflow, so it has no decision to try.",
 		"GET /events":                        "task_wait and task_status return what a coordinator follows; the raw feed is for the CLI and the window.",
-		"GET /tasks/{id}/diff":               "Not offered yet: a coordinator reviews the delivered branch, and a diff of up to 4 MiB does not fit its context.",
 		"POST /tasks/{id}/cancel":            "Not offered yet: operatorHumanOnly keeps cancel from external coordinators, but the API lets a scoped token cancel what it submitted.",
 		"POST /tasks/{id}/handle":            "Not offered yet: the API lets a scoped token mark a task handled.",
 		"POST /tasks/{id}/deliver":           humanOnly,

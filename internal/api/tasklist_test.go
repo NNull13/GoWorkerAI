@@ -53,23 +53,25 @@ func TestListedInputs(t *testing.T) {
 		name   string
 		inputs string
 		want   string
+		whole  bool
 	}{
-		{"empty", `{}`, `{}`},
-		{"not an object", `[1]`, `{}`},
-		{"title fields", `{"board_id":"OPT-1","summary":"Do it","secret":"x"}`, `{"board_id":"OPT-1","summary":"Do it"}`},
-		{"board ID and other text", `{"board_id":"OPT-1","task":"Fix it\nmore"}`, `{"board_id":"OPT-1","task":"Fix it"}`},
-		{"blank title fields", `{"board_id":" ","summary":"","brief":"Fix\nmore"}`, `{"brief":"Fix"}`},
-		{"first line of the main text", `{"brief":"\n  First line \nsecond"}`, `{"brief":"First line"}`},
-		{"preferred key first", `{"a":"other","goal":"goal line","brief":"brief line"}`, `{"brief":"brief line"}`},
-		{"other keys in name order", `{"zeta":"z","alpha":"a"}`, `{"alpha":"a"}`},
-		{"skips values that are not text", `{"brief":7,"issue":"  ","name":"n"}`, `{"name":"n"}`},
-		{"clips on a character boundary", `{"summary":"` + long + `"}`, `{"summary":"` + clipped + `"}`},
+		{"empty", `{}`, `{}`, true},
+		{"not an object", `[1]`, `{}`, false},
+		{"title fields", `{"board_id":"OPT-1","summary":"Do it","secret":"x"}`, `{"board_id":"OPT-1","summary":"Do it"}`, false},
+		{"board ID and other text", `{"board_id":"OPT-1","task":"Fix it\nmore"}`, `{"board_id":"OPT-1","task":"Fix it"}`, false},
+		{"blank title fields", `{"board_id":" ","summary":"","brief":"Fix\nmore"}`, `{"brief":"Fix"}`, false},
+		{"first line of the main text", `{"brief":"\n  First line \nsecond"}`, `{"brief":"First line"}`, false},
+		{"preferred key first", `{"a":"other","goal":"goal line","brief":"brief line"}`, `{"brief":"brief line"}`, false},
+		{"other keys in name order", `{"zeta":"z","alpha":"a"}`, `{"alpha":"a"}`, false},
+		{"skips values that are not text", `{"brief":7,"issue":"  ","name":"n"}`, `{"name":"n"}`, false},
+		{"everything fits", `{"board_id":"OPT-1","task":"Fix it"}`, `{"board_id":"OPT-1","task":"Fix it"}`, true},
+		{"clips on a character boundary", `{"summary":"` + long + `"}`, `{"summary":"` + clipped + `"}`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := string(listedInputs(json.RawMessage(tt.inputs))); got != tt.want {
-				t.Fatalf("listedInputs(%s) = %s, want %s", tt.inputs, got, tt.want)
+			if got, clipped := listedInputs(json.RawMessage(tt.inputs)); string(got) != tt.want || clipped == tt.whole {
+				t.Fatalf("listedInputs(%s) = %s, clipped %v, want %s", tt.inputs, got, clipped, tt.want)
 			}
 		})
 	}

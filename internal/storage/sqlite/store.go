@@ -40,6 +40,8 @@ const (
 
 	errUnsupportedSchema = "state store schema is not supported: move the state directory aside and start again"
 	errNewerSchema       = "state store schema version %d is newer than this build supports (%d): use a newer goworker"
+	// errBackupSchema goes after errNewerSchema when the upgrade left a copy.
+	errBackupSchema = ", or go back to the state from before the upgrade: move %s and its -wal and -shm files away, and copy %s to its name"
 )
 
 // Store implements storage.Store on top of SQLite.

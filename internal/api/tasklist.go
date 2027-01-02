@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -71,7 +72,7 @@ func wireTaskPage(page storage.TaskPage, deliveries map[string]tasks.Event) (cli
 	result := client.TaskPage{Tasks: make([]client.Task, len(page.Tasks)), Next: page.Next}
 	for i, value := range page.Tasks {
 		item := wireTask(value)
-		item.Inputs = listedInputs(value.Inputs)
+		item.Inputs, item.InputsClipped = listedInputs(value.Inputs)
 		item.Superseded = value.Superseded
 		if event := deliveries[value.ID]; event.Kind == tasks.Delivered {
 			var err error
@@ -85,13 +86,14 @@ func wireTaskPage(page storage.TaskPage, deliveries map[string]tasks.Event) (cli
 }
 
 // listedInputs keeps the inputs a list names a task by: board_id, summary,
-// and the first line of its main text, each clipped.
-func listedInputs(raw json.RawMessage) json.RawMessage {
+// and the first line of its main text, each clipped. It reports whether that
+// leaves something out.
+func listedInputs(raw json.RawMessage) (listed json.RawMessage, clipped bool) {
 	var inputs map[string]any
 	if json.Unmarshal(raw, &inputs) != nil {
-		return json.RawMessage("{}")
+		return json.RawMessage("{}"), true
 	}
-	kept := map[string]string{}
+	kept := map[string]any{}
 	for _, key := range []string{"board_id", "summary"} {
 		if text, ok := inputs[key].(string); ok && strings.TrimSpace(text) != "" {
 			kept[key] = clipText(text)
@@ -100,8 +102,8 @@ func listedInputs(raw json.RawMessage) json.RawMessage {
 	if key, line := tasks.MainText(inputs); line != "" {
 		kept[key] = clipText(line)
 	}
-	out, _ := json.Marshal(kept)
-	return out
+	listed, _ = json.Marshal(kept)
+	return listed, !reflect.DeepEqual(kept, inputs)
 }
 
 // clipText cuts text to maxListedText bytes on a character boundary and marks the cut.

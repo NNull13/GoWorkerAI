@@ -165,18 +165,20 @@ const (
 
 // Task is a queued or executed workflow submission.
 type Task struct {
-	ID        string          `json:"id"`
-	Seq       int64           `json:"seq"`
-	Revision  string          `json:"revision"`
-	Workflow  string          `json:"workflow"`
-	Project   string          `json:"project"`
-	Inputs    json.RawMessage `json:"inputs"`
-	Status    TaskStatus      `json:"status"`
-	Step      int             `json:"step"`
-	AttemptID string          `json:"attempt_id,omitempty"`
-	Reason    string          `json:"reason,omitempty"`
-	ResumeAt  *time.Time      `json:"resume_at,omitempty"` // paused: when the daemon queues the task again
-	Delivery  *Delivery       `json:"delivery,omitempty"`
+	ID       string          `json:"id"`
+	Seq      int64           `json:"seq"`
+	Revision string          `json:"revision"`
+	Workflow string          `json:"workflow"`
+	Project  string          `json:"project"`
+	Inputs   json.RawMessage `json:"inputs"`
+	// InputsClipped is true in a list when Inputs leaves something out.
+	InputsClipped bool       `json:"inputs_clipped,omitempty"`
+	Status        TaskStatus `json:"status"`
+	Step          int        `json:"step"`
+	AttemptID     string     `json:"attempt_id,omitempty"`
+	Reason        string     `json:"reason,omitempty"`
+	ResumeAt      *time.Time `json:"resume_at,omitempty"` // paused: when the daemon queues the task again
+	Delivery      *Delivery  `json:"delivery,omitempty"`
 	// Integration says where the work of a succeeded task stands on its way
 	// into a branch. A list sets it only once the work was delivered.
 	Integration  *Integration `json:"integration,omitempty"`
@@ -356,8 +358,8 @@ type ListTasksOptions struct {
 
 // TaskPage is every unfinished task and one page of finished ones, oldest
 // first. In a list, a task's Inputs hold only the fields a list shows, clipped:
-// board_id, summary, and the first line of the main text. GetTask returns the
-// full inputs.
+// board_id, summary, and the first line of the main text. Then InputsClipped is
+// true, and GetTask returns the full inputs.
 type TaskPage struct {
 	Tasks []Task `json:"tasks"`
 	// Next is the oldest finished task in Tasks when older finished tasks

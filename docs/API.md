@@ -70,7 +70,7 @@ The CLI exit code follows the HTTP status: 400 gives 2, 404 gives 3, 409 and 429
 
 `GET /tasks?limit=N&before=TASK` returns `{"tasks":[...],"next":"t_0042"}`. `tasks` holds every unfinished task (any status other than `succeeded`, `failed`, `cancelled`, `interrupted`, and `rejected`) and the newest `limit` finished ones, in ascending `seq` order. Both query parameters are optional. An unknown or repeated parameter returns `INVALID_REQUEST`, and so does a `limit` that is not a positive integer. `limit` defaults to 200 and is capped at 1000. `before` is a task ID: only finished tasks older than it are returned. A malformed `before` returns `NOT_FOUND`. `next` is the oldest finished task in `tasks`. It is present only when older finished tasks remain. Pass it as `before` to read the next page. Unfinished tasks are in every page.
 
-To keep the list small, a listed task's `inputs` holds only what a list shows. Each text is clipped to 256 bytes with a trailing `…`.
+To keep the list small, a listed task's `inputs` holds only what a list shows. Each text is clipped to 256 bytes with a trailing `…`. `inputs_clipped: true` says that something was left out.
 
 - `board_id` and `summary`, when they are non-blank text.
 - The first non-blank line of the main text input, under its own name. The main text input is the first of `brief`, `issue`, `title`, `goal`, `prompt` and `request` that is text, then any other text input in name order.
@@ -84,7 +84,7 @@ A listed task whose work was delivered into another branch has its `integration`
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, base_task?, acceptance?, children?, integration?, resolves?, resolved_by?, handled, handled_at?, handled_note?, superseded?}
+Task      {id, seq, revision, workflow, project, inputs, inputs_clipped?, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, base_task?, acceptance?, children?, integration?, resolves?, resolved_by?, handled, handled_at?, handled_note?, superseded?}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires_at, revisions?, max_revisions?, feedback?, verdict?, findings?, risk?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}

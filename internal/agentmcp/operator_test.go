@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +29,9 @@ type operatorFixture struct {
 	// inbox is the body of GET /inbox, and approvals the body of GET /approvals.
 	inbox, approvals string
 }
+
+// fixturePatch takes two parts: the first ends at the last whole line that fits.
+var fixturePatch = strings.Repeat("+line\n", operatorDiffText/6+1)
 
 const fixtureOperatorToken = "fixture-operator-token"
 
@@ -103,6 +107,8 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(task("t_1", "ready")))
 		case "GET /tasks/t_1/report":
 			_, _ = w.Write([]byte(`{"task":{"id":"t_1","workflow":"w","status":"failed"},"steps":[],"checks":[],"handoffs":[],"approvals":[],"out_of_scope":[],"totals":{"tasks":1},"tree_totals":{"tasks":1}}`))
+		case "GET /tasks/t_1/diff":
+			_ = json.NewEncoder(w).Encode(client.TaskDiff{Step: "implement", Patch: []byte(fixturePatch)})
 		case "GET /tasks/t_1/logs":
 			if r.URL.Query().Get("step") == "" {
 				_, _ = w.Write([]byte(`{"logs":[{"step":"implement","round":1,"kind":"agent","size":9,"at":"2026-12-21T00:00:00Z"}]}`))
@@ -230,7 +236,7 @@ func TestOperatorToolsList(t *testing.T) {
 	for _, tool := range list.Result.Tools {
 		got = append(got, tool.Name)
 	}
-	want := "hub_status,inbox,next,team,workflows_list,triggers_list,trigger_run,task_submit,task_list,task_status,task_result,task_answer,task_report,task_logs,task_wait,task_resubmit,task_repin,approvals_list,approval_show,approval_request_changes,usage"
+	want := "hub_status,inbox,next,team,workflows_list,triggers_list,trigger_run,task_submit,task_list,task_status,task_result,task_answer,task_report,task_diff,task_logs,task_wait,task_resubmit,task_repin,approvals_list,approval_show,approval_request_changes,usage"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v", got)
 	}
@@ -551,5 +557,49 @@ func TestOperatorRequestChangesByTask(t *testing.T) {
 		if r := f.call(t, "approval_request_changes", args); !r.IsError {
 			t.Errorf("%s accepted: %+v", name, r)
 		}
+	}
+}
+
+func TestOperatorTaskDiff(t *testing.T) {
+	f := newOperatorFixture(t)
+	type part struct {
+		Step, Patch string
+		Size        int
+		NextOffset  int `json:"next_offset"`
+	}
+	read := func(args string) part {
+		t.Helper()
+		var got part
+		if r := f.call(t, "task_diff", args); r.IsError || json.Unmarshal([]byte(r.Text), &got) != nil {
+			t.Fatalf("task_diff %s = %+v", args, r)
+		}
+		return got
+	}
+	first := read(`{"id":"t_1"}`)
+	if first.Step != "implement" || first.Size != len(fixturePatch) || first.NextOffset != len(first.Patch) || !strings.HasSuffix(first.Patch, "+line\n") {
+		t.Errorf("first part: step %q, size %d, next %d, %d bytes", first.Step, first.Size, first.NextOffset, len(first.Patch))
+	}
+	rest := read(fmt.Sprintf(`{"id":"t_1","offset":%d}`, first.NextOffset))
+	if first.Patch+rest.Patch != fixturePatch || rest.NextOffset != 0 {
+		t.Errorf("the parts do not add up to the patch: %d and %d bytes, next %d", len(first.Patch), len(rest.Patch), rest.NextOffset)
+	}
+	if past := read(`{"id":"t_1","offset":99999999}`); past.Patch != "" || past.NextOffset != 0 {
+		t.Errorf("past the end = %+v", past)
+	}
+	for _, args := range []string{`{}`, `{"id":"t_1","offset":-1}`, `{"id":"t_404"}`} {
+		if r := f.call(t, "task_diff", args); !r.IsError {
+			t.Errorf("task_diff %s = %+v, want an error", args, r)
+		}
+	}
+}
+
+func TestOperatorApprovalShowByTask(t *testing.T) {
+	f := newOperatorFixture(t)
+	if r := f.call(t, "approval_show", `{"id":"t_1"}`); !r.IsError || !strings.Contains(r.Text, "no pending approval") {
+		t.Errorf("without an approval = %+v", r)
+	}
+	f.approvals = `{"approvals":[{"id":"ap1","task_id":"t_1","hash":"H","subject":{"evidence":[{"step":"s","report":"rep"}]},"state":"pending"}]}`
+	if r := f.call(t, "approval_show", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, `"hash":"H"`) || !strings.Contains(r.Text, `"report":"rep"`) {
+		t.Errorf("by task = %+v", r)
 	}
 }

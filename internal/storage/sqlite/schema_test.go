@@ -211,6 +211,20 @@ func TestOpenRefusesUnsupportedVersionUntouched(t *testing.T) {
 	}
 }
 
+func TestOpenNamesTheCopyToGoBackTo(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	createStore(t, path)
+	execRaw(t, path, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion+1))
+	copied := upgradeCopy(path, schemaVersion)
+	if err := os.WriteFile(copied, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(path); err == nil || !strings.Contains(err.Error(), "copy "+copied) {
+		t.Fatalf("open error = %v, want the copy named", err)
+	}
+}
+
 func TestOpenBacksUpBeforeUpgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	createStore(t, path)

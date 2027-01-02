@@ -434,7 +434,12 @@ func (s *Store) prepareSchema(ctx context.Context, path string, steps []string) 
 		return errors.New(errUnsupportedSchema)
 	case version > baselineVersion+len(steps):
 		// A database from a newer build is never modified.
-		return fmt.Errorf(errNewerSchema, version, baselineVersion+len(steps))
+		message := fmt.Sprintf(errNewerSchema, version, baselineVersion+len(steps))
+		copied := upgradeCopy(path, baselineVersion+len(steps))
+		if _, err := os.Lstat(copied); err == nil {
+			message += fmt.Sprintf(errBackupSchema, path, copied)
+		}
+		return errors.New(message)
 	default:
 		if _, err := s.db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
 			return fmt.Errorf("set journal mode: %w", err)
@@ -459,6 +464,11 @@ func (s *Store) createSchema(ctx context.Context) error {
 	})
 }
 
+// upgradeCopy names the copy that an upgrade makes of a database of that version.
+func upgradeCopy(path string, version int) string {
+	return fmt.Sprintf("%s.v%d.bak", path, version)
+}
+
 // migrate applies the steps that take the database at path from version to
 // baselineVersion+len(steps). It first copies the database to
 // path.v<version>.bak; an interrupted upgrade resumes after the last committed
@@ -467,7 +477,7 @@ func migrate(ctx context.Context, db *sql.DB, path string, version int, steps []
 	if version >= baselineVersion+len(steps) {
 		return nil
 	}
-	if err := backup(ctx, db, fmt.Sprintf("%s.v%d.bak", path, version)); err != nil {
+	if err := backup(ctx, db, upgradeCopy(path, version)); err != nil {
 		return fmt.Errorf("back up state store: %w", err)
 	}
 	// foreign_keys cannot change inside a transaction, so the steps share one
