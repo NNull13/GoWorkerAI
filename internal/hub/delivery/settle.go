@@ -77,9 +77,9 @@ func (h *Deliverer) untilStored(id string, write func(context.Context) error) bo
 }
 
 // Settle delivers a succeeding task's workspace, or saves the work of a failed
-// one. It returns the final status and reason, and the hold of an
-// interruption: a failed delivery or evidence capture of this task holds only its project, while an interruption it was
-// given, such as an unverified process termination, holds every project.
+// one. A failed delivery holds the project. Failed-work capture only
+// retains the task, whose workspace stays available for recovery. An incoming
+// interruption such as an uncertain process termination holds every project.
 func (h *Deliverer) Settle(task tasks.Task, project string, status tasks.Status, cause error) (tasks.Status, string, tasks.Delivery, storage.Hold) {
 	workspace := h.Files.Workspace(task.ID)
 	hold := storage.HoldAll
@@ -101,8 +101,8 @@ func (h *Deliverer) Settle(task tasks.Task, project string, status tasks.Status,
 	}
 	if status == tasks.Failed {
 		if err := h.PreserveFailedWork(context.Background(), task, project, workspace); err != nil {
-			status = tasks.Interrupted
-			cause = errors.Join(cause, err)
+			status, hold = tasks.Interrupted, storage.HoldTask
+			cause = errors.Join(fmt.Errorf("%w; partial work is still in the workspace, use goworker recover to save it", err), cause)
 		}
 	}
 	reason := ""

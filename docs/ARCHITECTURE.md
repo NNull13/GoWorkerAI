@@ -141,7 +141,7 @@ Slots and reservations:
 Dispatch:
 
 - The dispatcher claims the oldest eligible task across the ready and queued states.
-- It skips projects at capacity. For queued work it also skips projects held by an unreconciled interrupted task. It excludes any task whose earlier worker is still tearing down.
+- It skips projects at capacity. For queued work it also skips projects that an unreconciled interrupted task holds. It excludes any task whose earlier worker is still tearing down.
 - Approval expiry, quota renewal and terminal workspace sweeps run on ticks while workers are active.
 
 On an orderly shutdown, the dispatcher cancels and joins all workers. Each running task becomes `ready` at the same step, with its workspace kept. A task with a requested cancellation is cancelled instead. See [Recovery and trust](#recovery-and-trust).
@@ -233,8 +233,9 @@ Some cases stop work instead:
 
 - When a process of the old daemon cannot be ended, or its record cannot be read, the hub interrupts the orphaned attempts and pauses dispatch.
 - A process whose termination cannot be verified interrupts its task and pauses dispatch, because it may affect any project.
-- A failed delivery or a failed capture of the work interrupts only that task. It holds only its project: no queued task of that project starts until the task is reconciled. Other projects go on.
-- Every unreconciled interrupted task holds its project. The hold survives a restart and a resume.
+- A failed delivery interrupts only that task. It holds only its project: no queued task of that project starts until the task is reconciled. Other projects go on.
+- A failure to save the partial work of a failed task interrupts only that task and holds no project. Its workspace has the only copy of the work, so it stays, and the task stays in the inbox, until the task is reconciled.
+- Every other unreconciled interrupted task holds its project. A hold survives a restart and a resume.
 - Pending approvals, quota pauses and queued tasks stay durable.
 
 The daemon does not retry an `interrupted` task by itself. An interrupted workspace can stay in place for investigation. The operator reconciles processes and workspaces with `goworker recover` before `goworker resume`.

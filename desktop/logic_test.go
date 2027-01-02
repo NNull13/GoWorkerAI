@@ -566,6 +566,7 @@ assert.equal(state(hidden).notices[0].print, "");
 assert.equal(canRetry({status:"failed", resolves:"t"}), false);
 for (const [item, want] of [
   [{kind:"failure",status:"interrupted",holds:"repo"}, "decisions"],
+  [{kind:"failure",status:"interrupted",retained:true}, "decisions"],
   [{kind:"failure",status:"interrupted"}, "notices"],
   [{kind:"trigger",trigger_id:"mail"}, "notices"],
   [{kind:"delivery",conflicts:["a"]}, "notices"],

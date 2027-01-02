@@ -5,13 +5,17 @@ function heldTasks(hub) {
   return new Map((hub.held ?? []).flatMap((project) => project.tasks.map((id) => [id, project.project])));
 }
 
-// The banner lists the interrupted tasks that wait for a decision. Each holds its project; after a
-// crash the whole hub waits too.
+// The banner lists interrupted tasks that still need a recovery decision.
 function renderRecoveryBanner(snapshot) {
   const banner = $("recovery-banner");
-  const paused = Boolean(snapshot.hub.paused);
   const holds = heldTasks(snapshot.hub);
-  const interrupted = snapshot.tasks.filter((item) => holds.has(item.id));
+  const paused = Boolean(snapshot.hub.paused) && holds.size > 0;
+  // One that is older than the tasks the window has read shows only its ID.
+  const interrupted = [...holds.keys(), ...(snapshot.hub.retained ?? [])]
+    .map((id) => snapshot.tasks.find((item) => item.id === id) ?? { id, workflow: "" });
+  // The daemon says what each one allows: a parallel branch or a conflict resolution cannot be retried.
+  const allowed = new Map((currentInbox?.items ?? []).map((item) => [item.task_id, item.next_actions ?? []]));
+  const allows = (id, action) => Boolean(allowed.get(id)?.includes(`goworker recover ${action} ${id}`));
   const show = interrupted.length > 0;
   banner.hidden = !show;
   if (!show) {
@@ -23,6 +27,7 @@ function renderRecoveryBanner(snapshot) {
   const key = JSON.stringify([
     paused,
     [...holds],
+    interrupted.map(({ id }) => [id, allowed.get(id)]),
     pendingRecoveryConfirm,
     pendingForceConfirm,
     language,
@@ -30,8 +35,9 @@ function renderRecoveryBanner(snapshot) {
   if (key === recoveryKey) return;
   recoveryKey = key;
 
-  for (const [id, textKey] of [["recovery-title", paused ? "recovery.title" : "recovery.held_title"],
-    ["recovery-subtitle", paused ? "recovery.subtitle" : "recovery.held_subtitle"]]) {
+  const title = paused ? "recovery.title" : holds.size ? "recovery.held_title" : "recovery.task_title";
+  const subtitle = paused ? "recovery.subtitle" : holds.size ? "recovery.held_subtitle" : "recovery.task_subtitle";
+  for (const [id, textKey] of [["recovery-title", title], ["recovery-subtitle", subtitle]]) {
     $(id).dataset.i18n = textKey;
     $(id).textContent = t(textKey);
   }
@@ -89,7 +95,9 @@ function renderRecoveryBanner(snapshot) {
       undefined,
       t("recovery.done_retry", { id: item.id })
     );
-    actions.append(retryBtn, keepBtn, discardBtn);
+    for (const [action, button] of [["retry", retryBtn], ["keep", keepBtn], ["discard", discardBtn]]) {
+      if (allows(item.id, action)) actions.append(button);
+    }
     row.append(info, actions);
 
     if (pendingRecoveryConfirm?.id === item.id) {

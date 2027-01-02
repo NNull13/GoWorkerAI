@@ -272,6 +272,12 @@
     return item ? item.kind === "approval" : task.status === "awaiting_approval";
   }
 
+  // needsRecovery is true for an interrupted task that waits for a recovery decision, which marking it
+  // handled does not make: it holds its project, or its workspace has the only copy of its work.
+  function needsRecovery(item) {
+    return !!(item?.holds || item?.retained);
+  }
+
   // neededMoves are the answers to what a task waits for.
   function neededMoves(task, item) {
     if (waitsForApproval(task, item)) {
@@ -284,8 +290,7 @@
     if (item?.kind === "delivery") {
       return { queued: noMove("was_done"), working: item.conflicts?.length ? canMove("resolve") : noMove("no_conflict"), done: canMove("redeliver", true) };
     }
-    // Only the inbox tells whether an interrupted task holds its project, and then marking it handled does not free it.
-    if (task.status === "interrupted" && item?.holds) {
+    if (task.status === "interrupted" && needsRecovery(item)) {
       const again = againMove(task);
       return { queued: noMove("no_return"), working: again.action === "retry" ? canMove("recover") : again.action ? noMove("decide_first") : again, done: canMove("keep", true) };
     }
@@ -3593,12 +3598,12 @@
       .map(({ task_id }) => [resolvedTask(byId.get(task_id), eventsOf(eventsByTask, task_id)), task_id]).filter(([of]) => undelivered.has(of)));
     const repeated = new Set(unresolved.values());
     for (const item of [...(inbox?.items ?? []), ...(inbox?.ready ?? [])]) {
-      if (repeated.has(item.task_id) && !item.holds) continue;
+      if (repeated.has(item.task_id) && !needsRecovery(item)) continue;
       const task = byId.get(item.task_id);
       if (["autonomy_paused", "disk"].includes(item.kind)) continue;
       if (["paused", "budget"].includes(item.kind) && (item.resume_at || task?.resume_at)) continue;
       const kind = inboxAlertKind(item);
-      const decision = !["failed", "interrupted", "trigger", "delivery", "ready"].includes(kind) || (kind === "interrupted" && !!item.holds);
+      const decision = !["failed", "interrupted", "trigger", "delivery", "ready"].includes(kind) || (kind === "interrupted" && needsRecovery(item));
       const id = item.task_id || item.trigger_id;
       const key = item.kind + "/" + id;
       const event = eventsOf(eventsByTask, item.task_id).findLast((entry) => matterEvents.has(entry.kind));
@@ -4426,6 +4431,7 @@
     ["branch_conflict", /^branch_conflict: (?<first>\S+) \([^)]*\) and (?<second>\S+) \([^)]*\) changed (?<files>.+); branch work: (?<works>.+)$/],
     ["branch_blocked", /^the workspace changed since the works started: (?!it has only)(?<files>.+)$/],
     ["branch_submodule", /^the works change the submodule (?<file>.+), which cannot be combined$/],
+    ["partial_work_retained", /^preserve failed workspace: unable to save partial work; partial work is still in the workspace,/],
     ["step", /^step (\S+) failed with exit status -?\d+/],
   ];
 
@@ -4436,6 +4442,7 @@
     for (const [code, pattern] of FAILURES) {
       const match = pattern.exec(head);
       if (!match) continue;
+      if (code === "partial_work_retained") return { code, params: { reason: rest.join("\n") } };
       const why = code === "step" ? rest.join(" ").trim() : "";
       const params = { step: match[1] ?? "", why, ...match.groups };
       // The daemon names each branch and, in brackets, the Git branch that keeps its work.

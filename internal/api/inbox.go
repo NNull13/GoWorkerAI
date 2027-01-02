@@ -44,7 +44,7 @@ func (s *server) inbox(ctx context.Context) (client.Inbox, error) {
 	if err != nil {
 		return client.Inbox{}, err
 	}
-	failures, err := s.failureItems(ctx, list, status.Held)
+	failures, err := s.failureItems(ctx, list, status)
 	if err != nil {
 		return client.Inbox{}, err
 	}
@@ -128,9 +128,9 @@ func (s *server) approvalItems(ctx context.Context) ([]client.InboxItem, error) 
 }
 
 // failureItems lists the failures that nobody handled or replaced, and then the
-// failed deliveries. An interrupted task that holds its project stays listed,
-// even if handled or replaced, until it is reconciled.
-func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []storage.HeldProject) ([]client.InboxItem, error) {
+// failed deliveries. An interrupted task that holds its project or retains
+// unsaved work stays listed, even if handled or replaced, until it is reconciled.
+func (s *server) failureItems(ctx context.Context, list []tasks.Task, status storage.HubStatus) ([]client.InboxItem, error) {
 	wire := make([]client.Task, len(list))
 	for i, task := range list {
 		wire[i] = wireTask(task)
@@ -142,7 +142,7 @@ func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []sto
 		}
 	}
 	holds := map[string]string{}
-	for _, project := range held {
+	for _, project := range status.Held {
 		for _, id := range project.Tasks {
 			holds[id] = project.Project
 		}
@@ -155,9 +155,10 @@ func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []sto
 	for _, task := range list {
 		switch {
 		case task.Status == tasks.Paused, task.Status == tasks.Waiting:
-		case holds[task.ID] != "":
+		case holds[task.ID] != "", slices.Contains(status.Retained, task.ID):
 			item := inboxItem(client.InboxFailure, task)
-			item.Holds, item.NextActions = holds[task.ID], recoverActions(task.ID)
+			item.Holds, item.Retained = holds[task.ID], holds[task.ID] == ""
+			item.NextActions = recoverActions(task.ID)
 			if tasks.IsParallelWorkflow(task.Workflow) {
 				// A branch does not run again on its own.
 				item.NextActions = slices.DeleteFunc(item.NextActions, func(action string) bool { return strings.Contains(action, " retry ") })
@@ -402,7 +403,7 @@ func shellBranch(name string) string {
 }
 
 // recoverActions inspect an unreconciled interrupted task and reconcile it,
-// which releases the hold on its project.
+// which releases any hold on its project.
 func recoverActions(id string) []string {
 	return []string{"goworker recover show " + id, "goworker recover retry " + id, "goworker recover keep " + id, "goworker recover discard " + id}
 }

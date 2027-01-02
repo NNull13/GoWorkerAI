@@ -182,7 +182,7 @@ type failingPartialEventStore struct{ storage.Store }
 
 func (s failingPartialEventStore) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
 	if event.Kind == tasks.PartialWorkSaved {
-		return errors.New("storage failed")
+		return storage.ErrDiskFull
 	}
 	return s.Store.RecordTaskEvent(ctx, id, event)
 }
@@ -190,6 +190,10 @@ func (s failingPartialEventStore) RecordTaskEvent(ctx context.Context, id string
 func TestFailedWorkEventFailureInterrupts(t *testing.T) {
 	ctx := context.Background()
 	db, h, task := hubtest.OpenCapTestTask(t)
+	next, err := db.Submit(ctx, task.Revision, storage.Request{Workflow: task.Workflow, Project: task.Project, Signature: hubtest.Signature})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.Deliverer.Store = failingPartialEventStore{db}
 	h.Deliverer.Workspaces = hubtest.StubWorkspace{Diff: []byte("patch")}
 	workspace := h.Deliverer.Files.Workspace(task.ID)
@@ -203,6 +207,16 @@ func TestFailedWorkEventFailureInterrupts(t *testing.T) {
 	}
 	if _, err := os.Stat(workspace); err != nil {
 		t.Fatal(err)
+	}
+	status, err := db.HubStatus(ctx)
+	if err != nil || status.Paused || len(status.Held) != 0 {
+		t.Fatalf("hub status = %+v, %v", status, err)
+	}
+	if err := db.ResumeRecovery(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := db.Claim(ctx); err != nil || claimed.ID != next.ID {
+		t.Fatalf("next claim = %+v, %v, want %s", claimed, err, next.ID)
 	}
 }
 

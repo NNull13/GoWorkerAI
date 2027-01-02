@@ -71,16 +71,21 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 	return replacement, err
 }
 
-// ResumeRecovery guards dispatch against unresolved interruptions in the same
-// transaction. An interruption that holds only its project does not block it,
-// and its project stays held.
+// Only explicitly task-only interruptions release their project. Older records
+// and interruptions with no hold field retain the existing dispatch protection.
+const taskOnlyInterruption = `EXISTS (
+	SELECT 1 FROM events e WHERE e.task_id = held.id AND e.kind = 'interrupted'
+	AND json_extract(e.data, '$.hold') = '` + string(storage.HoldTask) + `')`
+
+// ResumeRecovery guards dispatch against unresolved hub-wide interruptions
+// in the same transaction. Project holds remain in place.
 func (s *Store) ResumeRecovery(ctx context.Context, force bool) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		var taskNum int64
 		err := tx.QueryRowContext(ctx, `SELECT t.id FROM tasks t INDEXED BY tasks_unreconciled
 			WHERE t.status = 'interrupted' AND t.reconciled_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ? AND json_extract(e.data, '$.hold') = ?)
-			ORDER BY t.id LIMIT 1`, tasks.EventKind(tasks.Interrupted), storage.HoldProject).Scan(&taskNum)
+			AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ? AND json_extract(e.data, '$.hold') IN (?, ?))
+			ORDER BY t.id LIMIT 1`, tasks.EventKind(tasks.Interrupted), storage.HoldProject, storage.HoldTask).Scan(&taskNum)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

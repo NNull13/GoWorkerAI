@@ -349,6 +349,38 @@ func TestEvidenceLimit(t *testing.T) {
 	}
 }
 
+// Git says that the disk is full in one way for its index and in another for
+// its objects.
+func TestEvidenceReportsAFullDisk(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, command, message string
+		want                   bool
+	}{
+		{"index", "read-tree", "fatal: sha1 file 'index.lock' write error. Out of diskspace", true},
+		{"object", "add", "fatal: unable to write loose object file: No space left on device", true},
+		{"another failure", "add", "fatal: unable to write loose object file: Permission denied", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			project, artifacts, bin := repo(t), t.TempDir(), t.TempDir()
+			base := gitIn(t, project, "rev-parse", "HEAD")
+			// run passes "-c core.hooksPath=..." before the command.
+			script := fmt.Sprintf("#!/bin/sh\nif [ \"$3\" = %s ]; then echo %q >&2; exit 128; fi\nexec '%s' \"$@\"\n", tt.command, tt.message, realGit)
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			_, err := New().Evidence(t.Context(), project, project, artifacts, base)
+			if err == nil || !strings.Contains(err.Error(), tt.message) || errors.Is(err, syscall.ENOSPC) != tt.want {
+				t.Fatalf("evidence error = %v, want a full disk: %v", err, tt.want)
+			}
+		})
+	}
+}
+
 // A binary file too large for a patch is named by its content, so each version
 // of it still gives other evidence.
 func TestEvidenceOfALargeBinaryFile(t *testing.T) {

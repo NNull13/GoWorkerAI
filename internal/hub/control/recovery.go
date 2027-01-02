@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
@@ -138,7 +139,17 @@ func (h *Control) RecoverAction(ctx context.Context, id, action string) (Recover
 		if resolution != nil {
 			return RecoveryActionResult{}, storage.Describe(storage.ErrConflict, "task %s resolves a conflict and cannot be retried; recover it with discard or keep, then run goworker resolve %s", id, resolution.Of)
 		}
-		remove = h.saveRetried(context.WithoutCancel(ctx), task)
+		var saveErr error
+		if remove, saveErr = h.saveRetried(context.WithoutCancel(ctx), task); saveErr != nil {
+			status, err := h.Store.HubStatus(ctx)
+			if err != nil {
+				return RecoveryActionResult{}, err
+			}
+			// Reconciling a retained task would take away the only notice of its unsaved work.
+			if slices.Contains(status.Retained, task.ID) {
+				return RecoveryActionResult{}, storage.Describe(delivery.ErrWorkNotSaved, "the work of task %s still cannot be saved, so it was not retried. Nothing was lost: the work is in its workspace. Free up disk space or restore access to its files, then try again. goworker recover show %s inspects it", id, id)
+			}
+		}
 	} else {
 		root, err := h.Catalogs.ProjectRoot(ctx, task)
 		if err != nil {
@@ -165,8 +176,8 @@ func (h *Control) RecoverAction(ctx context.Context, id, action string) (Recover
 // saveRetried saves the changes of an interrupted task that another one is about
 // to replace, as the partial work of a failed task. It returns a function that
 // removes the workspace once the replacement exists. A workspace whose changes
-// cannot be saved stays.
-func (h *Control) saveRetried(ctx context.Context, task tasks.Task) (remove func()) {
+// cannot be saved stays: err says why, and remove only logs it.
+func (h *Control) saveRetried(ctx context.Context, task tasks.Task) (remove func(), err error) {
 	path := h.Files.Workspace(task.ID)
 	stays := func(err error) { log.Printf("task %s: the workspace of the retried task stays: %v", task.ID, err) }
 	root, err := h.Catalogs.ProjectRoot(ctx, task)
@@ -174,13 +185,13 @@ func (h *Control) saveRetried(ctx context.Context, task tasks.Task) (remove func
 		err = h.Deliverer.PreserveFailedWork(ctx, task, root, path)
 	}
 	if err != nil {
-		return func() { stays(err) }
+		return func() { stays(err) }, err
 	}
 	return func() {
 		if err := h.Deliverer.RemoveTaskWorkspace(ctx, task.ID, root); err != nil {
 			stays(err)
 		}
-	}
+	}, nil
 }
 
 // ClearRetriedWorkspaces removes the workspaces that a daemon left when it
@@ -195,7 +206,8 @@ func (h *Control) ClearRetriedWorkspaces(ctx context.Context) {
 		id, _, _ := strings.Cut(entry.Name(), ".")
 		task, _, reconciled, err := h.recoveryTask(ctx, id)
 		if err == nil && reconciled {
-			h.saveRetried(ctx, task)()
+			remove, _ := h.saveRetried(ctx, task) // remove logs a failed save
+			remove()
 		}
 	}
 }

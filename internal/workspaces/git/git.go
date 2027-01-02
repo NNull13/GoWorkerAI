@@ -199,7 +199,7 @@ func (*Workspace) Base(ctx context.Context, project, path, artifacts string) (st
 func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	v, cleanup, err := stage(ctx, project, path, artifacts, base)
+	v, cleanup, err := stage(ctx, project, path, artifacts, base, "LC_ALL=C")
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +486,12 @@ func runTo(ctx context.Context, stdout io.Writer, dir string, env []string, args
 	// Sweep group members (for example background filter children) that outlived git.
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	if err != nil {
-		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.buf.String()))
+		message := strings.TrimSpace(stderr.buf.String())
+		// Git reports a full disk only in its message, in one of these two forms.
+		if strings.Contains(message, "No space left on device") || strings.Contains(message, "Out of diskspace") {
+			err = fmt.Errorf("%w: %w", syscall.ENOSPC, err)
+		}
+		return fmt.Errorf("git %s: %w: %s", args[0], err, message)
 	}
 	return nil
 }

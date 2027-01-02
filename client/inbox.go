@@ -78,6 +78,9 @@ type InboxItem struct {
 	// Holds names the project whose queued tasks wait until this interrupted
 	// task is reconciled.
 	Holds string `json:"holds,omitempty"`
+	// Retained is true while the unsaved work of this interrupted task waits in
+	// its workspace to be reconciled. It holds no project.
+	Retained bool `json:"retained,omitempty"`
 	// NextActions are the exact goworker commands that resolve the item.
 	NextActions []string `json:"next_actions"`
 }

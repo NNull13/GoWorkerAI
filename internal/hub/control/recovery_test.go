@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -134,6 +136,47 @@ func TestRecoveryActions(t *testing.T) {
 				t.Fatalf("resume reconciled: %v", err)
 			}
 		})
+	}
+}
+
+// A retry that cannot save the only copy of the work must not hide the task.
+func TestRetryOfRetainedWorkNeedsItSaved(t *testing.T) {
+	h, task, project, path := runningFixture(t)
+	ctx := t.Context()
+	db := h.Intake.Store
+	if err := db.Interrupt(ctx, task.ID, task.AttemptID, "unable to save partial work", tasks.Delivery{}, storage.HoldTask); err != nil {
+		t.Fatal(err)
+	}
+	// Without the repository of the project, nothing can be captured.
+	repository, moved := filepath.Join(project, ".git"), filepath.Join(project, "moved")
+	if err := os.Rename(repository, moved); err != nil {
+		t.Fatal(err)
+	}
+	// The second id names the same task.
+	for _, id := range []string{task.ID, "t_1"} {
+		if _, err := h.RecoverAction(ctx, id, "retry"); !errors.Is(err, delivery.ErrWorkNotSaved) || !strings.Contains(err.Error(), "Nothing was lost") {
+			t.Fatalf("retry without a saved copy = %v", err)
+		}
+		status, err := db.HubStatus(ctx)
+		if err != nil || !slices.Equal(status.Retained, []string{task.ID}) || status.Queued != 0 {
+			t.Fatalf("hub status = %+v, %v", status, err)
+		}
+		if _, err := os.Stat(filepath.Join(path, "changed")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(moved, repository); err != nil {
+		t.Fatal(err)
+	}
+	result, err := h.RecoverAction(ctx, task.ID, "retry")
+	if err != nil || result.Task.Status != tasks.Queued {
+		t.Fatalf("retry = %+v, %v", result, err)
+	}
+	if patch, err := os.ReadFile(filepath.Join(h.Deliverer.Files.Artifacts, task.ID, statedir.PartialWork)); err != nil || !strings.Contains(string(patch), "+retained") {
+		t.Fatalf("partial work = %q, %v", patch, err)
+	}
+	if status, err := db.HubStatus(ctx); err != nil || len(status.Retained) != 0 {
+		t.Fatalf("hub status after the retry = %+v, %v", status, err)
 	}
 }
 

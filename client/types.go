@@ -500,6 +500,9 @@ type HubStatus struct {
 	// Full lists the projects whose queued tasks wait for a place under the
 	// max_parallel of the project.
 	Full []FullProject `json:"full"`
+	// Retained lists the interrupted tasks whose unsaved work waits in their
+	// workspace to be reconciled. They hold no project.
+	Retained []string `json:"retained,omitempty"`
 	// Disk is set while the disk of the state directory is running out of room.
 	Disk *DiskWarning `json:"disk,omitempty"`
 }

@@ -386,7 +386,7 @@ func TestInboxLeavesOutFailedBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &server{reader: db}
-	items, err := s.failureItems(ctx, list, nil)
+	items, err := s.failureItems(ctx, list, storage.HubStatus{})
 	if err != nil || len(items) != 1 || items[0].TaskID != "t_0001" {
 		t.Errorf("failures = %+v, %v, want only t_0001", items, err)
 	}
@@ -407,5 +407,76 @@ func TestBranchActionsNeverRunItAlone(t *testing.T) {
 	branch.Status = tasks.Failed
 	if got := failureActions(branch); !slices.Equal(got, []string{`goworker handle t_0002 --note "..."`}) {
 		t.Errorf("actions of a failed branch = %q", got)
+	}
+}
+
+// TestRetainedWorkStaysInTheInbox checks that only a recovery decision takes
+// the unsaved work of a task out of the inbox, and that it holds no project.
+func TestRetainedWorkStaysInTheInbox(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		workflow string
+		handle   bool
+		resubmit bool
+		want     []string
+	}{
+		{name: "open", workflow: "test", want: []string{"show", "retry", "keep", "discard"}},
+		{name: "handled", workflow: "test", handle: true, want: []string{"show", "retry", "keep", "discard"}},
+		{name: "resubmitted", workflow: "test", resubmit: true, want: []string{"show", "retry", "keep", "discard"}},
+		{name: "branch", workflow: tasks.ParallelWorkflow("test", "both", "left", "Left"), want: []string{"show", "keep", "discard"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db := openFeedStore(t)
+			handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
+			ctx := t.Context()
+			revision, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := storage.Request{Project: "repo", Workflow: tt.workflow, Signature: testSignature}
+			if _, err := db.Submit(ctx, revision.ID, request); err != nil {
+				t.Fatal(err)
+			}
+			task, err := db.Claim(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Interrupt(ctx, task.ID, task.AttemptID, "preserve failed workspace", tasks.Delivery{}, storage.HoldTask); err != nil {
+				t.Fatal(err)
+			}
+			if tt.handle {
+				if err := db.Handle(ctx, task.ID, "seen"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.resubmit {
+				if _, err := db.Submit(ctx, revision.ID, request); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := make([]string, len(tt.want))
+			for i, action := range tt.want {
+				want[i] = "goworker recover " + action + " " + task.ID
+			}
+			inbox := getFeedJSON[client.Inbox](t, handler, "/inbox")
+			if len(inbox.Items) != 1 || inbox.Items[0].TaskID != task.ID || !inbox.Items[0].Retained || inbox.Items[0].Holds != "" ||
+				!slices.Equal(inbox.Items[0].NextActions, want) {
+				t.Fatalf("inbox = %+v, want %s with %q", inbox, task.ID, want)
+			}
+			if status := getFeedJSON[client.HubStatus](t, handler, "/hub"); len(status.Held) != 0 || !slices.Equal(status.Retained, []string{task.ID}) {
+				t.Fatalf("hub status = %+v", status)
+			}
+			if _, err := db.Reconcile(ctx, task.ID, "discard", nil); err != nil {
+				t.Fatal(err)
+			}
+			if inbox := getFeedJSON[client.Inbox](t, handler, "/inbox"); len(inbox.Items) != 0 {
+				t.Fatalf("inbox after recovery = %+v", inbox)
+			}
+			if status := getFeedJSON[client.HubStatus](t, handler, "/hub"); len(status.Retained) != 0 {
+				t.Fatalf("hub status after recovery = %+v", status)
+			}
+		})
 	}
 }

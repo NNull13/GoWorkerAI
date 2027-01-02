@@ -140,10 +140,10 @@ func eachOrphan(ctx context.Context, tx *sql.Tx, end func(task tasks.Task, attem
 
 // HubStatus reads queue and dispatch state in one SQLite snapshot.
 // ActiveTasks lists slot holders in ascending slot order and is never nil.
-// Held and Full are sorted by project and never nil.
+// Held and Full are sorted by project and never nil. Retained is sorted by task.
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
-	var holders, pause, held, full string
+	var holders, pause, held, full, retained string
 	var autonomy bool
 	var by, reason string
 	err := s.readDB.QueryRowContext(ctx, `SELECT paused,
@@ -153,8 +153,11 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		CASE WHEN paused THEN COALESCE((SELECT data FROM events WHERE kind = 'hub_paused' ORDER BY seq DESC LIMIT 1), '{}') ELSE '{}' END,
 		autonomy_paused, autonomy_by, autonomy_why, start_approval,
 		(SELECT COALESCE(json_group_array(json_object('project', project, 'id', id)), '[]') FROM (
-			SELECT project, id FROM tasks INDEXED BY tasks_unreconciled
-			WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY project, id)),
+			SELECT project, id FROM tasks held INDEXED BY tasks_unreconciled
+			WHERE status = 'interrupted' AND reconciled_at IS NULL AND NOT `+taskOnlyInterruption+` ORDER BY project, id)),
+		(SELECT COALESCE(json_group_array(id), '[]') FROM (
+			SELECT id FROM tasks held INDEXED BY tasks_unreconciled
+			WHERE status = 'interrupted' AND reconciled_at IS NULL AND `+taskOnlyInterruption+` ORDER BY id)),
 		(SELECT COALESCE(json_group_array(json_object('project', project, 'limit', places, 'waiting', waiting, 'id', id, 'status', status)), '[]') FROM (
 			SELECT queue.project, queue.places, queue.waiting, holder.id, holder.status FROM (
 				SELECT t.project, COUNT(*) AS waiting,
@@ -164,7 +167,7 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 			WHERE (SELECT COUNT(*) FROM tasks unfinished WHERE unfinished.project = queue.project AND `+holdsProject+`) >= queue.places
 			ORDER BY queue.project, holder.id))
 		FROM hub_state`, tasks.ReadyPathChosen, tasks.ReadyAnswered).Scan(&status.Paused, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
-		&autonomy, &by, &reason, &status.StartApproval, &held, &full)
+		&autonomy, &by, &reason, &status.StartApproval, &held, &retained, &full)
 	if err != nil {
 		return status, err
 	}
@@ -198,6 +201,13 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		}
 		last := &status.Held[len(status.Held)-1]
 		last.Tasks = append(last.Tasks, formatID(taskPrefix, task.ID))
+	}
+	var retainedIDs []int64
+	if err := json.Unmarshal([]byte(retained), &retainedIDs); err != nil {
+		return status, fmt.Errorf("decode retained tasks: %w", err)
+	}
+	for _, id := range retainedIDs {
+		status.Retained = append(status.Retained, formatID(taskPrefix, id))
 	}
 	status.Full, err = fullProjects(full)
 	return status, err

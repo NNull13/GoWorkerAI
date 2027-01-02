@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/autonomy"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/catalogs"
@@ -166,9 +167,12 @@ func (h *Approvals) approve(ctx context.Context, id, hash, reason string, answer
 	if tree.Project, err = h.Catalogs.ProjectRoot(ctx, task); err != nil {
 		return tasks.Approval{}, err
 	}
-	var baseErr error
+	var snapshot string
+	var baseErr, snapshotErr error
 	tree.Base, baseErr = h.Workspaces.Base(ctx, tree.Project, tree.Path, tree.Artifacts)
-	snapshotMatches := baseErr == nil && tree.Matches(ctx, subject.Snapshot)
+	if baseErr == nil {
+		snapshot, _, snapshotErr = tree.Snapshot(ctx)
+	}
 
 	// Keep publication out of the policy check and decision transaction.
 	// Workspace I/O finishes first, but a changed policy still takes precedence.
@@ -199,10 +203,14 @@ func (h *Approvals) approve(ctx context.Context, id, hash, reason string, answer
 		h.Notify.Signal()
 		return tasks.Approval{}, &fault.Error{Kind: fault.PolicyChanged, Err: errors.New("approval superseded because authority changed")}
 	}
+	// Evidence that a full disk kept from being read did not change.
+	if err := errors.Join(baseErr, snapshotErr); errors.Is(err, syscall.ENOSPC) {
+		return tasks.Approval{}, fmt.Errorf("capture approval evidence: %w: %w", storage.ErrDiskFull, err)
+	}
 	if baseErr != nil {
 		return tasks.Approval{}, baseErr
 	}
-	if !snapshotMatches {
+	if snapshotErr != nil || snapshot != subject.Snapshot {
 		if err := h.Store.Supersede(ctx, id, item.Hash); err != nil {
 			return tasks.Approval{}, err
 		}

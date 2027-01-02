@@ -156,6 +156,7 @@ Press **I**, select the bell or choose **Notifications** in search from any tab.
 - **Later** brings the item back in one hour, four hours or tomorrow morning, within 24 hours. A changed item comes back sooner.
 - **Dismiss** hides a notice only in this browser. Use **Undo** within ten seconds or **Show again** in History. Only ready work has **Dismiss all**. The Tasks board still shows the work.
 - **Mark handled** saves a note for everyone and closes the item in the daemon’s inbox. Ready work stays on its branch. An interrupted task that holds its project still needs a recovery decision.
+- When a failed task's partial work could not be saved, the recovery banner lets you keep it on a branch, retry, or discard it. Retry first saves the work, and starts nothing if it cannot. It is not offered for a parallel branch or a task that resolves a conflict. The project can keep running while you decide.
 - If a delivery has conflicts, **Send back to the team** opens the task that will resolve them. The two tasks link to each other. You can also retry delivery from the original task.
 
 History shows up to 50 recent dismissals and closures from the last seven days. It is local to the browser. Open **Full record** for the task itself. The window keeps an item visible when it lacks the event or approval details needed to recognize it.
