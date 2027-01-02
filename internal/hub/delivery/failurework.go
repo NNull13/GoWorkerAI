@@ -38,7 +38,11 @@ func (h *Deliverer) saveFailedWork(ctx context.Context, task tasks.Task, project
 	if err != nil {
 		return err
 	}
-	diff, err := h.Workspaces.Evidence(ctx, project, workspace, artifacts, base)
+	work := h.Workspaces.Evidence
+	if ws, ok := h.Workspaces.(recoverer); ok {
+		work = ws.PartialWork
+	}
+	diff, err := work(ctx, project, workspace, artifacts, base)
 	if errors.Is(err, workspaces.ErrTooLarge) || err == nil && patch.OmitsBinary(diff) {
 		return h.branchFailedWork(ctx, task, project, workspace, artifacts)
 	}
@@ -83,8 +87,10 @@ func (h *Deliverer) saveFailedWork(ctx context.Context, task tasks.Task, project
 	return h.Store.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.PartialWorkSaved, Data: data})
 }
 
-// recoverer is a workspace adapter that keeps the content of a workspace on a branch.
+// recoverer is a workspace adapter that keeps the work of a failed task, without
+// what a read-only step wrote, as a patch or on a branch.
 type recoverer interface {
+	PartialWork(ctx context.Context, project, path, artifacts, base string) ([]byte, error)
 	RecoverCommit(ctx context.Context, project, path, artifacts, branch string) (name, commit string, err error)
 }
 

@@ -207,8 +207,14 @@ func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base s
 		return nil, err
 	}
 	defer cleanup()
+	return v.patch(ctx, "--cached", base)
+}
+
+// patch returns the diff that revs select, in the format of Evidence.
+func (v view) patch(ctx context.Context, revs ...string) ([]byte, error) {
 	patch := func(binary string) ([]byte, error) {
-		return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", binary, base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
+		args := append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", binary}, revs...)
+		return v.run(ctx, append(args, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")...)
 	}
 	diff, err := patch("--binary")
 	if errors.Is(err, workspaces.ErrTooLarge) {
@@ -282,7 +288,8 @@ func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, b
 }
 
 // RecoverCommit records the current workspace content on a new branch, also
-// when nothing changed.
+// when nothing changed. Like PartialWork, it leaves out what a read-only step
+// may have written.
 func (w *Workspace) RecoverCommit(ctx context.Context, project, path, artifacts, branch string) (name, commit string, err error) {
 	base, err := w.Base(ctx, project, path, artifacts)
 	if err != nil {
@@ -290,7 +297,10 @@ func (w *Workspace) RecoverCommit(ctx context.Context, project, path, artifacts,
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	tree, _, err := writeTree(ctx, project, path, artifacts, base)
+	tree, _, err := readOnlyTree(artifacts)
+	if err == nil && tree == "" {
+		tree, _, err = writeTree(ctx, project, path, artifacts, base)
+	}
 	if err != nil {
 		return "", "", err
 	}

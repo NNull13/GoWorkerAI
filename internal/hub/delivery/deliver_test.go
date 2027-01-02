@@ -87,7 +87,7 @@ func (f *deliverFixture) publish(t *testing.T, project, rails string) {
 		approval = `,{"id":"ok","type":"approval","of":["write"]}`
 	}
 	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","rails":{%s},"projects":{"repo":{"root":%q%s%s}},
-		"profiles":{"agent":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":256}},"steps":[{"id":"write","type":"agent","profile":"agent"}%s]}}}`,
+		"profiles":{"agent":{"adapter":"fake","access":"edit"}},"workflows":{"demo":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":256}},"steps":[{"id":"write","type":"agent","profile":"agent","allow_empty":true}%s]}}}`,
 		rails, f.root, check, project, approval)
 	expect := "none"
 	if active, err := f.Intake.Store.Active(t.Context()); err == nil {

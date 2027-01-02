@@ -46,6 +46,9 @@ type StepRun struct {
 func (s *StepRun) Run(ctx context.Context) (workflows.StepEvidence, error) {
 	switch s.Step.Kind {
 	case workflows.StepAgent:
+		if s.Cfg.Profiles[s.Step.Profile].Access == workflows.AccessReadOnly {
+			return s.runReadOnly(ctx)
+		}
 		return s.runAgent(ctx)
 	case workflows.StepCheck:
 		return s.runCheck(ctx)
@@ -54,6 +57,27 @@ func (s *StepRun) Run(ctx context.Context) (workflows.StepEvidence, error) {
 	default:
 		return workflows.StepEvidence{}, fmt.Errorf("unsupported step type %q", s.Step.Kind)
 	}
+}
+
+// runReadOnly is runAgent for a step that must leave the workspace as it was.
+func (s *StepRun) runReadOnly(ctx context.Context) (workflows.StepEvidence, error) {
+	if ws, ok := s.Tree.Workspaces.(readOnlyWorkspace); ok {
+		if err := ws.BeginReadOnly(ctx, s.Tree.Project, s.Tree.Path, s.Tree.Artifacts, s.Tree.Base, s.Step.ID); err != nil {
+			return workflows.StepEvidence{}, fmt.Errorf("record the workspace before step %s: %w", s.Step.ID, err)
+		}
+	}
+	data, err := s.runAgent(ctx)
+	if errors.Is(err, agents.ErrUncertain) || ctx.Err() != nil {
+		// The record stays for the next attempt or for the recovery of the task.
+		if err == nil {
+			err = context.Cause(ctx)
+		}
+		return workflows.StepEvidence{}, err
+	}
+	if changed := s.checkReadOnly(ctx, s.Stream.Index); changed != nil {
+		return workflows.StepEvidence{}, changed
+	}
+	return data, err
 }
 
 // profile returns the profile of the step, on the adapter and model that were

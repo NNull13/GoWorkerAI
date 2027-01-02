@@ -155,6 +155,8 @@ The operator token stops a process from performing operator actions just because
 
 Real isolation needs a sandbox that denies agents access to the state directory, or agents that run as a different OS user. The daemon's own `isolation` setting supports only `none`. Provider sandboxes apply according to the adapter. Keep profiles that can run arbitrary commands to trusted, supervised work, and keep coordinator profiles at `access: read_only`.
 
+After each agent step with read-only access, GoWorkerAI compares the Git tree of the workspace with the one from before the step: if they differ, the task fails with `read_only_changed` and the names of the files, delivers nothing, and saves only the work of the earlier steps. This check does not cover files that Git ignores or the inside of submodules and nested repositories.
+
 ## Reporting
 
 See [Contributing](CONTRIBUTING.md#reporting-security-issues).

@@ -365,10 +365,11 @@ func (s *Step) flush(ctx context.Context) {
 	s.Attempt.persist(ctx, s.ID, events)
 }
 
-// Stable reason codes for an edit step that must not reach approval.
+// Stable reason codes for an agent step that must not reach approval.
 const (
-	ReasonNoChanges  = "no_changes"
-	ReasonIncomplete = "incomplete"
+	ReasonNoChanges       = "no_changes"
+	ReasonIncomplete      = "incomplete"
+	ReasonReadOnlyChanged = "read_only_changed"
 )
 
 // ReasonEventsLost marks the notice that events are missing from the log of a task.
@@ -378,6 +379,8 @@ const ReasonEventsLost = "events_lost"
 func (a *Attempt) RecordReason(ctx context.Context, stepID string, index int, reason string) {
 	payload := Payload{AttemptID: a.Task.AttemptID, StepID: stepID, Reason: reason}
 	switch reason {
+	case ReasonReadOnlyChanged:
+		payload.Text = "the read-only agent changed files"
 	case ReasonNoChanges:
 		payload.Text = "the agent made no changes"
 	default:

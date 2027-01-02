@@ -529,7 +529,7 @@ func writerConfig(root string, steps int) string {
 	for i := range list {
 		list[i] = fmt.Sprintf(`{"id":"write-%d","type":"agent","profile":"agent"}`, i+1)
 	}
-	return fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},"profiles":{"agent":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"steps":[%s]}}}`,
+	return fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},"profiles":{"agent":{"adapter":"fake","access":"edit"}},"workflows":{"demo":{"projects":["repo"],"steps":[%s]}}}`,
 		root, strings.Join(list, ","))
 }
 
@@ -618,7 +618,7 @@ func TestParallelWorkersIsolateAttemptsAndDeliverSameRepository(t *testing.T) {
     {"name":"review","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false},
     {"name":"task.submit","kind":"hub","workflows":["followup"]}
   ],
-  "profiles":{"writer":{"adapter":"fake","tools":["read","task.submit"]},"reviewer":{"adapter":"fake","tools":["review"]}},
+  "profiles":{"writer":{"adapter":"fake","access":"edit","tools":["read","task.submit"]},"reviewer":{"adapter":"fake","tools":["review"]}},
   "workflows":{"demo":{"projects":["repo","other"],"steps":[
     {"id":"write","type":"agent","profile":"writer"},{"id":"review","type":"agent","profile":"reviewer"}
   ]},"followup":{"projects":["repo","other"],"steps":[
@@ -773,7 +773,7 @@ func TestParallelDeliveryOnCollisionOrCleanupFailure(t *testing.T) {
 					}), nil
 				},
 			})
-			config := fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},"profiles":{"agent":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"write","type":"agent","profile":"agent"}]}}}`, root)
+			config := fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},"profiles":{"agent":{"adapter":"fake","access":"edit"}},"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"write","type":"agent","profile":"agent"}]}}}`, root)
 			if _, err := h.Publish(t.Context(), []byte(config), "none", false); err != nil {
 				t.Fatal(err)
 			}

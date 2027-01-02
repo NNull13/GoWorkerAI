@@ -773,3 +773,151 @@ func receiveReplyMail(t *testing.T, conn net.Conn, body chan<- string) {
 		}
 	}
 }
+
+func TestReadOnlyAgentWorkspace(t *testing.T) {
+	const (
+		implement = `{"id":"implement","type":"agent","profile":"writer"},`
+		review    = `{"id":"review","type":"agent","profile":"reader"}`
+		parallel  = `{"id":"parallel","type":"parallel","on_failure":"continue","branches":[
+			{"name":"reader","steps":[` + review + `]},
+			{"name":"peer","steps":[{"id":"follow-up","type":"agent","profile":"reader","prompt":"Follow-up."}]}]}`
+	)
+	for _, tt := range []struct {
+		name, steps                      string
+		write, ignored, parallel, resume bool
+		want                             tasks.Status
+	}{
+		{name: "single step writes", steps: review, write: true, want: tasks.Failed},
+		{name: "reviewer writes", steps: implement + review, write: true, want: tasks.Failed},
+		{name: "reviewer does not write", steps: implement + review, want: tasks.Succeeded},
+		{name: "reviewer writes only ignored files", steps: implement + review, ignored: true, want: tasks.Succeeded},
+		{name: "parallel reviewer writes", steps: implement + parallel, write: true, parallel: true, want: tasks.Succeeded},
+		{name: "resuming a cut reader", steps: review, resume: true, want: tasks.Failed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			project := hubtest.ParallelRepo(t)
+			write := func(dir, file, content string) error {
+				return os.WriteFile(filepath.Join(dir, file), []byte(content+"\n"), 0o600)
+			}
+			if err := write(project, ".gitignore", "ignored"); err != nil {
+				t.Fatal(err)
+			}
+			if err := write(project, "tracked", "base"); err != nil {
+				t.Fatal(err)
+			}
+			hubtest.RecoveryGit(t, project, "add", ".")
+			hubtest.RecoveryGit(t, project, "commit", "-qm", "seed")
+			config := fmt.Appendf(nil, `{
+				"apiVersion":"goworker/v1","max_slots":3,
+				"projects":{"repo":{"root":%q,"max_parallel":3}},
+				"profiles":{"reader":{"adapter":"fake","access":"read_only"},"writer":{"adapter":"fake","access":"edit"}},
+				"workflows":{"demo":{"projects":["repo"],"steps":[%s]}}}`, project, tt.steps)
+			db, ws := hubtest.OpenStore(t), gitws.New()
+			h := hub.New(hub.Deps{Store: db, Workspace: ws, Specs: hubtest.Adapters(), StateDir: t.TempDir(),
+				NewAgent: func(string, agents.Options) (agents.Agent, error) {
+					return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+						var err error
+						switch {
+						case tt.resume:
+							t.Error("the interrupted reader must be checked before relaunch")
+						case step.Access == "edit":
+							err = errors.Join(write(step.Workspace, "tracked", "implemented"), write(step.Workspace, "added", "prior work"))
+						case tt.write && !strings.Contains(step.Prompt, "Follow-up."):
+							err = errors.Join(os.Remove(filepath.Join(step.Workspace, "tracked")), write(step.Workspace, "intrusion", "review edit"))
+							if tt.steps == implement+review {
+								err = errors.Join(err, write(step.Workspace, "added", "overwritten"))
+							}
+						case tt.ignored:
+							err = write(step.Workspace, "ignored", "cache")
+						}
+						if err != nil {
+							return agents.Result{}, err
+						}
+						return fake.New(fake.Config{Message: "done"}).Run(ctx, step, sink)
+					}), nil
+				}})
+			if _, err := h.Publish(ctx, config, "none", true); err != nil {
+				t.Fatal(err)
+			}
+			task, _, err := h.Submit(ctx, storage.Request{Workflow: "demo", Project: "repo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			artifacts := h.Runner.Files.TaskArtifacts(task.ID)
+			if tt.resume {
+				// Recover an orphan whose daemon stopped before it recorded the step's outcome.
+				if _, err := db.Claim(ctx); err != nil {
+					t.Fatal(err)
+				}
+				path := h.Runner.Files.Workspace(task.ID)
+				if _, err := ws.Ensure(ctx, project, path, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				base, err := ws.Base(ctx, project, path, artifacts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ws.BeginReadOnly(ctx, project, path, artifacts, base, "review"); err != nil {
+					t.Fatal(err)
+				}
+				if err := write(path, "intrusion", "review edit"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hubtest.StartHub(t, h)
+			result := hubtest.WaitForStatus(t, db, task.ID, tt.want)
+			if tt.parallel {
+				for _, id := range hubtest.SentChildren(t, db, task.ID, 2) {
+					child, err := db.Get(ctx, id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if name, _ := child.Branch(); name == "reader" {
+						assertReadOnlyFailure(t, child, "intrusion", "tracked")
+					}
+				}
+			}
+			if tt.want == tasks.Succeeded {
+				if result.Delivery == nil {
+					t.Fatal("missing writer delivery")
+				}
+				paths := hubtest.RecoveryGit(t, project, "ls-tree", "--name-only", result.Delivery.Commit)
+				if paths != ".gitignore\nadded\ntracked" {
+					t.Fatalf("delivered paths = %q", paths)
+				}
+				if got := hubtest.RecoveryGit(t, project, "show", result.Delivery.Commit+":tracked"); got != "implemented" {
+					t.Fatalf("delivered content = %q", got)
+				}
+				return
+			}
+			assertReadOnlyFailure(t, result, "intrusion")
+			if tt.write {
+				assertReadOnlyFailure(t, result, "tracked")
+			}
+			patch, err := os.ReadFile(filepath.Join(artifacts, "partial-work.diff"))
+			if tt.steps == review {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unexpected partial work %q, error = %v", patch, err)
+				}
+			} else if err != nil || !strings.Contains(string(patch), "+implemented") ||
+				!strings.Contains(string(patch), "+prior work") || strings.Contains(string(patch), "overwritten") ||
+				strings.Contains(string(patch), "intrusion") {
+				t.Fatalf("partial work = %q, error = %v", patch, err)
+			}
+		})
+	}
+}
+
+func assertReadOnlyFailure(t *testing.T, task tasks.Task, files ...string) {
+	t.Helper()
+	if task.Status != tasks.Failed || task.Delivery != nil || !strings.HasPrefix(task.Reason, "read_only_changed: step review ") {
+		t.Fatalf("status = %s, delivery = %v, reason = %q", task.Status, task.Delivery, task.Reason)
+	}
+	for _, file := range files {
+		if !strings.Contains(task.Reason, fmt.Sprintf("%q", file)) {
+			t.Errorf("reason %q is missing %q", task.Reason, file)
+		}
+	}
+}

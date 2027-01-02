@@ -97,6 +97,10 @@ func (r *TaskRun) prepare(ctx context.Context) error {
 	if created && (r.task.Step > 0 || r.revision != nil) {
 		return delivery.ErrWorkspaceGone
 	}
+	// An earlier attempt may have stopped during a read-only step.
+	if err := r.checkReadOnly(ctx, r.task.Step); err != nil {
+		return err
+	}
 	if past.approved != nil && (!r.Tree.Matches(ctx, past.approved.Snapshot) || past.approved.Policy != r.policy) {
 		return errors.New("approved workspace or authority changed")
 	}

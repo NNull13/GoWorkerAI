@@ -4406,6 +4406,7 @@
   const FAILURES = [
     ["rails_left_nothing", /^no_changes: nothing is left without what the rails block; step ([^;\s]+)/],
     ["no_changes", /^no_changes: .*?; step ([^;\s]+)/],
+    ["read_only_changed", /^read_only_changed: step (\S+) changed files with read-only access: (?<files>.+)$/],
     ["nothing_to_deliver", /^no changes to deliver$/],
     ["changed_after_review", /^workspace changed after the last reviewed step/],
     ["incomplete", /^incomplete: step (\S+) is still incomplete/],
