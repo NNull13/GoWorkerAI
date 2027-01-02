@@ -2,7 +2,22 @@
 
 The window shows and controls the daemon. It has no state of its own: what you do here, the `goworker` command does too.
 
-## Run it
+## Install it
+
+The [README](../README.md#install) has the downloads. Each one brings the window and the `goworker` command:
+
+| Download | Where `goworker` is |
+| --- | --- |
+| Mac | `/Applications/GoWorkerAI.app/Contents/MacOS/goworker` |
+| `.deb` | On your `PATH` |
+| AppImage | `bin/goworker` in the [state directory](#the-daemon-behind-it), after you open the window once |
+
+- **Update.** When no task is running, run `goworker stop`, install the new version over the old one and open it. Without the stop, the daemon of the old version goes on. If you use `goworker service install`, run it again instead.
+- **Mac.** The app is not notarized. The first time, allow it in **System Settings > Privacy & Security**, or run `xattr -dr com.apple.quarantine /Applications/GoWorkerAI.app`.
+- **AppImage.** It brings WebKit and GTK with it and takes the graphics, the fonts, `bubblewrap` and `xdg-dbus-proxy` from the system. It needs glibc 2.39 or later. On Ubuntu and Debian use the `.deb`: recent versions of Ubuntu do not let an AppImage start the sandbox of WebKit, and the window says so.
+- **`.deb`.** It installs an AppArmor profile that lets the window start that sandbox.
+
+## Run it from source
 
 From the repository root:
 
@@ -22,7 +37,7 @@ The script checks what is missing, builds the window and the `goworker` command 
 
 The window uses the state directory in `GOWORKER_STATE_DIR`, or the default one. The default is `~/Library/Application Support/goworker` on macOS and `~/.config/goworker` on Linux.
 
-If no daemon answers there, the window starts one. It uses the `goworker` beside it, or else the one on your `PATH`. That daemon goes on working when you close the window. It writes to `logs/daemon.log` in the state directory. `goworker stop` stops it when no task is running.
+If no daemon answers there, the window starts one. It uses the `goworker` beside it, or else the one on your `PATH`. From an AppImage, or from a Mac app that is not in Applications yet, it first copies that `goworker` to `bin` in the state directory, because the original goes away with the window. That daemon goes on working when you close the window. It writes to `logs/daemon.log` in the state directory. `goworker stop` stops it when no task is running.
 
 The window starts the daemon with the `PATH` of your login shell, so the daemon finds the same agent CLIs as your terminal. This matters most when you open the window from Finder.
 
@@ -32,7 +47,7 @@ If the daemon does not answer, the window says why, shows the command to run, an
 
 With no configuration published, choose one or more folders inside Git repositories with at least one commit. Review the detected commands for installing dependencies and running tests. Choose **Continue without a project** if you do not have a repository yet. Then choose how to start.
 
-- **Sample team** starts with a coordinator, implementer, designer and reviewer. The window prefers installed providers with a confirmed sign-in, then installed providers whose sign-in could not be checked. If no tool is ready, you can try the simulated agent, which leaves your files untouched. Change the members or providers before you start. Keep `implement` and choose which other workflows to include. The choices include Design, Review a pull request, Write tests, Split a task when there is a reviewer to divide it, and Split a big goal when the coordinator can launch tasks. Tests run only in projects with a test command. Approvals expire after 24 hours.
+- **Sample team** starts with a coordinator, implementer, designer and reviewer. The window prefers installed providers with a confirmed sign-in, then installed providers whose sign-in could not be checked. For a tool that is missing or signed out, it shows the command to paste in the terminal; then choose **Check again**. If no tool is ready, you can try the simulated agent, which leaves your files untouched. Change the members or providers before you start. Keep `implement` and choose which other workflows to include. The choices include Design, Review a pull request, Write tests, Split a task when there is a reviewer to divide it, and Split a big goal when the coordinator can launch tasks. Tests run only in projects with a test command. Approvals expire after 24 hours.
 - **Empty** opens **Team** with any projects you selected. Add members, workflows and projects in any order. A new implementer, designer or reviewer can bring the workflow of its role, and **New workflow** in **Workflows** starts from a template, which includes a check step only when a project has a test command. While nobody on the team can launch tasks, **New task** goes straight to a workflow. If the team has a coordinator, the editor of a workflow that ends with your approval then shows **Let NAME launch this workflow**, ticked. Leave it ticked and the same publication lets the coordinator launch it, after you confirm the new permission. Untick it and nothing is granted. Once the team launches tasks, every workflow that its coordinator can launch shows the box: ticked when it is allowed already, and unticked when it is not. Tick it or untick it and publish to change that. The box is not there when the coordinator does a step of that workflow.
 
 **Choose folders…** opens the dialog of the system. Where there is none, as when the page is open in a browser, the page lists the folders of the computer where GoWorkerAI runs, starting at the home folder of its user. Tick the Git repositories to use. Hidden folders are not listed; type their path.
@@ -135,18 +150,18 @@ While the window is open or minimized, it notifies when a task needs approval, f
 
 On macOS, they need the application bundle and your permission. On Linux, they need a desktop notification service.
 
-## Application bundle
+## Build the installers
 
 ```sh
-desktop/package-macos.sh
-open dist/macos/GoWorkerAI.app
+DMG=1 ARCHS="arm64 amd64" desktop/package-macos.sh    # on a Mac: dist/macos
+desktop/package-linux.sh                              # on Linux: dist/linux
 ```
 
-This builds `GoWorkerAI.app` for your architecture, with the `goworker` command inside. The app is signed ad hoc and is not notarized. An optional argument names another output directory.
+- `package-macos.sh` builds `GoWorkerAI.app`, signed ad hoc. Without `ARCHS` it is only for your architecture, and without `DMG=1` there is no disk image. `CODESIGN_IDENTITY` signs the app with a certificate from your keychain.
+- `package-linux.sh` builds the `.deb` and the AppImage for the architecture and the glibc of that computer, and says what it needs.
+- An optional argument names another output directory. `VERSION` sets the version. It must be `N`, `N.N` or `N.N.N`. The default is the latest `v*` tag, or `0.0.0`.
 
-- On another Mac, Gatekeeper blocks the app until you allow it in **System Settings > Privacy & Security** or run `xattr -dr com.apple.quarantine GoWorkerAI.app`.
-- `VERSION` sets the version. It must be `N`, `N.N` or `N.N.N`. The default is the latest `v*` tag, or `0.0.0`.
-- `CODESIGN_IDENTITY` signs the app with a certificate from your keychain.
+GitHub builds all of them for each version and installs each one on a clean system first. [Contributing](../docs/CONTRIBUTING.md#installers) says how to try them before a release.
 
 ## Development
 

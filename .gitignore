@@ -30,8 +30,9 @@ go.work.sum
 # Local development plans, agent handoffs, and audit notes
 /.dev/
 
-# GoReleaser output
+# GoReleaser output, and the installers that it publishes with it
 /dist/
+/installers/
 
 # IDE and OS files
 .idea/

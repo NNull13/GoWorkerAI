@@ -1,0 +1,29 @@
+#!/bin/sh
+# Starts the window from its AppImage. WebKit looks for its helper programs from
+# the current directory, which has to be usr/lib of the image.
+set -e
+
+APPDIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export APPDIR
+export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas"
+export WEBKIT_INJECTED_BUNDLE_PATH="$APPDIR/usr/lib/webkitgtk-6.0/injected-bundle/"
+# The sandbox of WebKit sees only the directories of the system and those that a
+# few variables name. This one has no effect on the programs of the system, as
+# LD_LIBRARY_PATH would have.
+export GST_PRESET_PATH="$APPDIR/usr"
+# The runtime sets it, and zsh gives its value to every program it starts.
+unset ARGV0
+
+# WebKit ends the window without a word when its sandbox cannot start.
+if ! bwrap --unshare-user --ro-bind / / true 2>/dev/null || ! command -v xdg-dbus-proxy >/dev/null 2>&1; then
+	message="GoWorkerAI cannot open its window here. On Ubuntu, Debian and systems based on them, install the .deb instead of the AppImage. On other systems, install the packages bubblewrap and xdg-dbus-proxy."
+	echo "$message" >&2
+	zenity --error --title=GoWorkerAI --text="$message" 2>/dev/null ||
+		kdialog --title GoWorkerAI --error "$message" 2>/dev/null ||
+		notify-send GoWorkerAI "$message" 2>/dev/null || true
+	exit 1
+fi
+
+cd "$APPDIR/usr/lib"
+exec "$APPDIR/usr/bin/goworkerai-desktop" "$@"

@@ -16,6 +16,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What people will download, built from what is about to reach master, to try it
+  # before the release.
+  installers:
+    uses: ./.github/workflows/installers.yml
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 45

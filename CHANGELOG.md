@@ -13,6 +13,9 @@
 - **Claude Code follows the rules of your project.** Agents on Claude Code get the `CLAUDE.md` of the project, or its `AGENTS.md`, with the files that it imports. The options that keep the hooks of a repository off had also left these rules out; the hooks stay off. The rules come from the commit where the task starts, so a pull request under review cannot change them. See [Claude Code](docs/CONFIGURATION.md#claude-code).
 - **Dependencies reviewed.** The YAML reader moves to its maintained successor, `go.yaml.in/yaml/v3`; the previous one is archived. SQLite runs again with the exact `modernc.org/libc` version that it is validated with. The window uses Wails 3.2.0.
 - **Codex and Antigravity follow the same rules.** They now get the `CLAUDE.md` of the project too, or its `AGENTS.md`, when a conversation starts. Files that an agent already reads by itself are not repeated.
+- **Install it with a download.** A `.dmg` for Mac, and a `.deb` or an AppImage for Linux, on Intel, AMD and ARM: no terminal, Go or compiler. The Mac app is not notarized yet, so macOS asks you to allow it once. See [Install](README.md#install).
+- **One line for servers.** `install.sh` finds out the system, checks the download and installs or updates `goworker` without an administrator.
+- **Help with what is missing.** On the first start, each agent tool that is not installed shows the command of its maker, with a button to copy it. Without Git, the window says so instead of refusing the folder.
 
 ### Fixed
 

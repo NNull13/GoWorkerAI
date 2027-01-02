@@ -1,9 +1,13 @@
 #!/bin/sh
-# Builds GoWorkerAI.app, with the goworker CLI inside, and checks it.
+# Builds GoWorkerAI.app, with the goworker CLI inside, and checks it. With DMG=1
+# it also writes GoWorkerAI-mac.dmg, which a person opens to install the app.
 #
 # usage: desktop/package-macos.sh [output-dir]    (default: dist/macos)
 #
 # Optional environment:
+#   DMG                       1 to write the disk image
+#   ARCHS                     what it runs on: arm64, amd64 or "arm64 amd64";
+#                             default: this machine
 #   VERSION                   N, N.N, or N.N.N; default: the latest v* tag, or 0.0.0
 #   CODESIGN_IDENTITY         signing identity; default: - (ad-hoc)
 #   MACOSX_DEPLOYMENT_TARGET  oldest macOS supported; default: 13.0
@@ -16,7 +20,7 @@ die() {
 
 [ "$#" -le 1 ] || die "usage: package-macos.sh [output-dir]"
 [ "$(uname -s)" = Darwin ] || die "this script runs on macOS only"
-for tool in go git codesign plutil lipo otool; do
+for tool in go git codesign plutil lipo otool sips iconutil hdiutil; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool not found; install Go and the Xcode Command Line Tools"
 done
 
@@ -40,12 +44,16 @@ export MACOSX_DEPLOYMENT_TARGET="$target"
 export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$target"
 export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$target"
 export GOOS=darwin
-goarch=$(go env GOARCH)
-case $goarch in
-arm64) machine=arm64 ;;
-amd64) machine=x86_64 ;;
-*) die "unsupported GOARCH '$goarch'" ;;
-esac
+archs=${ARCHS:-$(go env GOARCH)}
+machines=
+for arch in $archs; do
+	case $arch in
+	arm64) machines="$machines arm64" ;;
+	amd64) machines="$machines x86_64" ;;
+	*) die "unsupported architecture '$arch'" ;;
+	esac
+done
+[ -n "$machines" ] || die "ARCHS names no architecture"
 
 out=${1:-$root/dist/macos}
 mkdir -p -- "$out" || die "cannot create output directory '$out'"
@@ -62,12 +70,29 @@ trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 bundle=$stage/GoWorkerAI.app
 macos=$bundle/Contents/MacOS
-mkdir -p "$macos"
+resources=$bundle/Contents/Resources
+mkdir -p "$macos" "$resources"
 
-echo "package-macos: building $version ($build) for darwin/$goarch"
-CGO_ENABLED=1 go -C "$desktop" build -tags production -trimpath -ldflags '-s -w' -o "$macos/goworkerai-desktop" .
-# The app starts the daemon from the goworker next to its own executable.
-CGO_ENABLED=0 go -C "$root" build -trimpath -ldflags '-s -w' -o "$macos/goworker" ./cmd/goworker
+for arch in $archs; do
+	echo "package-macos: building $version ($build) for darwin/$arch"
+	GOARCH=$arch CGO_ENABLED=1 go -C "$desktop" build -tags production -trimpath -ldflags '-s -w' -o "$stage/$arch/goworkerai-desktop" .
+	# The app starts the daemon from the goworker next to its own executable.
+	GOARCH=$arch CGO_ENABLED=0 go -C "$root" build -trimpath -ldflags '-s -w' -o "$stage/$arch/goworker" ./cmd/goworker
+done
+for binary in goworkerai-desktop goworker; do
+	set --
+	for arch in $archs; do set -- "$@" "$stage/$arch/$binary"; done
+	lipo -create "$@" -output "$macos/$binary"
+done
+
+iconset=$stage/icon.iconset
+mkdir "$iconset"
+for size in 16 32 128 256 512; do
+	sips -z $size $size "$desktop/packaging/icon.png" --out "$iconset/icon_${size}x$size.png" >/dev/null
+	sips -z $((size * 2)) $((size * 2)) "$desktop/packaging/icon.png" --out "$iconset/icon_${size}x$size@2x.png" >/dev/null
+done
+iconutil --convert icns --output "$resources/icon.icns" "$iconset" || die "making the icon failed"
+cp "$root/LICENCE" "$root/THIRD_PARTY_NOTICES.md" "$resources/"
 
 cat >"$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -75,6 +100,7 @@ cat >"$bundle/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleExecutable</key><string>goworkerai-desktop</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundleIdentifier</key><string>$identifier</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>GoWorkerAI</string>
@@ -94,8 +120,9 @@ codesign --force --sign "$sign" "$bundle" || die "signing the bundle failed"
 plutil -lint -s "$bundle/Contents/Info.plist" || die "invalid Info.plist"
 codesign --verify --deep --strict "$bundle" || die "the signature does not verify"
 for binary in "$macos/goworkerai-desktop" "$macos/goworker"; do
-	arch=$(lipo -archs "$binary")
-	[ "$arch" = "$machine" ] || die "$binary is $arch, want $machine"
+	for machine in $machines; do
+		lipo "$binary" -verify_arch "$machine" || die "$binary does not run on $machine"
+	done
 done
 minos=$(otool -l "$macos/goworkerai-desktop" | awk '$1 == "minos" { print $2; exit }')
 [ "$minos" = "$target" ] || die "the app requires macOS $minos, Info.plist says $target"
@@ -105,3 +132,19 @@ got=$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plis
 rm -rf -- "$app"
 mv -- "$bundle" "$app"
 echo "package-macos: wrote $app"
+
+[ "${DMG:-}" = 1 ] || exit 0
+# The window of the disk image shows the app next to where it goes.
+mkdir "$stage/dmg"
+cp -R "$app" "$stage/dmg/"
+ln -s /Applications "$stage/dmg/Applications"
+# hdiutil fails now and then while the system indexes the new disk.
+tries=0
+until hdiutil create -quiet -volname GoWorkerAI -srcfolder "$stage/dmg" -format UDZO -ov "$stage/GoWorkerAI-mac.dmg"; do
+	tries=$((tries + 1))
+	[ "$tries" -lt 5 ] || die "writing the disk image failed"
+	sleep 5
+done
+hdiutil verify -quiet "$stage/GoWorkerAI-mac.dmg" || die "the disk image is damaged"
+mv -f -- "$stage/GoWorkerAI-mac.dmg" "$out/GoWorkerAI-mac.dmg"
+echo "package-macos: wrote $out/GoWorkerAI-mac.dmg"
