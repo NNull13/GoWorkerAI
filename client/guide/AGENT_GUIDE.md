@@ -198,8 +198,8 @@ Each command changes one thing of what is published, checks the whole team, and 
 goworker team                                                              # who there is
 goworker projects list                                                     # also: triggers, connections, skills
 goworker projects add ~/code/shop                                          # another repository, with its tests
-goworker team add eva role=Reviewer provider=claude access=read_only       # a member
-goworker team set eva model=opus instructions="Look for security problems first."
+goworker team add leo role=Reviewer provider=claude access=read_only       # a member
+goworker team set leo model=opus instructions="Look for missing tests first."
 goworker workflows templates                                               # workflows that are ready
 goworker workflows add --template make-and-review
 goworker workflows set implement steps.review.prompt="..."                 # one field of one step
@@ -211,14 +211,14 @@ goworker workflows remove make-and-review                                  # the
 - A task that is not finished keeps the team it started with. `stops` in the answer of `--dry-run` names the ones that pause with `config_changed` when they go on. Tell the person before you use `--yes`: they can finish them first, or you move them later with `goworker repin TASK`.
 - A warning about `max_slots` or `max_parallel` says that there are more members than places. It works all the same: tell the person, and raise it only if they want more at once.
 - A new project is added to the workflows that there are. If it has no tests, nothing checks the changes there, only the reviewer: tell the person. `goworker projects set NAME check="COMMAND"` adds them later.
-- `show` prints everything that a thing has: `goworker team show eva`, `goworker workflows show implement`. The names there are the ones that `set` takes.
+- `show` prints everything that a thing has: `goworker team show leo`, `goworker workflows show implement`. The names there are the ones that `set` takes.
 - `FIELD=VALUE` sets, `FIELD+=VALUE` and `FIELD-=VALUE` add to a list and take out of it, `FIELD=` removes, and `FIELD=-` reads a long text from standard input. Put quotes around what has spaces.
 - `remove` says so when something else needs the thing.
 - `provider` is `claude`, `codex` or `antigravity`. Use one that `goworker doctor` says is ready.
 - `access` is `read_only`, `edit`, or `edit_and_run`, which also runs commands. Give each member the least that it needs.
 - **A member does the steps of their role**, and shares them with the others who have it. For a special job, use a role of its own and add a step for it, as below. Without a step, the member does nothing.
 - Whoever reviews should be another provider than whoever did the work, if the person has two. With one it works too.
-- A connection that needs a key asks for it on the terminal, so the person runs that command: `goworker connections add github --to eva`.
+- A connection that needs a key asks for it on the terminal, so the person runs that command: `goworker connections add github --to leo`.
 
 To add a step to a workflow, give it a name after `steps.`, and put all of them in order. The approval stays last:
 
